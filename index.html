@@ -976,7 +976,11 @@
   .graphe-nav { margin-top: 10px; }
   .graphe-nav[hidden] { display: none; }
   /* Aperçu : toute la période en petit ; la fenêtre claire est la partie affichée au-dessus */
-  .apercu { position: relative; height: 46px; border: 2px solid var(--encre); border-radius: 3px; overflow: hidden; touch-action: none; cursor: pointer; -webkit-user-select: none; user-select: none; }
+  /* overflow visible : les poignées dépassent du cadre quand la fenêtre touche un bord (sinon à moitié coupées) */
+  .apercu { position: relative; height: 52px; margin: 0 8px; border: 2px solid var(--encre); border-radius: 3px; overflow: visible; touch-action: none; cursor: pointer; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+  @media (pointer: coarse) { .apercu { height: 64px; margin: 0 14px; } }
+  /* zone de saisie élargie autour du cadre : un doigt posé juste à côté (ou un peu au-dessus / en dessous) compte */
+  .apercu::before { content: ""; position: absolute; inset: -8px -14px; }
   .apercu-fond { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
   .apercu-voile { position: absolute; top: 0; bottom: 0; background: rgba(14, 27, 36, .14); pointer-events: none; }
   .apercu-voile.g { left: 0; width: var(--f0, 0%); }
@@ -984,14 +988,30 @@
   .apercu-fenetre {
     position: absolute; top: 0; bottom: 0; left: var(--f0, 0%); width: calc(var(--f1, 100%) - var(--f0, 0%)); min-width: 10px;
     box-sizing: border-box; border: 2px solid var(--cobalt); border-width: 0 2px; cursor: grab;
+    background: rgba(35, 71, 168, .06);
   }
-  .apercu.glisse .apercu-fenetre { cursor: grabbing; }
+  .apercu.glisse, .apercu.glisse .apercu-fenetre { cursor: grabbing !important; }
+  .apercu-fenetre { cursor: inherit; }
   .apercu-fenetre:focus-visible { outline: 3px solid var(--cobalt); outline-offset: -3px; }
-  /* poignées : 20 px de large pour le doigt, centrées sur les bords de la fenêtre */
-  .apercu-poignee { position: absolute; top: 0; bottom: 0; width: 20px; cursor: ew-resize; }
-  .apercu-poignee.g { left: -11px; }
-  .apercu-poignee.d { right: -11px; }
-  .apercu-poignee::after { content: ""; position: absolute; left: 50%; top: 50%; width: 6px; height: 18px; margin: -9px 0 0 -3px; border-radius: 2px; background: var(--cobalt); }
+  /* Poignées : simples repères visuels (pointer-events: none). Le choix bord gauche / bord droit / déplacer se fait
+     dans le script selon la distance du doigt aux bords (zone de ±26 px au doigt, ±12 px à la souris), pour qu'une
+     fenêtre étroite reste saisissable. Repère : une pastille avec deux traits de prise. */
+  .apercu-poignee { position: absolute; top: 0; bottom: 0; width: 0; pointer-events: none; }
+  .apercu-poignee.g { left: -1px; }
+  .apercu-poignee.d { right: -1px; }
+  .apercu-poignee::after {
+    content: ""; position: absolute; left: 0; top: 50%; width: 12px; height: 30px; margin: -15px 0 0 -6px; box-sizing: border-box;
+    border: 2px solid var(--fond); border-radius: 4px; background: var(--cobalt);
+    background-image: linear-gradient(90deg, transparent 2px, rgba(255,255,255,.75) 2px 3px, transparent 3px 5px, rgba(255,255,255,.75) 5px 6px, transparent 6px);
+    box-shadow: 0 1px 3px rgba(14, 27, 36, .35); transition: transform .12s ease;
+  }
+  @media (pointer: coarse) { .apercu-poignee::after { width: 16px; height: 40px; margin: -20px 0 0 -8px; background-image: linear-gradient(90deg, transparent 3px, rgba(255,255,255,.75) 3px 4px, transparent 4px 8px, rgba(255,255,255,.75) 8px 9px, transparent 9px); } }
+  /* fenêtre étroite : les poignées s'écartent vers l'extérieur pour ne pas se chevaucher */
+  .apercu.etroite .apercu-poignee.g::after { margin-left: -14px; }
+  .apercu.etroite .apercu-poignee.d::after { margin-left: 2px; }
+  @media (pointer: coarse) { .apercu.etroite .apercu-poignee.g::after { margin-left: -19px; } .apercu.etroite .apercu-poignee.d::after { margin-left: 3px; } }
+  .apercu.saisi-g .apercu-poignee.g::after, .apercu.saisi-d .apercu-poignee.d::after { transform: scale(1.18); }
+  @media (prefers-reduced-motion: reduce) { .apercu-poignee::after { transition: none; } }
   .graphe-boutons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; }
   .zoom-groupe { display: inline-flex; gap: 6px; }
   .zb {
@@ -2635,6 +2655,26 @@ function creerPluginSeuils(lignes) {
 }
 
 // Vrai sur un écran tactile (doigt) : l'info-bulle se range alors en haut du graphe.
+// Distance (px) au bord de la fenêtre de l'aperçu sous laquelle on saisit ce bord : large au doigt, fine à la souris.
+function tolerancePoignee(type) { return type === "mouse" ? 12 : 26; }
+
+// Ce que fait un appui sur l'aperçu à l'abscisse x (px depuis son bord gauche) : « g » / « d » (étirer un bord),
+// « deplacer » (glisser la fenêtre) ou « sauter » (centrer la vue ici). xg / xd : bords de la fenêtre en px.
+// Fenêtre large : le bord le plus proche gagne s'il est à portée, le milieu déplace. Fenêtre étroite : l'intérieur
+// déplace, la zone juste à gauche étire le bord gauche, celle juste à droite le bord droit (sinon impossible au doigt).
+function zoneAppui(x, xg, xd, tol) {
+  if (xd - xg < 2.5 * tol) {
+    if (x >= xg - 2 && x <= xd + 2) return "deplacer";
+    if (x < xg && xg - x <= tol + 6) return "g";
+    if (x > xd && x - xd <= tol + 6) return "d";
+    return "sauter";
+  }
+  const dg = Math.abs(x - xg), dd = Math.abs(x - xd);
+  if (dg <= tol && dg <= dd) return "g";
+  if (dd <= tol) return "d";
+  return (x > xg && x < xd) ? "deplacer" : "sauter";
+}
+
 function ecranTactile() {
   return !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
 }
@@ -2982,6 +3022,7 @@ function majNav(chart) {
   const apercu = nav.querySelector(".apercu");
   apercu.style.setProperty("--f0", (f0 * 100).toFixed(3) + "%");
   apercu.style.setProperty("--f1", (f1 * 100).toFixed(3) + "%");
+  apercu.classList.toggle("etroite", (f1 - f0) * apercu.clientWidth < 2.5 * tolerancePoignee(ecranTactile() ? "touch" : "mouse"));
   const fenetre = nav.querySelector(".apercu-fenetre");
   fenetre.setAttribute("aria-valuenow", Math.round(f0 * 100));
   const courtes = chart.__courtes || [];
@@ -3179,8 +3220,8 @@ function initZoomGraphe(id) {
     const b = bornesZoom(id, chart.__temps) || [0, n - 1];
     let f0 = b[0] / (n - 1), f1 = b[1] / (n - 1);
     const f = fraction(e);
-    let mode = e.target.classList.contains("apercu-poignee") ? (e.target.classList.contains("g") ? "g" : "d")
-      : e.target.closest(".apercu-fenetre") ? "deplacer" : "sauter";
+    const r = apercu.getBoundingClientRect();
+    let mode = zoneAppui(e.clientX - r.left, f0 * r.width, f1 * r.width, tolerancePoignee(e.pointerType));
     if (mode === "sauter") {
       // clic hors de la fenêtre : la vue s'y centre (sans zoom, on part d'un quart de la période)
       const largeur = (f1 - f0 >= 0.999) ? 0.25 : (f1 - f0);
@@ -3191,10 +3232,22 @@ function initZoomGraphe(id) {
     geste = { mode, depart: f, f0, f1, pointeur: e.pointerId };
     apercu.setPointerCapture(e.pointerId);
     apercu.classList.add("glisse");
+    if (mode === "g" || mode === "d") apercu.classList.add("saisi-" + mode);
     e.preventDefault();
   });
   apercu.addEventListener("pointermove", e => {
-    if (!geste || e.pointerId !== geste.pointeur) return;
+    if (!geste) {
+      // survol à la souris : le curseur annonce ce que fera le clic
+      if (e.pointerType !== "mouse") return;
+      const chart = graphe();
+      if (!chart) return;
+      const n = chart.__temps.length, b = bornesZoom(id, chart.__temps) || [0, n - 1];
+      const r = apercu.getBoundingClientRect();
+      const z = zoneAppui(e.clientX - r.left, b[0] / (n - 1) * r.width, b[1] / (n - 1) * r.width, tolerancePoignee("mouse"));
+      apercu.style.cursor = z === "g" || z === "d" ? "ew-resize" : z === "deplacer" ? "grab" : "pointer";
+      return;
+    }
+    if (e.pointerId !== geste.pointeur) return;
     const chart = graphe();
     if (!chart) return;
     const mini = 2 / Math.max(3, chart.__temps.length - 1);
@@ -3214,7 +3267,7 @@ function initZoomGraphe(id) {
     if (!geste || e.pointerId !== geste.pointeur) return;
     const bougé = Math.abs(fraction(e) - geste.depart) > 0.01;
     geste = null;
-    apercu.classList.remove("glisse");
+    apercu.classList.remove("glisse", "saisi-g", "saisi-d");
     const maintenant = performance.now();
     if (!bougé && dernierToucher && maintenant - dernierToucher.t < 400 && Math.abs(e.clientX - dernierToucher.x) < 24) {
       dernierToucher = null; dernier = null;
