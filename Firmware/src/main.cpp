@@ -4684,6 +4684,12 @@ void afficherPage() {
                  pageFigee ? "figée ('page auto' : reprendre la rotation)" : "rotation automatique");
 }
 
+// Aide de la commande « page » (nom de page inconnu), la même au câble USB et par Bluetooth.
+void aidePage() {
+  Console.println("Écran : page | page suivante|precedente (ou + / -) | page fixe|auto | page <nom> : "
+                  "co2 aerer pm1 pm2.5 pm10 atmo courbe wifi etat");
+}
+
 // Reconnaît une commande « page » ; l'exécute si executer. Faux = pas une commande de page valide (sert aussi à la
 // liste blanche du Bluetooth et de la console à distance : seules les formes exactes ci-dessous passent).
 //   page                              page affichée
@@ -5464,8 +5470,7 @@ void executerCommande(const String &cmd) {
   } else if (commandePage(bas, true)) {
     // page, page suivante, page co2... (exécutée)
   } else if (bas.startsWith("page ")) {
-    Console.println("Écran : page | page suivante|precedente (ou + / -) | page fixe|auto | page <nom> : "
-                    "co2 aerer pm1 pm2.5 pm10 atmo courbe wifi etat");
+    aidePage();
   } else if (bas == "verbose on" || bas == "verbose off") {
     verbose = (bas == "verbose on");
     prefs.putBool("verbose", verbose);
@@ -5745,6 +5750,12 @@ void executerCommandeSource(const String &cmd, uint8_t source) {
   if (source != SOURCE_USB) {
     const char* origine = (source == SOURCE_BLUETOOTH) ? "Bluetooth" : "console à distance";
     bool permise = (source == SOURCE_BLUETOOTH) ? commandeAutoriseeBluetooth(bas) : commandeAutoriseeADistance(bas);
+    // Bluetooth, « page <nom inconnu> » : même réponse qu'au câble USB (la liste des pages), au lieu d'un simple refus
+    if (!permise && source == SOURCE_BLUETOOTH && bas.startsWith("page ")) {
+      Console.printf("> page ... : page inconnue (%s).\n", origine);
+      aidePage();
+      return;
+    }
     if (!permise) {
       // on ne recopie que le premier mot : la suite peut contenir un mot de passe
       int sp = bas.indexOf(' ');
