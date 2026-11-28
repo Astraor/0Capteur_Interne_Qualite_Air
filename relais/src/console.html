@@ -719,8 +719,11 @@ function heureRemise() {
 function afficherQuota(q) {
   const el = $("quota");
   if (!q) { el.textContent = ""; el.className = ""; return; }
-  const max = Math.max(q.requetes, q.lectures, q.ecritures);
-  const quoi = max === q.ecritures ? "écritures" : max === q.lectures ? "lectures" : "requêtes";
+  // worker = requêtes du Worker (celles du Durable Object + page, /donnees et refus) : toujours >= requetes. Absent d'un
+  // relais plus ancien : on retombe sur requetes.
+  const max = Math.max(q.requetes, q.lectures, q.ecritures, q.worker || 0);
+  const quoi = max === q.ecritures ? "écritures" : max === q.lectures ? "lectures"
+             : q.worker ? "requêtes du Worker, au moins" : "requêtes";
   let txt = "Quota Cloudflare du jour : " + (max < 1 ? "moins de 1 %" : max + " % (" + quoi + ")");
   if (q.niveau === 1) txt += " · mode économie, relevé toutes les 15 s";
   if (q.niveau >= 2) txt += " · relevé toutes les minutes" + (q.ecritures >= 80 ? ", journal de la carte suspendu" : "");
