@@ -46,7 +46,9 @@ const LIGNES_GARDEES = 5000;               // le journal garde les 5000 dernièr
 const DUREE_GARDEE_MS = 7 * 86400000;      // ... et 7 jours au plus
 const CONSOLE_LIVE_MS = 20000;             // console vue il y a moins de 20 s : la carte passe en « presque direct »
 const PURGE_MS = 3600000;                  // nettoyage du journal (lignes en trop, plus de 7 jours) : une fois par heure
-const SAUVEGARDE_MS = 5 * 60000;           // compteurs du quota et état de la carte : gardés toutes les 5 min
+const SAUVEGARDE_MS = 5 * 60000;           // compteurs du quota et état de la carte : gardés au plus toutes les 5 min tant que
+                                           // le Durable Object reste en mémoire, ET dès la 1re requête de chaque réveil (il
+                                           // s'endort ~10 s après la dernière requête : sa mémoire est alors perdue)
 const GARDE_APRES_COMMANDE_MS = 60000;     // quota d'écritures presque atteint : on garde quand même ce que la carte
                                            // répond dans la minute qui suit une commande de la console
 
@@ -58,7 +60,9 @@ const GARDE_APRES_COMMANDE_MS = 60000;     // quota d'écritures presque atteint
 //   80 % et plus    console toutes les 60 s ; si ce sont les ÉCRITURES, le journal de la carte n'est plus gardé
 //                   jusqu'au lendemain, sauf la minute qui suit une commande de la console.
 // La page console se met aussi en pause après 5 min sans activité : une console oubliée ne coûte plus rien.
-export const QUOTAS = { requetes: 100000, lectures: 5000000, ecritures: 100000 };
+// « worker » : quota de requêtes du WORKER (offre gratuite : 100 000 par jour), distinct de celui du Durable Object.
+// Il compte aussi ce que le Durable Object ne voit pas : page console, /donnees (visiteurs du site), refus 401 / 429.
+export const QUOTAS = { requetes: 100000, lectures: 5000000, ecritures: 100000, worker: 100000 };
 const SEUIL_ECONOMIE = 0.5;
 const SEUIL_SOBRE = 0.8;
 export const RYTHME_CONSOLE_MS = [2000, 15000, 60000];
@@ -274,12 +278,20 @@ async function csp() {
   return cspConsole;
 }
 
+// Requêtes que ce Worker traite SANS réveiller le Durable Object (page console, /donnees = visiteurs du site, refus 401 /
+// 429, 404). Elles comptent dans le quota quotidien du WORKER (100 000) mais le Durable Object ne les voit pas. On les
+// compte ici et on les lui remet avec la prochaine requête qui le réveille (en-tête X-Hors-Relais, toujours réécrit).
+// C'est un MINIMUM : la mémoire d'un isolat est perdue quand Cloudflare le recycle, et plusieurs isolats peuvent tourner
+// en même temps (chacun compte les siens).
+let horsRelais = 0;
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const p = url.pathname;
 
     if (request.method === "GET" && (p === "/" || p === "/console")) {
+      horsRelais++;
       return new Response(PAGE_CONSOLE, {
         headers: {
           "Content-Type": "text/html; charset=utf-8",
@@ -293,7 +305,10 @@ export default {
       });
     }
 
-    if (p === "/donnees" && (request.method === "GET" || request.method === "OPTIONS")) return donnees(request, env, url);
+    if (p === "/donnees" && (request.method === "GET" || request.method === "OPTIONS")) {
+      horsRelais++;
+      return donnees(request, env, url);
+    }
 
     // carte et console : tout passe par le Durable Object. La carte qui présente le BON jeton n'est jamais freinée par
     // la limite par adresse IP : sur eduroam, des centaines d'appareils partagent son adresse publique, et n'importe
@@ -302,20 +317,31 @@ export default {
       // Console sans jeton de session bien formé (robot, page d'une très vieille version) : refusée ici, sans réveiller
       // le Durable Object (chaque requête qui l'atteint compte dans son quota quotidien). Un tel jeton ne peut de
       // toute façon jamais être valide.
-      if (p.startsWith("/api/") && p !== "/api/connexion" && !/^[0-9a-f]{64}$/.test(porteur(request)))
+      if (p.startsWith("/api/") && p !== "/api/connexion" && !/^[0-9a-f]{64}$/.test(porteur(request))) {
+        horsRelais++;
         return json({ erreur: "session expirée : reconnectez-vous" }, 401);
+      }
       const carteAuthentifiee = p.startsWith("/carte/") && (await secretEgal(porteur(request), env.JETON_CARTE));
-      if (!carteAuthentifiee && await tropDeRequetes(env.LIMITE, ipClient(request)))
+      if (!carteAuthentifiee && await tropDeRequetes(env.LIMITE, ipClient(request))) {
+        horsRelais++;
         return json({ erreur: "trop de requêtes : réessayez dans une minute" }, 429, { "Retry-After": "60" });
+      }
+      // Le compte « hors relais » part avec cette requête (remis à zéro ici, restitué si le Durable Object ne répond pas).
+      const aRemettre = horsRelais;
+      horsRelais = 0;
       try {
-        return await env.RELAIS.get(env.RELAIS.idFromName("carte")).fetch(request);
+        const entetes = new Headers(request.headers);
+        entetes.set("X-Hors-Relais", String(aRemettre));   // set : écrase toute valeur envoyée par le client
+        return await env.RELAIS.get(env.RELAIS.idFromName("carte")).fetch(new Request(request, { headers: entetes }));
       } catch {
+        horsRelais += aRemettre + 1;   // + cette requête : le Worker l'a traitée, le Durable Object ne l'a pas comptée
         // le plus souvent : quota quotidien des Durable Objects épuisé (offre gratuite), jusqu'à 00:00 UTC. 503 : la
         // carte espace alors ses échanges (jusqu'à 5 min), la console affiche ce message.
         return json({ erreur: "relais indisponible : quota Cloudflare du jour atteint (remise à zéro à 00:00 UTC) ou panne passagère" },
                     503, { "Retry-After": "300" });
       }
     }
+    horsRelais++;
     return new Response("Introuvable", { status: 404 });
   },
 };
@@ -329,13 +355,14 @@ export class Relais {
   constructor(state, env) {
     this.env = env;
     this.sql = state.storage.sql;
-    this.conso = { requetes: 0, lectures: 0, ecritures: 0 };
-    this.sql.exec(`CREATE TABLE IF NOT EXISTS lignes (id INTEGER PRIMARY KEY AUTOINCREMENT, t INTEGER, txt TEXT)`);
-    this.sql.exec(`CREATE TABLE IF NOT EXISTS commandes (id INTEGER PRIMARY KEY AUTOINCREMENT, texte TEXT, cree INTEGER)`);
-    this.sql.exec(`CREATE TABLE IF NOT EXISTS etat (cle TEXT PRIMARY KEY, valeur TEXT)`);
-    this.sql.exec(`CREATE TABLE IF NOT EXISTS echecs (ip TEXT PRIMARY KEY, n INTEGER, depuis INTEGER)`);
+    this.conso = { requetes: 0, lectures: 0, ecritures: 0, horsRelais: 0 };
+    // (par q() : les lignes lues par ces vérifications, refaites à chaque réveil, sont comptées elles aussi)
+    this.q(`CREATE TABLE IF NOT EXISTS lignes (id INTEGER PRIMARY KEY AUTOINCREMENT, t INTEGER, txt TEXT)`);
+    this.q(`CREATE TABLE IF NOT EXISTS commandes (id INTEGER PRIMARY KEY AUTOINCREMENT, texte TEXT, cree INTEGER)`);
+    this.q(`CREATE TABLE IF NOT EXISTS etat (cle TEXT PRIMARY KEY, valeur TEXT)`);
+    this.q(`CREATE TABLE IF NOT EXISTS echecs (ip TEXT PRIMARY KEY, n INTEGER, depuis INTEGER)`);
     // on ne garde que l'EMPREINTE du jeton de session : une fuite de la base ne donne accès à rien
-    this.sql.exec(`CREATE TABLE IF NOT EXISTS sessions (empreinte TEXT PRIMARY KEY, cree INTEGER, expire INTEGER,
+    this.q(`CREATE TABLE IF NOT EXISTS sessions (empreinte TEXT PRIMARY KEY, cree INTEGER, expire INTEGER,
                    mdp TEXT, ip TEXT, appareil TEXT)`);
     // table etat relue UNE fois : version et démarrage de la carte, et « memoire » (compteurs du quota du jour,
     // dernière visite de la carte, dernier nettoyage), gardée toutes les SAUVEGARDE_MS
@@ -352,6 +379,7 @@ export class Relais {
     this.consoleVue = 0;         // dernière requête de la page console (mémoire seulement)
     this.derniereCommande = 0;   // dernière commande envoyée depuis la console
     this.sauve = Date.now();
+    this.nouvelle = true;        // instance fraîchement réveillée : sa 1re requête sauvegarde tout de suite (voir fetch)
     // clés des anciennes versions, réécrites à chaque échange : supprimées une fois pour toutes
     const anciennes = ["vue", "uptime", "console"].filter((k) => k in this.etat);
     if (anciennes.length) {
@@ -391,19 +419,22 @@ export class Relais {
     if (j === this.jour) return;
     const sautees = this.jour ? this.lignesSautees : 0;
     this.jour = j;
-    this.conso = { requetes: 0, lectures: 0, ecritures: 0 };
+    this.conso = { requetes: 0, lectures: 0, ecritures: 0, horsRelais: 0 };
     this.lignesSautees = 0;
     if (sautees > 0) this.ajouterLigne(maintenant, `[… ${sautees} ligne(s) de la carte non gardée(s) hier : quota d'écritures Cloudflare presque atteint]`);
     this.sauver(maintenant, true);
   }
   parts() {
+    // Worker = requêtes qui ont réveillé le Durable Object (comptées par lui) + celles que le Worker a traitées seul
+    // (horsRelais : un MINIMUM, voir le compteur du Worker plus haut)
     return { requetes: this.conso.requetes / QUOTAS.requetes, lectures: this.conso.lectures / QUOTAS.lectures,
-             ecritures: this.conso.ecritures / QUOTAS.ecritures };
+             ecritures: this.conso.ecritures / QUOTAS.ecritures,
+             worker: (this.conso.requetes + this.conso.horsRelais) / QUOTAS.worker };
   }
   // 0 : normal | 1 : économie | 2 : sobre (voir QUOTAS)
   niveau() {
     const p = this.parts();
-    const max = Math.max(p.requetes, p.lectures, p.ecritures);
+    const max = Math.max(p.requetes, p.lectures, p.ecritures, p.worker);
     return max >= SEUIL_SOBRE ? 2 : max >= SEUIL_ECONOMIE ? 1 : 0;
   }
   sauver(maintenant, force = false) {
@@ -466,10 +497,19 @@ export class Relais {
     const maintenant = Date.now();
     this.jourCourant(maintenant);
     this.conso.requetes++;
+    // Requêtes traitées par le Worker sans venir jusqu'ici depuis son dernier passage : l'en-tête est TOUJOURS réécrit
+    // par le Worker (un client ne peut pas fausser le compteur) ; borné pour qu'une valeur absurde reste inoffensive.
+    this.conso.horsRelais += Math.min(Math.max(Math.floor(Number(request.headers.get("X-Hors-Relais")) || 0), 0), 100000);
+    // Le Durable Object s'endort ~10 s après la dernière requête et sa mémoire est perdue : une instance qui vient
+    // d'être réveillée sauvegarde donc DÈS sa 1re requête (sinon, avec un échange de la carte toutes les 30 s, les
+    // compteurs ne seraient jamais enregistrés et le pourcentage affiché resterait très en dessous du réel). Ensuite,
+    // une instance restée en mémoire (console ouverte) sauvegarde au plus toutes les SAUVEGARDE_MS.
+    const premiere = this.nouvelle;
+    this.nouvelle = false;
     try {
       return await this.traiter(request, maintenant);
     } finally {
-      this.sauver(Date.now());
+      this.sauver(Date.now(), premiere);
     }
   }
 
@@ -584,7 +624,7 @@ export class Relais {
           // la page règle son rythme sur celui-ci, et affiche le quota du jour (en %)
           rythme: RYTHME_CONSOLE_MS[niveau],
           quota: { niveau, requetes: Math.round(parts.requetes * 100), lectures: Math.round(parts.lectures * 100),
-                   ecritures: Math.round(parts.ecritures * 100) },
+                   ecritures: Math.round(parts.ecritures * 100), worker: Math.round(parts.worker * 100) },
         });
       }
 
