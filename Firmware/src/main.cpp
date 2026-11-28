@@ -88,7 +88,7 @@
  *     arrive un peu plus vite que le serveur ne les accepte : elles s'empileraient ;
  *   - des mesures en retard : une mesure fraîche toutes les 30 s (2 créneaux sur 3 pour le retard), et toutes
  *     les 60 s au-delà de 10 en retard ; "status" donne le temps de rattrapage estimé.
- *   - hors ligne : une mesure toutes les 30 s, pour garder ~10 h dans la mémoire flash (3 h seulement à 10 s).
+ *   - hors ligne : une mesure toutes les 30 s, rangée en binaire (42 octets) : ~5,6 jours dans la mémoire flash.
  *
  * VERSIONS : ce programme est écrit pour ESP32 Arduino 2.x. Dans platformio.ini :
  *   platform = espressif32@^6.0.0
@@ -107,9 +107,9 @@
 //                     puis les renvoie quand le réseau revient ;
 //    - tacheRelais  : console à distance et mises à jour (HTTPS vers le relais Cloudflare, cœur 0).
 // 4. Le chemin d'une mesure :
-//    capteur -> lireCapteurs() -> accumulerLectures() (moyenne + pic) -> finaliserPeriode() (JSON)
-//    -> deposerMesure() -> tacheEnvoi -> serveur AirCarto
-//                                     \-> (pas de réseau) stockerRecord() -> /backlog.jsonl -> rejouerUneLigne()
+//    capteur -> lireCapteurs() -> accumulerLectures() (moyenne + pic) -> finaliserPeriode() (Mesure)
+//    -> deposerMesure() -> tacheEnvoi -> ligneDepuisMesure() (JSON) -> serveur AirCarto
+//                                     \-> (pas de réseau) stockerMesure() -> /m/ (binaire) -> rejouerUneLigne()
 
 // =====================================================================
 // INTERRUPTEURS (doivent rester AVANT les #include)
@@ -364,15 +364,22 @@ static const int      REPONSE_MAX_OCTETS             = 2048;      // réponse d'
 static const uint32_t WDT_TIMEOUT_S                  = 60;        // watchdog : redémarrage si la carte se fige
 
 // --- Stockage hors ligne ---
-// Stockage hors ligne : une mesure JSON par ligne dans FICHIER_BACKLOG.
-// FICHIER_TMP sert de copie de travail pendant le compactage (voir compacterBacklog).
+// Sans réseau, chaque mesure est rangée en flash (LittleFS, partition de 896 Ko) en BINAIRE : MESURE_OCTETS octets à
+// taille fixe, au lieu d'environ 300 en texte JSON. Les mesures remplissent des fichiers « segments » de
+// DOSSIER_MESURES, l'un après l'autre. Un segment entièrement renvoyé est supprimé ; mémoire pleine : le plus ancien
+// est sacrifié (une mesure récente vaut plus qu'une vieille). Plus de compactage (recopie du fichier : il bloquait les
+// envois et demandait deux fois la place). Le JSON pour AirCarto n'est fabriqué qu'à l'envoi (ligneDepuisMesure).
+static const char* DOSSIER_MESURES = "/m";
+static const size_t MESURE_OCTETS = 42;              // format : voir coderMesure
+static const uint16_t MESURES_PAR_SEGMENT = 672;     // 672 x 42 = 28 224 octets : 7 blocs de 4 Ko de LittleFS (~5,6 h à 30 s)
+static const size_t SEGMENT_OCTETS = (size_t)MESURES_PAR_SEGMENT * MESURE_OCTETS;
+static const uint8_t NB_SEGMENTS_MAX = 24;           // 24 x 672 = 16 128 mesures : ~5,6 jours hors ligne à une mesure / 30 s
+static const size_t MARGE_LIBRE_OCTETS = 98304;      // place toujours laissée libre à LittleFS (24 blocs) : il en a besoin
+                                                     // pour écrire (copie du dernier bloc) et répartir l'usure de la flash
+// Ancien format (versions d'avant) : une mesure JSON par ligne. Encore lu et renvoyé en premier, pour ne rien perdre au
+// passage à cette version ; plus rien n'y est écrit. FICHIER_TMP : copie d'un compactage interrompu par une coupure.
 static const char* FICHIER_BACKLOG = "/backlog.jsonl";
 static const char* FICHIER_TMP     = "/backlog.tmp";
-static const size_t TAILLE_MAX_BACKLOG = 400000;   // ~400 Ko (~10 h hors ligne). Le compactage recopie le fichier : il faut
-                                                   // de la place pour l'original ET la copie (partition LittleFS : 896 Ko,
-                                                   // voir partitions_mair.csv : le reste sert aux 2 emplacements du programme)
-// (le compactage ne se fait plus pendant le renvoi : il bloquait les envois plusieurs secondes. Le fichier est
-//  supprimé quand tout est renvoyé, et compacté seulement s'il est plein : voir stockerRecord)
 static const unsigned long ATTENTE_HEURE_MAX_MS = 900000UL;  // 15 min : au-delà sans heure NTP, une mesure d'un démarrage précédent est abandonnée
 
 // --- Initiatives : paramètres ---
@@ -779,11 +786,34 @@ unsigned long tChangementSecteur = 0;
 // cours, mémoire, refus 429) : une mesure fraîche reste en mémoire vive pour le créneau suivant, SANS passer par la
 // flash. Avant, elle y était rangée : le nuage de la page ÉTAT affichait « 1 » alors que tout allait bien.
 enum ResultatPush { PUSH_OK, PUSH_REESSAYER, PUSH_REJETE, PUSH_INVALIDE, PUSH_CLE_INVALIDE, PUSH_ATTENDRE, PUSH_REPORTE };
+// Une mesure de la période (moyennes, pics, état de la carte), avant sa mise en JSON. Elle est gardée telle quelle en
+// mémoire vive (file d'envoi) et en flash hors ligne (MESURE_OCTETS octets, voir coderMesure). Le JSON n'est fabriqué
+// qu'au moment de l'envoi (ligneDepuisMesure), par le même code pour une mesure en direct ou renvoyée plus tard.
+// Champs facultatifs : un bit CH_... de « champs » dit s'ils sont présents (un champ hors bornes est omis).
+enum : uint16_t {
+  CH_RSSI = 1 << 0, CH_CO2 = 1 << 1, CH_CO2_MAX = 1 << 2, CH_PM1 = 1 << 3, CH_PM25 = 1 << 4, CH_PM10 = 1 << 5,
+  CH_PM25_MAX = 1 << 6, CH_NPM = 1 << 7, CH_TEMP = 1 << 8, CH_HUM = 1 << 9, CH_PCT = 1 << 10,
+  CH_ALIM = 1 << 11, CH_AERATION = 1 << 12,  // x_alim et x_aeration sont toujours envoyés : le bit est leur valeur
+  CH_TEMP_ZN = 1 << 13, CH_HUM_ZN = 1 << 14  // valeur arrondie à « -0,0 » (entre -0,05 et 0) : gardée telle quelle
+};
+struct Mesure {
+  uint16_t champs = 0;      // bits CH_...
+  uint32_t uptime = 0;      // secondes depuis le démarrage au moment de la mesure (champ uptime, et _u)
+  uint32_t epoch = 0;       // heure réelle de la mesure (_e), 0 si l'heure NTP manquait
+  uint32_t boot = 0;        // démarrage pendant lequel elle a été faite (_b : bootId)
+  uint32_t heap = 0;
+  int8_t rssi = 0;
+  uint8_t reset = 0;        // x_reset
+  uint8_t statutPm = 0;     // npm_status
+  uint16_t co2 = 0, co2Max = 0;                        // ppm
+  uint16_t pm1 = 0, pm25 = 0, pm10 = 0, pm25Max = 0;   // dixièmes de ug/m3
+  int16_t tempPm = 0, humPm = 0;                       // dixièmes de degré, de %
+  uint16_t pctCo2 = 0;                                 // dixièmes de %
+};
 // Mesures fraîches en attente d'envoi (RAM) : loop() les dépose, la tâche d'envoi les prend.
 // Protégées par mutexEnvoi. Au-delà de NB_PENDANTES, la plus ancienne est sacrifiée.
 #define NB_PENDANTES 4
-#define TAILLE_PENDANTE 512   // place réservée au démarrage pour chaque mesure en attente (setup)
-String pendantes[NB_PENDANTES];
+Mesure pendantes[NB_PENDANTES];
 uint8_t nbPendantes = 0;
 SemaphoreHandle_t mutexEnvoi = NULL;
 volatile bool demandeVider = false;  // commande "vider_file" : la tâche d'envoi s'en charge
@@ -2036,19 +2066,302 @@ bool tendanceCO2(int &dir) {
 }
 
 // =====================================================================
-// STOCKAGE HORS LIGNE (LittleFS, 1 mesure par ligne)
+// STOCKAGE HORS LIGNE (LittleFS, mesures en binaire)
 // =====================================================================
-// Supprime le fichier hors ligne et remet les compteurs à zéro (tout a été renvoyé, ou vidage volontaire).
+// Tout est fait par la tâche d'envoi (sauf l'initialisation, dans setup) : un seul acteur, aucun verrou.
+// Compteurs : nbAttenteBin (mesures binaires) + nbAttenteTexte (ancien fichier texte) = nbLignesAttente,
+// lu par loop() pour le rythme des mesures, l'écran et status.
+uint32_t segPremier = 0;    // plus ancien segment qui contient des mesures à renvoyer
+uint32_t segDernier = 0;    // segment en cours d'écriture (segPremier <= segDernier ; son fichier peut ne pas exister encore)
+size_t posRejeu = 0;        // octets de segPremier déjà traités (multiple de MESURE_OCTETS)
+uint32_t nbAttenteBin = 0, nbAttenteTexte = 0;
+uint32_t nbMesuresIllisibles = 0;   // mesures binaires abîmées (contrôle d'intégrité faux), écartées depuis le démarrage
+uint32_t nbMesuresSacrifiees = 0;   // mémoire pleine : mesures les plus anciennes supprimées depuis le démarrage
+
+static void majAttente() { nbLignesAttente = nbAttenteTexte + nbAttenteBin; }
+
+// --- Format binaire d'une mesure : MESURE_OCTETS = 42 octets, entiers petit-boutistes ---
+//  0 format (MESURE_FORMAT) | 1-2 champs | 3-6 uptime | 7-10 epoch | 11-14 boot | 15-18 heap | 19 rssi | 20 x_reset
+// 21 npm_status | 22-23 co2 | 24-25 x_co2_max | 26-27 pm1 | 28-29 pm25 | 30-31 pm10 | 32-33 x_pm25_max
+// 34-35 x_temp_pm | 36-37 x_hum_pm | 38-39 x_pct_co2_1000 | 40-41 contrôle d'intégrité (CRC-16 des octets 0 à 39)
+static const uint8_t MESURE_FORMAT = 0xA1;   // à changer si le format change ; une zone vide (0xFF) ou abîmée est écartée
+
+static void ecrire16(uint8_t* p, uint16_t v) { p[0] = v & 0xFF; p[1] = v >> 8; }
+static void ecrire32(uint8_t* p, uint32_t v) { for (uint8_t i = 0; i < 4; i++) p[i] = (v >> (8 * i)) & 0xFF; }
+static uint16_t lire16(const uint8_t* p) { return (uint16_t)(p[0] | (p[1] << 8)); }
+static uint32_t lire32(const uint8_t* p) {
+  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+// CRC-16/CCITT : repère une mesure abîmée (coupure de courant, usure de la flash)
+static uint16_t crc16(const uint8_t* d, size_t n) {
+  uint16_t c = 0xFFFF;
+  for (size_t i = 0; i < n; i++) {
+    c ^= (uint16_t)d[i] << 8;
+    for (uint8_t b = 0; b < 8; b++) c = (c & 0x8000) ? (uint16_t)((c << 1) ^ 0x1021) : (uint16_t)(c << 1);
+  }
+  return c;
+}
+
+void coderMesure(const Mesure &m, uint8_t* o) {
+  o[0] = MESURE_FORMAT;
+  ecrire16(o + 1, m.champs);
+  ecrire32(o + 3, m.uptime);
+  ecrire32(o + 7, m.epoch);
+  ecrire32(o + 11, m.boot);
+  ecrire32(o + 15, m.heap);
+  o[19] = (uint8_t)m.rssi;
+  o[20] = m.reset;
+  o[21] = m.statutPm;
+  ecrire16(o + 22, m.co2);
+  ecrire16(o + 24, m.co2Max);
+  ecrire16(o + 26, m.pm1);
+  ecrire16(o + 28, m.pm25);
+  ecrire16(o + 30, m.pm10);
+  ecrire16(o + 32, m.pm25Max);
+  ecrire16(o + 34, (uint16_t)m.tempPm);
+  ecrire16(o + 36, (uint16_t)m.humPm);
+  ecrire16(o + 38, m.pctCo2);
+  ecrire16(o + 40, crc16(o, 40));
+}
+
+// false : ce n'est pas une mesure de ce format, ou elle est abîmée
+bool decoderMesure(const uint8_t* o, Mesure &m) {
+  if (o[0] != MESURE_FORMAT || lire16(o + 40) != crc16(o, 40)) return false;
+  m.champs = lire16(o + 1);
+  m.uptime = lire32(o + 3);
+  m.epoch = lire32(o + 7);
+  m.boot = lire32(o + 11);
+  m.heap = lire32(o + 15);
+  m.rssi = (int8_t)o[19];
+  m.reset = o[20];
+  m.statutPm = o[21];
+  m.co2 = lire16(o + 22);
+  m.co2Max = lire16(o + 24);
+  m.pm1 = lire16(o + 26);
+  m.pm25 = lire16(o + 28);
+  m.pm10 = lire16(o + 30);
+  m.pm25Max = lire16(o + 32);
+  m.tempPm = (int16_t)lire16(o + 34);
+  m.humPm = (int16_t)lire16(o + 36);
+  m.pctCo2 = lire16(o + 38);
+  return true;
+}
+
+// --- Segments : fichiers DOSSIER_MESURES/<numéro en 8 chiffres hexadécimaux>, remplis l'un après l'autre ---
+static String cheminSegment(uint32_t s) {
+  char c[20];
+  snprintf(c, sizeof(c), "%s/%08lx", DOSSIER_MESURES, (unsigned long)s);
+  return String(c);
+}
+
+// Nom de fichier d'un segment -> son numéro (false : ce n'est pas un segment)
+static bool numeroSegment(const char* nom, uint32_t &s) {
+  const char* base = strrchr(nom, '/');
+  base = base ? base + 1 : nom;
+  if (strlen(base) != 8) return false;
+  for (uint8_t i = 0; i < 8; i++) if (!isxdigit((unsigned char)base[i])) return false;
+  s = (uint32_t)strtoul(base, nullptr, 16);
+  return true;
+}
+
+static size_t tailleSegment(uint32_t s) {
+  String c = cheminSegment(s);
+  if (!LittleFS.exists(c)) return 0;
+  File f = LittleFS.open(c, "r");
+  if (!f) return 0;
+  size_t t = f.size();
+  f.close();
+  return t;
+}
+
+static void supprimerSegment(uint32_t s) {
+  String c = cheminSegment(s);
+  if (LittleFS.exists(c)) LittleFS.remove(c);
+}
+
+// Position du renvoi, gardée pour un redémarrage (la mémoire de réglages ne réécrit pas une valeur inchangée)
+static void sauverPositionRejeu() {
+  prefs.putULong("rb_s", segPremier);
+  prefs.putULong("rb_o", (uint32_t)posRejeu);
+}
+
+// Au démarrage : retrouve les segments présents, la position du renvoi et le nombre de mesures à renvoyer
+void initialiserStockageBinaire() {
+  segPremier = segDernier = 0;
+  posRejeu = 0;
+  nbAttenteBin = 0;
+  majAttente();
+  if (!fsOK) return;
+  if (!LittleFS.exists(DOSSIER_MESURES)) {
+    LittleFS.mkdir(DOSSIER_MESURES);
+    return;
+  }
+  uint32_t nums[2 * NB_SEGMENTS_MAX], vides[8];
+  uint8_t n = 0, nv = 0;
+  File dir = LittleFS.open(DOSSIER_MESURES);
+  if (dir && dir.isDirectory()) {
+    for (File f = dir.openNextFile(); f; f = dir.openNextFile()) {
+      uint32_t s;
+      if (numeroSegment(f.name(), s)) {
+        if (f.size() < MESURE_OCTETS) { if (nv < 8) vides[nv++] = s; }   // aucune mesure dedans
+        else if (n < 2 * NB_SEGMENTS_MAX) nums[n++] = s;
+      }
+      f.close();
+    }
+  }
+  if (dir) dir.close();
+  for (uint8_t i = 0; i < nv; i++) supprimerSegment(vides[i]);   // (après le parcours du dossier)
+  if (n == 0) return;
+  uint32_t maxi = 0;
+  for (uint8_t i = 0; i < n; i++) if (nums[i] > maxi) maxi = nums[i];
+  // En temps normal, les segments se suivent et ne sont jamais plus de NB_SEGMENTS_MAX. Sinon (incohérence),
+  // seuls les NB_SEGMENTS_MAX derniers numéros sont gardés.
+  uint32_t plancher = (maxi >= NB_SEGMENTS_MAX - 1u) ? maxi - (NB_SEGMENTS_MAX - 1u) : 0;
+  uint32_t mini = maxi;
+  for (uint8_t i = 0; i < n; i++) {
+    if (nums[i] < plancher) supprimerSegment(nums[i]);
+    else if (nums[i] < mini) mini = nums[i];
+  }
+  segPremier = mini;
+  segDernier = maxi;
+  posRejeu = (prefs.getULong("rb_s", 0xFFFFFFFFUL) == segPremier) ? prefs.getULong("rb_o", 0) : 0;
+  posRejeu -= posRejeu % MESURE_OCTETS;
+  uint32_t total = 0;
+  size_t t = 0;
+  for (uint32_t s = segPremier; s <= segDernier; s++) {
+    t = tailleSegment(s);
+    if (s == segPremier && posRejeu > t) posRejeu = 0;   // incohérent : on repart du début du segment
+    total += t / MESURE_OCTETS;
+  }
+  total -= posRejeu / MESURE_OCTETS;
+  // Fin du dernier segment incomplète (écriture coupée) : les mesures suivantes iront dans un nouveau segment
+  if (t % MESURE_OCTETS != 0) segDernier++;
+  nbAttenteBin = total;
+  majAttente();
+}
+
+// Mémoire pleine : supprime le segment le plus ancien (false s'il ne reste que celui en cours d'écriture)
+static bool sacrifierPlusAncien() {
+  if (segPremier >= segDernier) return false;
+  size_t t = tailleSegment(segPremier);
+  uint32_t perdues = (t > posRejeu) ? (uint32_t)((t - posRejeu) / MESURE_OCTETS) : 0;
+  supprimerSegment(segPremier);
+  segPremier++;
+  posRejeu = 0;
+  sauverPositionRejeu();
+  nbAttenteBin = (nbAttenteBin > perdues) ? nbAttenteBin - perdues : 0;
+  nbMesuresSacrifiees += perdues;
+  majAttente();
+  if (perdues > 0) Console.printf("Mémoire hors ligne pleine : %u mesures les plus anciennes supprimées.\n", (unsigned)perdues);
+  return true;
+}
+
+// Reste-t-il dans LittleFS la place d'un segment entier, en plus de la marge qu'il lui faut pour fonctionner ?
+static bool placeLibre() {
+  size_t total = LittleFS.totalBytes(), pris = LittleFS.usedBytes();
+  return total > pris && total - pris >= SEGMENT_OCTETS + MARGE_LIBRE_OCTETS;
+}
+
+// Range une mesure en flash (pas de réseau, ou envoi raté) : ajoutée à la fin du segment en cours
+void stockerMesure(const Mesure &m) {
+  if (!fsOK) { Console.println("Mémoire flash indisponible : mesure perdue."); return; }
+  size_t t = tailleSegment(segDernier);
+  if (t + MESURE_OCTETS > SEGMENT_OCTETS) {   // segment plein : on en commence un autre
+    segDernier++;
+    t = 0;
+  }
+  if (t == 0) {   // nouveau segment : au plus NB_SEGMENTS_MAX, et la place d'un segment entier
+    while (segDernier - segPremier + 1 > NB_SEGMENTS_MAX || !placeLibre()) {
+      if (!sacrifierPlusAncien()) break;
+    }
+  }
+  uint8_t o[MESURE_OCTETS];
+  coderMesure(m, o);
+  File f = LittleFS.open(cheminSegment(segDernier), FILE_APPEND);
+  if (!f && !LittleFS.exists(DOSSIER_MESURES)) {   // dossier disparu (flash reformatée ?) : recréé
+    LittleFS.mkdir(DOSSIER_MESURES);
+    f = LittleFS.open(cheminSegment(segDernier), FILE_APPEND);
+  }
+  size_t ecrits = f ? f.write(o, MESURE_OCTETS) : 0;
+  if (f) f.close();
+  if (ecrits != MESURE_OCTETS) {
+    if (ecrits > 0) segDernier++;   // fin de fichier incomplète : la suite ira dans un autre segment
+    Console.println("Erreur d'écriture en flash : mesure perdue.");
+    return;
+  }
+  nbAttenteBin++;
+  majAttente();
+  LOG("Mesure stockée hors ligne (%u en attente).\n", (unsigned)nbLignesAttente);
+}
+
+// Prochaine mesure binaire à renvoyer (false : il n'y en a plus). valide = false : mesure abîmée, à écarter
+// (validerMesure). Un segment entièrement renvoyé est supprimé au passage.
+bool lireProchaineMesure(Mesure &m, bool &valide) {
+  for (uint8_t i = 0; i <= NB_SEGMENTS_MAX + 1; i++) {
+    size_t t = tailleSegment(segPremier);
+    if (posRejeu + MESURE_OCTETS <= t) {
+      uint8_t o[MESURE_OCTETS];
+      File f = LittleFS.open(cheminSegment(segPremier), "r");
+      bool lu = f && f.seek(posRejeu) && f.read(o, MESURE_OCTETS) == MESURE_OCTETS;
+      if (f) f.close();
+      valide = lu && decoderMesure(o, m);
+      return true;
+    }
+    if (segPremier >= segDernier) {   // tout est renvoyé : place libérée
+      supprimerSegment(segPremier);
+      posRejeu = 0;
+      sauverPositionRejeu();
+      nbAttenteBin = 0;
+      majAttente();
+      return false;
+    }
+    supprimerSegment(segPremier);   // segment entièrement renvoyé : au suivant
+    segPremier++;
+    posRejeu = 0;
+    sauverPositionRejeu();
+  }
+  return false;   // (n'arrive pas : jamais plus de NB_SEGMENTS_MAX segments)
+}
+
+// La mesure lue vient d'être traitée (envoyée, refusée définitivement, ou écartée) : on avance
+void validerMesure() {
+  posRejeu += MESURE_OCTETS;
+  if (nbAttenteBin > 0) nbAttenteBin--;
+  // Dernière mesure du dernier segment : place libérée tout de suite
+  if (nbAttenteBin == 0 && segPremier == segDernier && posRejeu >= tailleSegment(segPremier)) {
+    supprimerSegment(segPremier);
+    posRejeu = 0;
+  }
+  sauverPositionRejeu();
+  majAttente();
+}
+
+// Commande vider_file : supprime toutes les mesures binaires en attente
+void viderStockageBinaire() {
+  if (fsOK) for (uint32_t s = segPremier; s <= segDernier; s++) supprimerSegment(s);
+  segPremier = segDernier = 0;
+  posRejeu = 0;
+  nbAttenteBin = 0;
+  sauverPositionRejeu();
+  majAttente();
+}
+
+// --- Ancien format texte (versions d'avant) : une mesure JSON par ligne dans FICHIER_BACKLOG ---
+// Plus rien n'y est écrit ; ses lignes sont renvoyées en premier (ce sont les plus anciennes), puis il est supprimé.
+
+// Supprime l'ancien fichier et remet son compteur à zéro (tout a été renvoyé, ou vidage volontaire).
 void reinitialiserBacklog() {
   if (fsOK && LittleFS.exists(FICHIER_BACKLOG)) LittleFS.remove(FICHIER_BACKLOG);
   offsetRejeu = 0;
   tailleBacklog = 0;
-  nbLignesAttente = 0;
+  nbAttenteTexte = 0;
+  majAttente();
   prefs.putULong("off", 0);
 }
 
-// Fin d'un compactage (backlog.tmp COMPLET, drapeau "cpt" levé) : suppression de l'ancien, renommage, puis le renvoi
-// repart du début de la copie. Sert aussi au démarrage après une coupure : une étape déjà faite est sautée.
+// Fin d'un compactage de l'ancienne version (backlog.tmp COMPLET, drapeau "cpt" levé) interrompu par un redémarrage :
+// suppression de l'ancien fichier, renommage, puis le renvoi repart du début de la copie.
 static void terminerCompactage() {
   if (LittleFS.exists(FICHIER_TMP)) {
     if (LittleFS.exists(FICHIER_BACKLOG)) LittleFS.remove(FICHIER_BACKLOG);
@@ -2059,13 +2372,12 @@ static void terminerCompactage() {
   prefs.putBool("cpt", false);
 }
 
-// Au démarrage : reprend un compactage interrompu, puis retrouve la taille du fichier et le nombre de lignes à renvoyer
+// Au démarrage : termine un compactage interrompu, puis compte les lignes de l'ancien fichier à renvoyer
 void initialiserBacklog() {
   tailleBacklog = 0;
-  nbLignesAttente = 0;
+  nbAttenteTexte = 0;
+  majAttente();
   if (!fsOK) return;
-  // Coupure pendant un compactage ? Le drapeau "cpt" n'est levé qu'une fois backlog.tmp COMPLET :
-  // on termine le travail (suppression de l'ancien, renommage) sans rien perdre.
   if (prefs.getBool("cpt", false)) {
     terminerCompactage();
     Console.println("Compactage interrompu par une coupure : repris, aucune mesure perdue.");
@@ -2086,101 +2398,12 @@ void initialiserBacklog() {
     size_t n = f.read(buf, sizeof(buf));
     if (n == 0) break;
     for (size_t i = 0; i < n; i++) {
-      if (buf[i] == '\n') nbLignesAttente++;
+      if (buf[i] == '\n') nbAttenteTexte++;
     }
   }
   f.close();
-  Console.printf("Mesures en attente d'envoi : %u\n", (unsigned)nbLignesAttente);
-}
-
-// Réécrit le fichier en ne gardant que ce qui suit la position "depuis" (récupère la place).
-// Ordre pensé pour survivre à une coupure : copie complète -> drapeau "cpt" -> suppression -> renommage
-// (initialiserBacklog termine le travail si la carte redémarre au milieu).
-// Renvoie false si la copie a échoué : l'original reste alors intact.
-bool compacterBacklog(size_t depuis) {
-  if (depuis > tailleBacklog) depuis = tailleBacklog;
-  size_t aCopier = tailleBacklog - depuis;
-  if (LittleFS.totalBytes() - LittleFS.usedBytes() < aCopier + 16384) {
-    Console.println("Flash insuffisante pour compacter le fichier hors ligne.");
-    return false;
-  }
-  File src = LittleFS.open(FICHIER_BACKLOG, "r");
-  if (!src) return false;
-  src.seek(depuis);
-  File dst = LittleFS.open(FICHIER_TMP, "w");
-  if (!dst) { src.close(); return false; }
-  uint8_t buf[256];
-  size_t total = 0;
-  bool ok = true;
-  while (src.available()) {
-    size_t n = src.read(buf, sizeof(buf));
-    if (n == 0) break;
-    if (dst.write(buf, n) != n) { ok = false; break; }
-    total += n;
-    esp_task_wdt_reset();  // une grosse copie peut durer plusieurs secondes
-  }
-  src.close();
-  dst.close();
-  if (!ok) {
-    LittleFS.remove(FICHIER_TMP);
-    Console.println("Erreur d'écriture pendant le compactage : fichier hors ligne inchangé.");
-    return false;
-  }
-  prefs.putBool("cpt", true);  // à partir d'ici, un redémarrage termine le travail
-  terminerCompactage();
-  tailleBacklog = total;
-  return true;
-}
-
-// Fichier plein : on sacrifie le quart le plus ancien (une mesure récente vaut plus qu'une vieille)
-void purgerAnciennes() {
-  if (tailleBacklog <= offsetRejeu) return;
-  size_t cible = offsetRejeu + (tailleBacklog - offsetRejeu) / 4;
-  File f = LittleFS.open(FICHIER_BACKLOG, "r");
-  if (!f) return;
-  f.seek(offsetRejeu);
-  uint8_t buf[256];
-  size_t pos = offsetRejeu;   // position juste après la dernière ligne complète lue
-  uint32_t perdues = 0;
-  bool fini = false;
-  while (!fini && f.available()) {
-    size_t n = f.read(buf, sizeof(buf));
-    if (n == 0) break;
-    for (size_t i = 0; i < n; i++) {
-      pos++;
-      if (buf[i] == '\n') {
-        perdues++;
-        if (pos >= cible) { fini = true; break; }  // on s'arrête à la fin de la ligne qui contient la cible
-      }
-    }
-    esp_task_wdt_reset();
-  }
-  f.close();
-  if (perdues == 0) return;
-  if (compacterBacklog(pos)) {
-    nbLignesAttente = (nbLignesAttente > perdues) ? nbLignesAttente - perdues : 0;
-    Console.printf("Mémoire hors-ligne pleine : %u mesures les plus anciennes supprimées.\n", (unsigned)perdues);
-  }
-}
-
-void stockerRecord(const String &ligne) {
-  if (!fsOK) { Console.println("Mémoire flash indisponible : mesure perdue."); return; }
-  const size_t besoin = ligne.length() + 1;
-  if (tailleBacklog + besoin > TAILLE_MAX_BACKLOG && offsetRejeu > 0) compacterBacklog(offsetRejeu);  // récupère les lignes déjà renvoyées
-  if (tailleBacklog + besoin > TAILLE_MAX_BACKLOG) purgerAnciennes();                               // toujours plein : les plus vieilles partent
-  if (tailleBacklog + besoin > TAILLE_MAX_BACKLOG) {
-    Console.println("Mémoire hors-ligne pleine : mesure abandonnée.");
-    return;
-  }
-  // Mode « a » (append) : la mesure est ajoutée à la fin du fichier, une mesure par ligne.
-  File f = LittleFS.open(FICHIER_BACKLOG, "a");
-  if (!f) { Console.println("Erreur ouverture du fichier hors ligne."); return; }
-  f.print(ligne);
-  f.write('\n');
-  f.close();
-  tailleBacklog += besoin;
-  nbLignesAttente++;
-  LOG("Mesure stockée hors ligne (%u en attente).\n", (unsigned)nbLignesAttente);
+  if (nbAttenteTexte == 0) reinitialiserBacklog();   // rien à renvoyer : place libérée
+  majAttente();
 }
 
 // Lit la prochaine ligne à renvoyer ; "suite" = position juste après elle
@@ -2197,14 +2420,14 @@ bool lireProchaineLigne(String &ligne, size_t &suite) {
 // La ligne vient d'être traitée (envoyée ou refusée définitivement) : on avance
 void validerLigne(size_t suite) {
   offsetRejeu = suite;
-  if (nbLignesAttente > 0) nbLignesAttente--;
+  if (nbAttenteTexte > 0) nbAttenteTexte--;
+  majAttente();
   if (offsetRejeu >= tailleBacklog) {  // tout est renvoyé
     reinitialiserBacklog();
-    LOG("Historique entièrement renvoyé : mémoire libérée.\n");
+    LOG("Ancien fichier hors ligne entièrement renvoyé : supprimé.\n");
     return;
   }
   prefs.putULong("off", (uint32_t)offsetRejeu);
-  // (plus de compactage ici : recopier jusqu'à 400 Ko bloquait les envois plusieurs secondes en plein rattrapage)
 }
 
 // =====================================================================
@@ -2405,92 +2628,130 @@ ResultatPush envoyerLigne(const String &ligne) {
   return posterAuServeur(payload);
 }
 
-// Construit la mesure de la période écoulée (moyennes + pics) et remet les agrégats à zéro
-// Fabrique la mesure de la période écoulée en JSON (moyennes, pics, état de la carte), puis remet les agrégats à zéro.
+// Valeur arrondie au dixième, en entier : ligneDepuisMesure redonne exactement arrondi1(v) (même calcul en float)
+static int32_t enDixiemes(float v) { return (int32_t)roundf(v * 10.0f); }
+
+// Fabrique la mesure de la période écoulée (moyennes, pics, état de la carte), puis remet les agrégats à zéro.
 // Un champ hors bornes est omis : un seul champ invalide ferait refuser toute la requête par le serveur.
-bool construireRecord(String &ligne) {
+bool mesurerPeriode(Mesure &m) {
   bool aCO2 = (agCO2.n > 0);
   bool aPM = (agPM25.n > 0);
   if (!aCO2 && !aPM) return false;
 
-  JsonDocument doc;
-  // Ajout d'un champ entier, positif ou arrondi à 0,1 : un seul exemplaire du code d'ajout pour tous les champs.
-  // JsonString(nom, true) : clé gardée par adresse, sans copie (comme avec doc["..."]).
-  auto entier = [&doc](const char* nom, int v) { doc[JsonString(nom, true)] = v; };
-  auto positif = [&doc](const char* nom, uint32_t v) { doc[JsonString(nom, true)] = v; };
-  auto dixieme = [&doc](const char* nom, float v) { doc[JsonString(nom, true)] = arrondi1(v); };
-  // Champs standard attendus par AirCarto : identifiant de la carte, uptime, signal Wi-Fi, mémoire libre.
-  doc["device_id"] = deviceId;
-  positif("uptime", millis() / 1000);
+  m = Mesure();
+  m.uptime = millis() / 1000;
   if (reseauOK()) {
     int rssi = WiFi.RSSI();
-    if (rssi >= -120 && rssi <= 0) entier("rssi", rssi);
+    if (rssi >= -120 && rssi <= 0) { m.rssi = (int8_t)rssi; m.champs |= CH_RSSI; }
   }
-  positif("heap", ESP.getFreeHeap() + octetsReserveLibres());   // disponible, réserve HTTPS libre comprise (comme avant)
+  m.heap = ESP.getFreeHeap() + octetsReserveLibres();   // disponible, réserve HTTPS libre comprise (comme avant)
 
   // CO2 : moyenne de la période (co2) et pic (x_co2_max).
   if (aCO2) {
     float moy = agCO2.somme / agCO2.n;
-    if (dansBornes("co2", moy, 0, 10000)) entier("co2", (int)(moy + 0.5f));
-    if (dansBornes("x_co2_max", agCO2.maxi, 0, 10000)) entier("x_co2_max", (int)agCO2.maxi);
+    if (dansBornes("co2", moy, 0, 10000)) { m.co2 = (uint16_t)(int)(moy + 0.5f); m.champs |= CH_CO2; }
+    if (dansBornes("x_co2_max", agCO2.maxi, 0, 10000)) { m.co2Max = (uint16_t)(int)agCO2.maxi; m.champs |= CH_CO2_MAX; }
   }
   // Particules : moyennes PM1 / PM2.5 / PM10, pic de PM2.5, état du NextPM et sa température / humidité.
   if (aPM) {
     // même nom pour le champ et pour le message de dansBornes (champ omis hors bornes)
-    auto pm = [&dixieme](const char* nom, float v) { if (dansBornes(nom, v, 0, 1000)) dixieme(nom, v); };
-    pm("pm1", agPM1.somme / agPM1.n);
-    pm("pm25", agPM25.somme / agPM25.n);
-    pm("pm10", agPM10.somme / agPM10.n);
-    pm("x_pm25_max", agPM25.maxi);
-    entier("npm_status", (int)statutPM);   // champ officiel d'AirCarto (0 à 255) : libère une place de champ x_
-    if (!isnan(tempPM)) dixieme("x_temp_pm", tempPM);
-    if (!isnan(humPM)) dixieme("x_hum_pm", humPM);
+    auto pm = [&m](const char* nom, float v, uint16_t &dest, uint16_t bit) {
+      if (dansBornes(nom, v, 0, 1000)) { dest = (uint16_t)enDixiemes(v); m.champs |= bit; }
+    };
+    pm("pm1", agPM1.somme / agPM1.n, m.pm1, CH_PM1);
+    pm("pm25", agPM25.somme / agPM25.n, m.pm25, CH_PM25);
+    pm("pm10", agPM10.somme / agPM10.n, m.pm10, CH_PM10);
+    pm("x_pm25_max", agPM25.maxi, m.pm25Max, CH_PM25_MAX);
+    m.statutPm = statutPM;   // champ officiel d'AirCarto (0 à 255) : libère une place de champ x_
+    m.champs |= CH_NPM;
+    // Température et humidité internes du NextPM, en dixièmes signés. Un arrondi à « -0,0 » est gardé par un bit
+    // (JSON identique). Au-delà de ±3000 : valeur absurde (capteur en panne), omise.
+    auto signe = [&m](const char* nom, float v, int16_t &dest, uint16_t bit, uint16_t bitZn) {
+      if (isnan(v) || !dansBornes(nom, v, -3000, 3000)) return;
+      float r = roundf(v * 10.0f);
+      dest = (int16_t)r;
+      m.champs |= bit;
+      if (dest == 0 && signbit(r)) m.champs |= bitZn;
+    };
+    signe("x_temp_pm", tempPM, m.tempPm, CH_TEMP, CH_TEMP_ZN);
+    signe("x_hum_pm", humPM, m.humPm, CH_HUM, CH_HUM_ZN);
   }
   // Champs personnalisés « x_ » (10 au maximum, imposé par AirCarto ; 9 utilisés) : alimentation, aération détectée,
   // % du temps au-dessus de 1000 ppm, cause du dernier redémarrage.
-  entier("x_alim", estSurSecteur ? 1 : 0);
-  entier("x_aeration", aerationPeriode ? 1 : 0);
-  if (nCO2Total > 0) dixieme("x_pct_co2_1000", 100.0f * nCO2Haut / nCO2Total);
-  entier("x_reset", (int)esp_reset_reason());
-
-  // Métadonnées internes (retirées avant l'envoi) : quand la mesure a été faite
-  positif("_u", millis() / 1000);
-  positif("_e", heureValide() ? (uint32_t)time(nullptr) : (uint32_t)0);
-  positif("_b", bootId);
-
-  ligne = "";
-  serializeJson(doc, ligne);
+  if (estSurSecteur) m.champs |= CH_ALIM;
+  if (aerationPeriode) m.champs |= CH_AERATION;
+  if (nCO2Total > 0) { m.pctCo2 = (uint16_t)enDixiemes(100.0f * nCO2Haut / nCO2Total); m.champs |= CH_PCT; }
+  m.reset = (uint8_t)esp_reset_reason();
+  // Quand la mesure a été faite (métadonnées internes, retirées avant l'envoi)
+  m.epoch = heureValide() ? (uint32_t)time(nullptr) : (uint32_t)0;
+  m.boot = bootId;
 
   agregatRaz(agCO2); agregatRaz(agPM1); agregatRaz(agPM25); agregatRaz(agPM10);
   aerationPeriode = false;
   return true;
 }
 
-// Retire la plus ancienne mesure déposée (mutexEnvoi déjà pris). Copies et non déplacements : chaque case garde
-// la place réservée au démarrage (TAILLE_PENDANTE).
+// Ligne JSON d'une mesure, telle qu'elle part vers AirCarto (envoyerLigne retire ensuite _u, _e, _b et ajoute x_age_s).
+// Mêmes champs, même ordre et mêmes types qu'avant le stockage binaire : le serveur reçoit exactement la même chose.
+void ligneDepuisMesure(const Mesure &m, String &ligne) {
+  JsonDocument doc;
+  // JsonString(nom, true) : clé gardée par adresse, sans copie (comme avec doc["..."]).
+  auto entier = [&doc](const char* nom, int v) { doc[JsonString(nom, true)] = v; };
+  auto positif = [&doc](const char* nom, uint32_t v) { doc[JsonString(nom, true)] = v; };
+  auto dixieme = [&doc](const char* nom, int32_t n) { doc[JsonString(nom, true)] = (float)n / 10.0f; };
+  auto dixiemeSigne = [&doc, &m](const char* nom, int16_t n, uint16_t bitZn) {
+    doc[JsonString(nom, true)] = (n == 0 && (m.champs & bitZn)) ? -0.0f : (float)n / 10.0f;
+  };
+  auto a = [&m](uint16_t bit) { return (m.champs & bit) != 0; };
+  // Champs standard attendus par AirCarto : identifiant de la carte, uptime, signal Wi-Fi, mémoire libre.
+  doc["device_id"] = deviceId;
+  positif("uptime", m.uptime);
+  if (a(CH_RSSI)) entier("rssi", m.rssi);
+  positif("heap", m.heap);
+  if (a(CH_CO2)) entier("co2", m.co2);
+  if (a(CH_CO2_MAX)) entier("x_co2_max", m.co2Max);
+  if (a(CH_PM1)) dixieme("pm1", m.pm1);
+  if (a(CH_PM25)) dixieme("pm25", m.pm25);
+  if (a(CH_PM10)) dixieme("pm10", m.pm10);
+  if (a(CH_PM25_MAX)) dixieme("x_pm25_max", m.pm25Max);
+  if (a(CH_NPM)) entier("npm_status", m.statutPm);
+  if (a(CH_TEMP)) dixiemeSigne("x_temp_pm", m.tempPm, CH_TEMP_ZN);
+  if (a(CH_HUM)) dixiemeSigne("x_hum_pm", m.humPm, CH_HUM_ZN);
+  entier("x_alim", a(CH_ALIM) ? 1 : 0);
+  entier("x_aeration", a(CH_AERATION) ? 1 : 0);
+  if (a(CH_PCT)) dixieme("x_pct_co2_1000", m.pctCo2);
+  entier("x_reset", m.reset);
+  positif("_u", m.uptime);
+  positif("_e", m.epoch);
+  positif("_b", m.boot);
+  ligne = "";
+  ligne.reserve(400);
+  serializeJson(doc, ligne);
+}
+
+// Retire la plus ancienne mesure déposée (mutexEnvoi déjà pris).
 static void retirerPremierePendante() {
   for (uint8_t i = 1; i < nbPendantes; i++) pendantes[i - 1] = pendantes[i];
   nbPendantes--;
-  pendantes[nbPendantes] = "";
 }
 
 // loop() dépose la mesure ; la tâche d'envoi la prend (réseau, ou fichier hors ligne si pas de réseau)
-void deposerMesure(const String &ligne) {
+void deposerMesure(const Mesure &m) {
   xSemaphoreTake(mutexEnvoi, portMAX_DELAY);
   // la tâche d'envoi n'a rien traité depuis plusieurs périodes : on sacrifie la plus ancienne
   if (nbPendantes >= NB_PENDANTES) retirerPremierePendante();
-  pendantes[nbPendantes++] = ligne;
+  pendantes[nbPendantes++] = m;
   xSemaphoreGive(mutexEnvoi);
 }
 
 // Côté tâche d'envoi : remet en TÊTE une mesure fraîche dont l'envoi a été reporté (PUSH_REPORTE). Seulement s'il
 // reste de la place pour la mesure suivante (sinon loop sacrifierait la plus ancienne) : sinon, false -> flash.
-bool remettrePendante(const String &ligne) {
+bool remettrePendante(const Mesure &m) {
   bool ok = false;
   xSemaphoreTake(mutexEnvoi, portMAX_DELAY);
   if (nbPendantes < NB_PENDANTES - 1) {
     for (int i = nbPendantes; i > 0; i--) pendantes[i] = pendantes[i - 1];
-    pendantes[0] = ligne;
+    pendantes[0] = m;
     nbPendantes++;
     ok = true;
   }
@@ -2499,11 +2760,11 @@ bool remettrePendante(const String &ligne) {
 }
 
 // Côté tâche d'envoi : prend la plus ancienne mesure déposée (false s'il n'y en a pas)
-bool sortirPendante(String &ligne) {
+bool sortirPendante(Mesure &m) {
   bool ok = false;
   xSemaphoreTake(mutexEnvoi, portMAX_DELAY);
   if (nbPendantes > 0) {
-    ligne = pendantes[0];
+    m = pendantes[0];
     retirerPremierePendante();
     ok = true;
   }
@@ -2516,31 +2777,51 @@ void finaliserPeriode() {
 #if MODE_DEMO
   return;  // les fausses valeurs ne partent jamais vers le serveur
 #endif
-  String ligne;
-  if (!construireRecord(ligne)) {
+  Mesure m;
+  if (!mesurerPeriode(m)) {
     LOG("Période sans mesure valide : rien à enregistrer.\n");
     return;
   }
-  deposerMesure(ligne);
+  deposerMesure(m);
 }
 
-// Renvoie la plus ancienne mesure stockée. Les lignes écartées SANS envoi (vides, illisibles, heure inconnue)
-// sont passées à la suite, sans attendre le créneau de 10 s : avant, chacune coûtait un créneau entier.
+// Renvoie la plus ancienne mesure stockée : l'ancien fichier texte d'abord (s'il en reste), puis les mesures
+// binaires. Celles écartées SANS envoi (vides, illisibles, abîmées, heure inconnue) sont passées à la suite, sans
+// attendre le créneau de 10 s : avant, chacune coûtait un créneau entier.
 void rejouerUneLigne() {
   for (uint8_t essais = 0; essais < 50 && nbLignesAttente > 0; essais++) {
+    bool ancien = nbAttenteTexte > 0;
     String ligne;
     size_t suite = 0;
-    if (!lireProchaineLigne(ligne, suite)) {  // fichier incohérent : on repart propre
-      reinitialiserBacklog();
-      return;
+    if (ancien) {
+      if (!lireProchaineLigne(ligne, suite)) {  // fichier incohérent : on le laisse de côté
+        reinitialiserBacklog();
+        continue;
+      }
+      ligne.trim();
+      if (ligne.length() == 0) { validerLigne(suite); continue; }
+    } else {
+      Mesure m;
+      bool valide = false;
+      if (!lireProchaineMesure(m, valide)) return;   // plus rien à renvoyer
+      if (!valide) {
+        if (nbMesuresIllisibles++ == 0) Console.println("Mesure hors ligne abîmée en flash : écartée.");
+        validerMesure();
+        continue;
+      }
+      ligneDepuisMesure(m, ligne);
     }
-    ligne.trim();
-    if (ligne.length() == 0) { validerLigne(suite); continue; }
     LOG("Renvoi d'une mesure stockée (%u en attente)...\n", (unsigned)nbLignesAttente);
     ResultatPush r = envoyerLigne(ligne);
-    if (r == PUSH_INVALIDE) { validerLigne(suite); esp_task_wdt_reset(); continue; }
+    if (r == PUSH_INVALIDE) {
+      if (ancien) validerLigne(suite); else validerMesure();
+      esp_task_wdt_reset();
+      continue;
+    }
     if (r == PUSH_ATTENDRE) { tEssaiNtp = millis(); return; }   // on relira dans ATTENTE_NTP_REESSAI_MS
-    if (r == PUSH_OK || r == PUSH_REJETE) validerLigne(suite);
+    if (r == PUSH_OK || r == PUSH_REJETE) {
+      if (ancien) validerLigne(suite); else validerMesure();
+    }
     return;  // un POST a eu lieu : le créneau est pris
   }
 }
@@ -2561,17 +2842,18 @@ void gererEnvois(unsigned long now) {
   if (demandeVider) {  // commande "vider_file"
     demandeVider = false;
     reinitialiserBacklog();
+    viderStockageBinaire();
     Console.println("File d'attente vidée.");
   }
 
   bool enLigne = reseauOK() && cleOK() && (!cleInvalide || now - tCleRefusee >= ESSAI_CLE_MS);   // clé refusée : un essai / 15 min
 
-  String ligne;
+  Mesure m;
   // Pas de réseau (ou pas de clé valide) : tout ce qui attend en RAM est mis de côté en flash
   if (!enLigne) {
     tAttenteHeure = 0;
-    while (sortirPendante(ligne)) {
-      stockerRecord(ligne);
+    while (sortirPendante(m)) {
+      stockerMesure(m);
       if (etatEnvoi == 1) etatEnvoi = 2;
     }
     return;
@@ -2582,10 +2864,12 @@ void gererEnvois(unsigned long now) {
     tPasAvant = 0;
   }
 
-  if (sortirPendante(ligne)) {
+  if (sortirPendante(m)) {
+    String ligne;
+    ligneDepuisMesure(m, ligne);
     ResultatPush r = envoyerLigne(ligne);
-    if (r == PUSH_REPORTE && remettrePendante(ligne)) return;   // rien n'est parti : elle attend en RAM le créneau suivant
-    if (r == PUSH_REESSAYER || r == PUSH_CLE_INVALIDE || r == PUSH_ATTENDRE || r == PUSH_REPORTE) stockerRecord(ligne);
+    if (r == PUSH_REPORTE && remettrePendante(m)) return;   // rien n'est parti : elle attend en RAM le créneau suivant
+    if (r == PUSH_REESSAYER || r == PUSH_CLE_INVALIDE || r == PUSH_ATTENDRE || r == PUSH_REPORTE) stockerMesure(m);
     return;
   }
   if (nbLignesAttente == 0) return;
@@ -5207,7 +5491,10 @@ void afficherStatus() {
                 (unsigned)etatEnvoi, ecartCourantMs(), margePushMs);
   if (nbReportsMemoire > 0) Console.printf(" | reportés (mémoire ou autre connexion HTTPS) : %u", (unsigned)nbReportsMemoire);
   Console.println();
-  Console.printf("file d'attente : %u mesures (%u octets de fichier)", (unsigned)nbLignesAttente, (unsigned)tailleBacklog);
+  Console.printf("file d'attente : %u mesures | réserve hors ligne utilisée : %u %% (%u mesures au plus)", (unsigned)nbLignesAttente,
+                 (unsigned)((nbAttenteBin * 100UL + NB_SEGMENTS_MAX * MESURES_PAR_SEGMENT - 1) / (NB_SEGMENTS_MAX * MESURES_PAR_SEGMENT)),
+                 (unsigned)(NB_SEGMENTS_MAX * MESURES_PAR_SEGMENT));
+  if (nbAttenteTexte > 0) Console.printf(" | ancien format : %u", (unsigned)nbAttenteTexte);
   if (nbLignesAttente > 0 && reseauOK()) {
     // créneaux libres pour le retard = 1 envoi / écart, moins les mesures fraîches (1 / période)
     float parS = 1000.0f / ecartCourantMs() - 1000.0f / periodeMesureMs();
@@ -5215,6 +5502,9 @@ void afficherStatus() {
   }
   Console.println();
   if (nbSansHeure > 0) Console.printf("mesures sans heure abandonnées (coupure de courant hors ligne) : %u\n", (unsigned)nbSansHeure);
+  if (nbMesuresSacrifiees > 0 || nbMesuresIllisibles > 0)
+    Console.printf("hors ligne : %u mesures anciennes supprimées (réserve pleine) | %u abîmées écartées\n",
+                   (unsigned)nbMesuresSacrifiees, (unsigned)nbMesuresIllisibles);
   Console.printf("CO2 : %s%s | lectures impossibles écartées : %u%s\n",
                 mCO2.etat == CAPTEUR_OK ? "ok" : (mCO2.etat == CAPTEUR_CHAUFFE ? "préchauffage" : "en erreur"),
                 (mCO2.etat == CAPTEUR_ERREUR && codeMhz != RESULT_OK) ? (String(" (code ") + codeMhz + " : " + texteCodeMhz(codeMhz) + ")").c_str() : "",
@@ -5900,9 +6190,6 @@ void setup() {
     Console.println("HTTPS : réserve mémoire impossible avec cette version de mbedTLS (fonctionnement d'avant).");
   else
     Console.printf("HTTPS : %u tampon(s) de %u octets réservés.\n", (unsigned)nbTamponsTls, (unsigned)TAMPON_TLS_OCTETS);
-  // Mesures en attente : leur place est prise maintenant, une fois pour toutes (une mesure fait ~350 octets). Prise
-  // au fil de l'eau, elle tombait n'importe où, souvent dans la place que venait de libérer une connexion HTTPS.
-  for (uint8_t i = 0; i < NB_PENDANTES; i++) pendantes[i].reserve(TAILLE_PENDANTE);
   lireRebootDistant();                        // ce démarrage vient-il d'un « reboot » demandé à distance ?
 #if CONSOLE_DISTANTE
   mutexJournal = xSemaphoreCreateMutex();     // journal à distance
@@ -5929,8 +6216,13 @@ void setup() {
   // Monte la mémoire flash comme un petit disque (true = la formate si c'est le premier démarrage).
   fsOK = LittleFS.begin(true);
   if (!fsOK) Console.println("Erreur montage LittleFS : pas de stockage hors ligne.");
-  // Compte les mesures qui attendent d'être renvoyées (et termine un compactage interrompu par une coupure).
+  // Compte les mesures qui attendent d'être renvoyées : ancien fichier texte (et compactage interrompu par une
+  // coupure), puis mesures binaires.
   initialiserBacklog();
+  initialiserStockageBinaire();
+  Console.printf("Mesures en attente d'envoi : %u", (unsigned)nbLignesAttente);
+  if (nbAttenteTexte > 0) Console.printf(" (dont %u à l'ancien format texte, renvoyées en premier)", (unsigned)nbAttenteTexte);
+  Console.println();
 
   // Broche de détection secteur (entrée seule) : on lit aussi l'état de départ.
   pinMode(PIN_SECTEUR, INPUT);
