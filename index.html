@@ -1820,7 +1820,7 @@
           <dt data-i18n="pied.grandeurs.dt">Grandeurs</dt>
           <dd data-i18n="pied.grandeurs.dd">PM1, PM2.5 et PM10 (µg/m³) · CO₂ (ppm) · température et humidité dans le boîtier du NextPM</dd>
           <dt data-i18n="pied.cadence.dt">Cadence</dt>
-          <dd data-i18n="pied.cadence.dd">Capteurs lus chaque seconde ; une mesure (moyenne et pic) toutes les ~10 s, 30 s hors ligne</dd>
+          <dd data-i18n="pied.cadence.dd">Capteurs lus chaque seconde ; une mesure (moyenne et pic) toutes les ~10 s, 30 s pendant une longue coupure</dd>
           <dt data-i18n="pied.incert.dt">Incertitude</dt>
           <dd data-i18n="pied.incert.dd">±(1 µg/m³ + 10 %) pour les particules, ±(50 ppm + 5 %) pour le CO₂ (fiches techniques)</dd>
           <dt data-i18n="pied.actualisation.dt">Actualisation</dt>
@@ -1918,7 +1918,7 @@ const MOYENNE = { "-6h": "5m", "-24h": "15m", "-7d": "1h" };
 // (secondes écoulées entre la mesure et son envoi) : heure réelle = heure de réception − x_age_s.
 // Pour que la correction soit juste, il faut des points NON moyennés par le serveur (sinon une mesure
 // rejouée se mélange à une mesure en direct dans la même moyenne). On demande donc :
-//   - FREQ_API : "" = points bruts (une mesure toutes les 10 s, 30 s pendant une coupure) ; sinon, une moyenne fine du serveur ;
+//   - FREQ_API : "" = points bruts (une mesure toutes les 10 s, 30 s pendant une longue coupure) ; sinon, une moyenne fine du serveur ;
 //   - FREQ_SECOURS : utilisée si le serveur refuse la requête sans "freq".
 // La moyenne affichée (MOYENNE ci-dessus) est ensuite recalculée ici, par la page.
 const CHAMP_AGE = "x_age_s";const FREQ_API = { "-6h": "", "-24h": "", "-7d": "5m" };

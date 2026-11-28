@@ -58,7 +58,8 @@
  * CHAMPS ENVOYÉS (JSON plat, nombres uniquement), en HTTPS (la clé du groupe ne circule plus en clair) :
  *   standard : device_id, uptime, rssi, heap, co2, pm1, pm25, pm10, npm_status (octet d'état du NextPM)
  *              (co2 / pm = MOYENNE des lectures de la période : capteurs lus chaque seconde, une mesure toutes
- *               les 10 s en direct, 30 s hors ligne ou pendant un rattrapage, 60 s sur batterie)
+ *               les 10 s en direct comme hors ligne (30 s au-delà de ~19 h de coupure), 30 à 60 s pendant un
+ *               rattrapage, 60 s sur batterie)
  *   perso :
  *     x_age_s          secondes entre la mesure et son envoi
  *                       (0-2 en direct, plus pour une mesure rejouée)
@@ -88,7 +89,8 @@
  *     arrive un peu plus vite que le serveur ne les accepte : elles s'empileraient ;
  *   - des mesures en retard : une mesure fraîche toutes les 30 s (2 créneaux sur 3 pour le retard), et toutes
  *     les 60 s au-delà de 10 en retard ; "status" donne le temps de rattrapage estimé.
- *   - hors ligne : une mesure toutes les 30 s, rangée en binaire (42 octets) : ~5,6 jours dans la mémoire flash.
+ *   - hors ligne : une mesure toutes les 10 s comme en direct pendant ~19 h, puis toutes les 30 s, rangée en binaire
+ *     (42 octets) : la mémoire flash tient 4 jours de coupure.
  *
  * VERSIONS : ce programme est écrit pour ESP32 Arduino 2.x. Dans platformio.ini :
  *   platform = espressif32@^6.0.0
@@ -305,8 +307,8 @@ static const unsigned long LECTURE_EN_PANNE_MS     = 10000;      // capteur en p
                                                                   // ratée attend la fin du délai de réponse : jusqu'à 2 s en Modbus)
 static const uint8_t ECHECS_AVANT_PANNE            = 10;         // lectures ratées de suite avant « en panne » (~10 s)
 static const unsigned long INTERVALLE_PAGE_MS       = 8000;       // durée d'affichage de chaque page (une seule information par page)
-static const unsigned long PERIODE_MESURE_MS        = 10000;      // en direct : une mesure (moyenne + pic des lectures) toutes les 10 s
-static const unsigned long PERIODE_MESURE_HORS_LIGNE_MS = 30000;  // hors ligne, ou quelques mesures en retard : toutes les 30 s
+static const unsigned long PERIODE_MESURE_MS        = 10000;      // en direct, et au début d'une coupure : une mesure (moyenne + pic des lectures) toutes les 10 s
+static const unsigned long PERIODE_MESURE_RETARD_MS = 30000;      // coupure longue, ou réseau revenu avec quelques mesures en retard : toutes les 30 s
 static const unsigned long PERIODE_MESURE_BATT_MS   = 60000;      // sur batterie
 static const unsigned long PERIODE_MESURE_RATTRAPAGE_MS = 60000;  // pendant le renvoi d'un gros retard (voir SEUIL_RATTRAPAGE)
 static const uint32_t SEUIL_RATTRAPAGE              = 10;         // plus de 10 mesures en retard : 1 mesure / min le temps de rattraper
@@ -371,9 +373,19 @@ static const uint32_t WDT_TIMEOUT_S                  = 60;        // watchdog : 
 // envois et demandait deux fois la place). Le JSON pour AirCarto n'est fabriqué qu'à l'envoi (ligneDepuisMesure).
 static const char* DOSSIER_MESURES = "/m";
 static const size_t MESURE_OCTETS = 42;              // format : voir coderMesure
-static const uint16_t MESURES_PAR_SEGMENT = 672;     // 672 x 42 = 28 224 octets : 7 blocs de 4 Ko de LittleFS (~5,6 h à 30 s)
+static const uint16_t MESURES_PAR_SEGMENT = 672;     // 672 x 42 = 28 224 octets : 7 blocs de 4 Ko de LittleFS (~1,9 h à 10 s)
 static const size_t SEGMENT_OCTETS = (size_t)MESURES_PAR_SEGMENT * MESURE_OCTETS;
-static const uint8_t NB_SEGMENTS_MAX = 24;           // 24 x 672 = 16 128 mesures : ~5,6 jours hors ligne à une mesure / 30 s
+static const uint8_t NB_SEGMENTS_MAX = 24;           // 24 x 672 = 16 128 mesures
+static const uint32_t CAPACITE_HORS_LIGNE = (uint32_t)NB_SEGMENTS_MAX * MESURES_PAR_SEGMENT;
+// Rythme hors ligne : une mesure toutes les 10 s tant que la réserve en contient moins de MESURES_FINES_HORS_LIGNE,
+// puis toutes les 30 s, pour qu'une coupure de AUTONOMIE_HORS_LIGNE_S tienne dans la réserve sans rien perdre.
+// Avec x mesures à 10 s et le reste à 30 s : 10 x + 30 (CAPACITE - x) = AUTONOMIE, d'où x.
+static const uint32_t AUTONOMIE_HORS_LIGNE_S = 4UL * 86400UL;   // 4 jours
+static const uint32_t MESURES_FINES_HORS_LIGNE =
+    (PERIODE_MESURE_RETARD_MS / 1000UL * CAPACITE_HORS_LIGNE - AUTONOMIE_HORS_LIGNE_S)
+    / ((PERIODE_MESURE_RETARD_MS - PERIODE_MESURE_MS) / 1000UL);   // 6 912 : les ~19 premières heures de coupure
+static_assert(PERIODE_MESURE_RETARD_MS / 1000UL * CAPACITE_HORS_LIGNE >= AUTONOMIE_HORS_LIGNE_S
+              && MESURES_FINES_HORS_LIGNE <= CAPACITE_HORS_LIGNE, "réserve trop petite pour AUTONOMIE_HORS_LIGNE_S");
 static const size_t MARGE_LIBRE_OCTETS = 98304;      // place toujours laissée libre à LittleFS (24 blocs) : il en a besoin
                                                      // pour écrire (copie du dernier bloc) et répartir l'usure de la flash
 // Ancien format (versions d'avant) : une mesure JSON par ligne. Encore lu et renvoyé en premier, pour ne rien perdre au
@@ -1104,16 +1116,18 @@ bool estNuit() {
 
 // Durée d'une période de mesure (la moyenne de toutes les lectures de la période est envoyée) :
 //   - en direct, rien en retard : 10 s ;
-//   - hors ligne (ou clé absente / refusée) : 30 s, pour que la mémoire flash garde ~10 h ;
-//   - des mesures en retard : 30 s, puis 60 s au-delà de SEUIL_RATTRAPAGE. Le serveur n'accepte qu'un envoi
-//     toutes les 10 s : chaque mesure fraîche en moins laisse un créneau au retard ;
+//   - hors ligne (ou clé absente / refusée) : 10 s aussi, comme en direct, pendant les ~19 premières heures
+//     (MESURES_FINES_HORS_LIGNE en réserve), puis 30 s : la réserve en flash (binaire) tient ainsi 4 jours de coupure.
+//     Les mesures sont envoyées au retour du réseau ;
+//   - des mesures en retard (réseau revenu) : 30 s, puis 60 s au-delà de SEUIL_RATTRAPAGE. Le serveur n'accepte qu'un
+//     envoi toutes les 10 s : chaque mesure fraîche en moins laisse un créneau au retard (à 10 s, il ne baisserait jamais) ;
 //   - sur batterie : 60 s (énergie).
 bool envoiPossible();   // (plus bas, avec l'envoi)
 unsigned long periodeMesureMs() {
   if (!estSurSecteur) return PERIODE_MESURE_BATT_MS;
-  if (!envoiPossible()) return PERIODE_MESURE_HORS_LIGNE_MS;
+  if (!envoiPossible()) return (nbLignesAttente < MESURES_FINES_HORS_LIGNE) ? PERIODE_MESURE_MS : PERIODE_MESURE_RETARD_MS;
   if (nbLignesAttente > SEUIL_RATTRAPAGE) return PERIODE_MESURE_RATTRAPAGE_MS;
-  if (nbLignesAttente > 0) return PERIODE_MESURE_HORS_LIGNE_MS;
+  if (nbLignesAttente > 0) return PERIODE_MESURE_RETARD_MS;
   return PERIODE_MESURE_MS;
 }
 
@@ -2891,7 +2905,7 @@ bool mesureDue(unsigned long now, unsigned long tDebut) {
   unsigned long p = periodeMesureMs();
   unsigned long ecoule = now - tDebut;
   if (ecoule < p) return false;
-  if (p != PERIODE_MESURE_MS) return true;                 // hors ligne, rattrapage, batterie : rythme fixe
+  if (p != PERIODE_MESURE_MS || !envoiPossible()) return true;   // hors ligne, rattrapage, batterie : rythme fixe
   if (ecoule >= ATTENTE_CRENEAU_MAX_MS) return true;
   if (nbPendantes > 0) return false;                       // la précédente n'est pas encore partie
   if (!dejaPoste) return true;
@@ -5492,8 +5506,7 @@ void afficherStatus() {
   if (nbReportsMemoire > 0) Console.printf(" | reportés (mémoire ou autre connexion HTTPS) : %u", (unsigned)nbReportsMemoire);
   Console.println();
   Console.printf("file d'attente : %u mesures | réserve hors ligne utilisée : %u %% (%u mesures au plus)", (unsigned)nbLignesAttente,
-                 (unsigned)((nbAttenteBin * 100UL + NB_SEGMENTS_MAX * MESURES_PAR_SEGMENT - 1) / (NB_SEGMENTS_MAX * MESURES_PAR_SEGMENT)),
-                 (unsigned)(NB_SEGMENTS_MAX * MESURES_PAR_SEGMENT));
+                 (unsigned)((nbAttenteBin * 100UL + CAPACITE_HORS_LIGNE - 1) / CAPACITE_HORS_LIGNE), (unsigned)CAPACITE_HORS_LIGNE);
   if (nbAttenteTexte > 0) Console.printf(" | ancien format : %u", (unsigned)nbAttenteTexte);
   if (nbLignesAttente > 0 && reseauOK()) {
     // créneaux libres pour le retard = 1 envoi / écart, moins les mesures fraîches (1 / période)
@@ -6334,7 +6347,7 @@ void loop() {
     ajouterHistorique();
   }
 
-  // Toutes les 10 s en direct (30 s hors ligne ou en rattrapage, 60 s sur batterie) : la moyenne de la période
+  // Toutes les 10 s en direct (voir periodeMesureMs pour les autres cas) : la moyenne de la période
   // est prête, on la dépose pour l'envoi (en direct, calée sur le créneau du serveur : voir mesureDue).
   if (mesureDue(now, tPeriode)) {
     tPeriode = now;
