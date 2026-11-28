@@ -667,6 +667,10 @@ function duree(s) {
   if (s < 86400) return Math.floor(s / 3600) + " h " + String(Math.floor(s % 3600 / 60)).padStart(2, "0");
   return Math.floor(s / 86400) + " j " + Math.floor(s % 86400 / 3600) + " h";
 }
+// « le 28/11 à 14:02:07 » : jour et heure d'un instant (le journal, lui, n'affiche que l'heure sous un intertitre de jour)
+const FMT_JJMM = new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "2-digit" });
+function quand(t) { return "le " + FMT_JJMM.format(t) + " à " + heure(t); }
+const AGE_HORS_LIGNE_S = 600;   // sans échange depuis 10 min : « Hors ligne »
 function afficherEtat(rep) {
   carte = rep.carte || {};
   const indice = $("indice");
@@ -678,12 +682,18 @@ function afficherEtat(rep) {
   }
   const age = Math.max(0, Math.round((rep.maintenant - carte.vue) / 1000));
   if (age < 70) { indice.classList.add("en-ligne"); $("indiceMot").textContent = "En ligne"; }
-  else if (age < 600) { indice.classList.add("lente"); $("indiceMot").textContent = "Silencieuse"; }
+  else if (age < AGE_HORS_LIGNE_S) { indice.classList.add("lente"); $("indiceMot").textContent = "Silencieuse"; }
   else { indice.classList.add("absente"); $("indiceMot").textContent = "Hors ligne"; }
   $("indiceAge").textContent = "vue il y a " + duree(age);
   const morceaux = [];
   if (carte.version) morceaux.push("version " + carte.version);
-  if (carte.uptime) morceaux.push("allumée depuis " + duree(carte.uptime + age));
+  // Carte hors ligne : l'uptime reçu n'est plus à jour (elle a pu être coupée ou redémarrer), on ne l'affiche pas.
+  if (age < AGE_HORS_LIGNE_S) {
+    // Démarrage = dernier contact − uptime reçu : une heure fixe tant que la carte ne redémarre pas, avec le jour
+    // (le journal n'affiche que l'heure). Comparable à la ligne « ── démarrage de la carte ── ».
+    if (carte.uptime) morceaux.push("démarrée " + quand(carte.vue - carte.uptime * 1000) + " (il y a " + duree(carte.uptime + age) + ")");
+    if (carte.liaison) morceaux.push("reliée au relais depuis " + quand(carte.liaison));
+  }
   if (rep.commandesEnAttente) morceaux.push(rep.commandesEnAttente + " commande" + (rep.commandesEnAttente > 1 ? "s" : "") + " en attente");
   $("details").textContent = morceaux.join(", ");
   // la carte a pris les commandes en attente : la touche envoyée passe au vert

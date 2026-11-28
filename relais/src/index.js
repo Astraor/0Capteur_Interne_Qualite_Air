@@ -577,7 +577,8 @@ export class Relais {
         const parts = this.parts(), niveau = this.niveau();
         return json({
           lignes,
-          carte: { vue: this.vue || null, version: this.etat.version || null, uptime: this.uptime },
+          carte: { vue: this.vue || null, version: this.etat.version || null, uptime: this.uptime,
+                   liaison: Number(this.etat.liaison) || null },
           commandesEnAttente: attente,
           maintenant,
           // la page règle son rythme sur celui-ci, et affiche le quota du jour (en %)
@@ -627,6 +628,9 @@ export class Relais {
     if (boot && boot !== this.etat.boot) {
       aGarder.push([maintenant - millis, `── démarrage de la carte (version ${version}) ──`]);
       this.ecrire("boot", boot);
+      // 1er échange réussi après ce démarrage = « reliée au relais depuis » (le démarrage, lui, est daté par millis :
+      // l'écart entre les deux est le temps pris par le Wi-Fi, l'heure NTP et la connexion TLS)
+      this.ecrire("liaison", maintenant);
     }
     if (perdues > 0) aGarder.push([maintenant, `[… ${perdues} ligne(s) perdue(s) : journal plein sur la carte]`]);
     const lignes = texte.split("\n").filter((l) => l.length > 0).slice(-MAX_LIGNES_PAR_ENVOI);
