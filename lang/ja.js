@@ -324,7 +324,7 @@ window.I18N_DICT.ja = {
   "pied.grandeurs.dt": "測定項目",
   "pied.grandeurs.dd": "PM1・PM2.5・PM10(µg/m³)・CO₂(ppm)・NextPMケース内の温度と湿度",
   "pied.cadence.dt": "頻度",
-  "pied.cadence.dd": "センサーは毎秒読み取り。測定値(平均とピーク)は約10秒ごと、オフライン時は30秒ごと",
+  "pied.cadence.dd": "センサーは毎秒読み取り。測定値(平均とピーク)は約10秒ごと、長時間のオフライン時は30秒ごと",
   "pied.incert.dt": "不確かさ",
   "pied.incert.dd": "粒子 ±(1 µg/m³ + 10 %)、CO₂ ±(50 ppm + 5 %)(データシート)",
   "pied.actualisation.dt": "更新",

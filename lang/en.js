@@ -327,7 +327,7 @@ window.I18N_DICT.en = {
   "pied.grandeurs.dt": "Quantities",
   "pied.grandeurs.dd": "PM1, PM2.5 and PM10 (µg/m³) · CO₂ (ppm) · temperature and humidity inside the NextPM case",
   "pied.cadence.dt": "Rate",
-  "pied.cadence.dd": "Sensors read every second; one reading (average and peak) every ~10\u00a0s, 30\u00a0s offline",
+  "pied.cadence.dd": "Sensors read every second; one reading (average and peak) every ~10\u00a0s, 30\u00a0s during a long outage",
   "pied.incert.dt": "Uncertainty",
   "pied.incert.dd": "±(1 µg/m³ + 10 %) for particles, ±(50 ppm + 5 %) for CO₂ (datasheets)",
   "pied.actualisation.dt": "Refresh",

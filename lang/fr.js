@@ -332,7 +332,7 @@ window.I18N_DICT.fr = {
   "pied.grandeurs.dt": "Grandeurs",
   "pied.grandeurs.dd": "PM1, PM2.5 et PM10 (µg/m³) · CO₂ (ppm) · température et humidité dans le boîtier du NextPM",
   "pied.cadence.dt": "Cadence",
-  "pied.cadence.dd": "Capteurs lus chaque seconde\u00a0; une mesure (moyenne et pic) toutes les ~10\u00a0s, 30\u00a0s hors ligne",
+  "pied.cadence.dd": "Capteurs lus chaque seconde\u00a0; une mesure (moyenne et pic) toutes les ~10\u00a0s, 30\u00a0s pendant une longue coupure",
   "pied.incert.dt": "Incertitude",
   "pied.incert.dd": "±(1 µg/m³ + 10 %) pour les particules, ±(50 ppm + 5 %) pour le CO₂ (fiches techniques)",
   "pied.actualisation.dt": "Actualisation",
