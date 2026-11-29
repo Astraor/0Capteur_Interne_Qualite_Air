@@ -808,7 +808,7 @@ enum : uint16_t {
   CH_ALIM = 1 << 11, CH_AERATION = 1 << 12,  // x_alim et x_aeration sont toujours envoyés : le bit est leur valeur
   CH_TEMP_ZN = 1 << 13, CH_HUM_ZN = 1 << 14  // valeur arrondie à « -0,0 » (entre -0,05 et 0) : gardée telle quelle
 };
-struct Mesure {
+struct Releve {
   uint16_t champs = 0;      // bits CH_...
   uint32_t uptime = 0;      // secondes depuis le démarrage au moment de la mesure (champ uptime, et _u)
   uint32_t epoch = 0;       // heure réelle de la mesure (_e), 0 si l'heure NTP manquait
@@ -825,7 +825,7 @@ struct Mesure {
 // Mesures fraîches en attente d'envoi (RAM) : loop() les dépose, la tâche d'envoi les prend.
 // Protégées par mutexEnvoi. Au-delà de NB_PENDANTES, la plus ancienne est sacrifiée.
 #define NB_PENDANTES 4
-Mesure pendantes[NB_PENDANTES];
+Releve pendantes[NB_PENDANTES];
 uint8_t nbPendantes = 0;
 SemaphoreHandle_t mutexEnvoi = NULL;
 volatile bool demandeVider = false;  // commande "vider_file" : la tâche d'envoi s'en charge
@@ -2117,7 +2117,7 @@ static uint16_t crc16(const uint8_t* d, size_t n) {
   return c;
 }
 
-void coderMesure(const Mesure &m, uint8_t* o) {
+void coderMesure(const Releve &m, uint8_t* o) {
   o[0] = MESURE_FORMAT;
   ecrire16(o + 1, m.champs);
   ecrire32(o + 3, m.uptime);
@@ -2140,7 +2140,7 @@ void coderMesure(const Mesure &m, uint8_t* o) {
 }
 
 // false : ce n'est pas une mesure de ce format, ou elle est abîmée
-bool decoderMesure(const uint8_t* o, Mesure &m) {
+bool decoderMesure(const uint8_t* o, Releve &m) {
   if (o[0] != MESURE_FORMAT || lire16(o + 40) != crc16(o, 40)) return false;
   m.champs = lire16(o + 1);
   m.uptime = lire32(o + 3);
@@ -2278,7 +2278,7 @@ static bool placeLibre() {
 }
 
 // Range une mesure en flash (pas de réseau, ou envoi raté) : ajoutée à la fin du segment en cours
-void stockerMesure(const Mesure &m) {
+void stockerMesure(const Releve &m) {
   if (!fsOK) { Console.println("Mémoire flash indisponible : mesure perdue."); return; }
   size_t t = tailleSegment(segDernier);
   if (t + MESURE_OCTETS > SEGMENT_OCTETS) {   // segment plein : on en commence un autre
@@ -2311,7 +2311,7 @@ void stockerMesure(const Mesure &m) {
 
 // Prochaine mesure binaire à renvoyer (false : il n'y en a plus). valide = false : mesure abîmée, à écarter
 // (validerMesure). Un segment entièrement renvoyé est supprimé au passage.
-bool lireProchaineMesure(Mesure &m, bool &valide) {
+bool lireProchaineMesure(Releve &m, bool &valide) {
   for (uint8_t i = 0; i <= NB_SEGMENTS_MAX + 1; i++) {
     size_t t = tailleSegment(segPremier);
     if (posRejeu + MESURE_OCTETS <= t) {
@@ -2647,12 +2647,12 @@ static int32_t enDixiemes(float v) { return (int32_t)roundf(v * 10.0f); }
 
 // Fabrique la mesure de la période écoulée (moyennes, pics, état de la carte), puis remet les agrégats à zéro.
 // Un champ hors bornes est omis : un seul champ invalide ferait refuser toute la requête par le serveur.
-bool mesurerPeriode(Mesure &m) {
+bool mesurerPeriode(Releve &m) {
   bool aCO2 = (agCO2.n > 0);
   bool aPM = (agPM25.n > 0);
   if (!aCO2 && !aPM) return false;
 
-  m = Mesure();
+  m = Releve();
   m.uptime = millis() / 1000;
   if (reseauOK()) {
     int rssi = WiFi.RSSI();
@@ -2707,7 +2707,7 @@ bool mesurerPeriode(Mesure &m) {
 
 // Ligne JSON d'une mesure, telle qu'elle part vers AirCarto (envoyerLigne retire ensuite _u, _e, _b et ajoute x_age_s).
 // Mêmes champs, même ordre et mêmes types qu'avant le stockage binaire : le serveur reçoit exactement la même chose.
-void ligneDepuisMesure(const Mesure &m, String &ligne) {
+void ligneDepuisMesure(const Releve &m, String &ligne) {
   JsonDocument doc;
   // JsonString(nom, true) : clé gardée par adresse, sans copie (comme avec doc["..."]).
   auto entier = [&doc](const char* nom, int v) { doc[JsonString(nom, true)] = v; };
@@ -2750,7 +2750,7 @@ static void retirerPremierePendante() {
 }
 
 // loop() dépose la mesure ; la tâche d'envoi la prend (réseau, ou fichier hors ligne si pas de réseau)
-void deposerMesure(const Mesure &m) {
+void deposerMesure(const Releve &m) {
   xSemaphoreTake(mutexEnvoi, portMAX_DELAY);
   // la tâche d'envoi n'a rien traité depuis plusieurs périodes : on sacrifie la plus ancienne
   if (nbPendantes >= NB_PENDANTES) retirerPremierePendante();
@@ -2760,7 +2760,7 @@ void deposerMesure(const Mesure &m) {
 
 // Côté tâche d'envoi : remet en TÊTE une mesure fraîche dont l'envoi a été reporté (PUSH_REPORTE). Seulement s'il
 // reste de la place pour la mesure suivante (sinon loop sacrifierait la plus ancienne) : sinon, false -> flash.
-bool remettrePendante(const Mesure &m) {
+bool remettrePendante(const Releve &m) {
   bool ok = false;
   xSemaphoreTake(mutexEnvoi, portMAX_DELAY);
   if (nbPendantes < NB_PENDANTES - 1) {
@@ -2774,7 +2774,7 @@ bool remettrePendante(const Mesure &m) {
 }
 
 // Côté tâche d'envoi : prend la plus ancienne mesure déposée (false s'il n'y en a pas)
-bool sortirPendante(Mesure &m) {
+bool sortirPendante(Releve &m) {
   bool ok = false;
   xSemaphoreTake(mutexEnvoi, portMAX_DELAY);
   if (nbPendantes > 0) {
@@ -2791,7 +2791,7 @@ void finaliserPeriode() {
 #if MODE_DEMO
   return;  // les fausses valeurs ne partent jamais vers le serveur
 #endif
-  Mesure m;
+  Releve m;
   if (!mesurerPeriode(m)) {
     LOG("Période sans mesure valide : rien à enregistrer.\n");
     return;
@@ -2815,7 +2815,7 @@ void rejouerUneLigne() {
       ligne.trim();
       if (ligne.length() == 0) { validerLigne(suite); continue; }
     } else {
-      Mesure m;
+      Releve m;
       bool valide = false;
       if (!lireProchaineMesure(m, valide)) return;   // plus rien à renvoyer
       if (!valide) {
@@ -2862,7 +2862,7 @@ void gererEnvois(unsigned long now) {
 
   bool enLigne = reseauOK() && cleOK() && (!cleInvalide || now - tCleRefusee >= ESSAI_CLE_MS);   // clé refusée : un essai / 15 min
 
-  Mesure m;
+  Releve m;
   // Pas de réseau (ou pas de clé valide) : tout ce qui attend en RAM est mis de côté en flash
   if (!enLigne) {
     tAttenteHeure = 0;
