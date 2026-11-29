@@ -144,7 +144,7 @@ window.I18N_DICT.ja = {
   "etat.erreur": "エラー:{message}",
   "etat.aucune_mesure": "この期間の測定値がありません。ボードはデータを送信していますか？",
   "etat.points": "{n}点({duree}平均)。",
-  "etat.rejouees.other": "通信が途切れたあとに再送された測定値が{n}件あり、実際の時刻に補正しました。",
+  "etat.rejouees": "うち{duree}に相当する測定値は、通信が途切れたあとに再送されたもので、実際の時刻に補正しました。",
   "etat.sans_age_tous": "データに{champ}フィールドがありません:時刻は補正されていません。",
   "etat.sans_age.other": "{champ}のない点が{n}件あります(サーバーの時刻を使用)。",
   "etat.chart_ko": "グラフを表示できません:Chart.jsを読み込めませんでした。",
