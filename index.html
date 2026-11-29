@@ -5157,7 +5157,7 @@ function initStoryScrolling() {
   const flou = !!(window.matchMedia && window.matchMedia("(hover: hover) and (pointer: fine)").matches);
   const borne = v => (v < 0 ? 0 : v > 1 ? 1 : v);
 
-  const memo = { barre: -1, scene: -1, ouv: -1, dansOuv: null, reel: -1 };
+  const memo = { barre: -1, scene: -1, ouv: -1, dansOuv: null, reel: -1, rayon: -1 };
 
   // Ouverture « La Bonne M'air » et cartes des points forts
   const ouv = document.getElementById("ouverture");
@@ -5249,7 +5249,8 @@ function initStoryScrolling() {
       if (hors) hero.dispatchEvent(new Event("horsjeu"));
     }
     hero.style.scale = (1 - p * 0.07).toFixed(4);
-    hero.style.borderRadius = p > 0.001 ? (p * 40).toFixed(1) + "px" : "0px";
+    const rayon = Math.round(p * 40);   // pixels entiers : un arrondi qui change oblige à repeindre le bandeau
+    if (rayon !== memo.rayon) { memo.rayon = rayon; hero.style.borderRadius = rayon + "px"; }
     if (!scene) return;
     if (scene.disque) {
       scene.disque.style.scale = (1 + p * 2.4).toFixed(3);
@@ -5441,6 +5442,15 @@ function initStoryScrolling() {
   // Suivi de la molette : dernier événement, dernier cran accepté, force maximale du geste en cours, sens du dernier cran
   let dernierEvt = -1e9, dernierAccept = -1e9, picGeste = 0, dernierSens = 0, derniereTouche = -1e9;
   const adoucir = t => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+  // Pendant un cran : window.__cranAnime = vrai (le ciel étoilé met son scintillement en pause sur téléphone, voir
+  // initEtoilesOuverture) et le défilement doux du CSS (html { scroll-behavior: smooth }) est coupé, pour que chaque
+  // scrollTo soit immédiat sur tous les navigateurs.
+  const racineDoc = document.documentElement;
+  function finCran() {
+    animCran = 0;
+    window.__cranAnime = false;
+    racineDoc.style.scrollBehavior = "";
+  }
   function allerA(cible) {
     const depart = window.scrollY, ecart = cible - depart;
     if (Math.abs(ecart) < 1) return;
@@ -5448,15 +5458,21 @@ function initStoryScrolling() {
     const duree = Math.min(600, 340 + Math.abs(ecart) / window.innerHeight * 110);
     const t0 = performance.now();
     if (animCran) cancelAnimationFrame(animCran);
+    window.__cranAnime = true;
+    racineDoc.style.scrollBehavior = "auto";
     const pas = t => {
       const k = Math.min(1, (t - t0) / duree);
-      window.scrollTo({ top: Math.round(depart + ecart * adoucir(k)), behavior: "instant" });
+      window.scrollTo(0, Math.round(depart + ecart * adoucir(k)));
+      // Les scènes sont recalculées TOUT DE SUITE, dans la même image que le défilement. Avant, elles attendaient
+      // l'événement « scroll », puis l'image suivante : fondus et zooms avaient une image de retard sur la page,
+      // d'où l'effet saccadé au téléphone (moins visible sur un ordinateur, plus rapide).
+      image();
       if (k < 1) animCran = requestAnimationFrame(pas);
-      else animCran = 0;
+      else finCran();
     };
     animCran = requestAnimationFrame(pas);
   }
-  const arreterCran = () => { if (animCran) { cancelAnimationFrame(animCran); animCran = 0; } };
+  const arreterCran = () => { if (animCran) { cancelAnimationFrame(animCran); finCran(); } };
   const cransPossibles = () => {
     const r = document.documentElement.classList;
     return !reduit() && !r.contains("jeu-actif") && !r.contains("gate-ouvert");
@@ -5824,8 +5840,13 @@ function initEtoilesOuverture() {
     }
     ctx.globalAlpha = 1;
   }
+  // Téléphone : ciel plein écran redessiné à chaque image. En 2x, ~1,5 million de pixels à envoyer à la carte graphique
+  // à chaque image, en plein défilement : résolution 1,5x (des points de lumière, la différence ne se voit pas),
+  // 30 images/s pour le scintillement, et pause complète pendant un cran (la page bouge : priorité au défilement).
+  const tactileCiel = !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+  let dernierDessin = 0;
   function mesurer() {
-    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    const ratio = Math.min(window.devicePixelRatio || 1, tactileCiel ? 1.5 : 2);
     larg = canvas.clientWidth; haut = canvas.clientHeight;
     canvas.width = Math.max(1, Math.round(larg * ratio));
     canvas.height = Math.max(1, Math.round(haut * ratio));
@@ -5836,7 +5857,7 @@ function initEtoilesOuverture() {
   function boucle(t) {
     image = 0;
     if (!tourne) return;
-    dessiner(t);
+    if (!tactileCiel || (!window.__cranAnime && t - dernierDessin >= 32)) { dernierDessin = t; dessiner(t); }
     image = requestAnimationFrame(boucle);
   }
   function actualiser() {
