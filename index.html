@@ -1941,6 +1941,9 @@ const POINTS_MAX_PAS = 2500;
 const FENETRE_DERNIERE_MS = 5 * 60000;
 const AGE_MAX_S = 30 * 86400;     // un âge plus grand est jugé invalide (champ ignoré)
 const SEUIL_REJOUE_S = 120;       // au-delà, la mesure est comptée comme « rejouée après une coupure »
+// Durée couverte par les mesures rejouées : chaque mesure rejouée compte jusqu'à la suivante, au plus ECART_REJEU_MAX_MS
+// (au-delà, c'est un vrai trou : il n'est pas compté). 2 min > 60 s, le plus long rythme de la carte (batterie, rattrapage).
+const ECART_REJEU_MAX_MS = 2 * 60000;
 
 // Nom, unité, nombre de décimales, couleur de courbe et axe de chaque champ de l'API.
 // zero : l'axe démarre à 0 (utile pour les particules et l'humidité).
@@ -2408,30 +2411,57 @@ function heureReelle(p) {
 
 // Corrige l'heure de chaque point et ne garde que les mesures de la période, triées dans le temps.
 // Renvoie { lus: [{ t, v: { pm25: 12.3… } }], rejouees, sansAge } ou null s'il ne reste rien.
+// rejouees = DURÉE (ms) couverte par les mesures rejouées, pas un nombre : sur 7 jours, une moyenne de 5 min du serveur
+// (un « point ») vaut une trentaine de mesures, alors que les mesures rejouées arrivent une par une (le serveur les
+// moyenne avec les fraîches, donc la page redemande leurs mesures brutes). Leur NOMBRE n'était donc pas comparable au
+// nombre de points affiché (une coupure d'un jour : ~8 600 mesures rejouées pour ~2 000 points sur la semaine).
+// Une durée ne dépend pas du pas : « 14 h de mesures rejouées » veut dire la même chose sur 6 h, 24 h ou 7 jours.
+// Elle est calculée APRÈS le filtre de période et le dédoublonnage (avant, les mesures prises avant la période et les
+// copies d'une même mesure envoyée deux fois étaient comptées aussi).
 // Ce travail n'est fait qu'une fois par requête : changer de pas ne fait ensuite que regrouper « lus ».
 function lirePoints(points, periode, maintenant, freq) {
   const debut = maintenant - reglagesPeriode(periode).duree;
   const noms = Object.keys(CHAMPS);
   const decalage = freq ? enMs(freq) : 0;
   const lus = [];
-  let rejouees = 0, sansAge = 0;
+  let sansAge = 0;
   points.forEach(p => {
     // Moyenne du serveur : datée à la FIN de sa tranche, ramenée à son début (comme l'export CSV).
     // Mesure brute : heure de réception - x_age_s.
     const h = (decalage && !p._brut) ? { t: new Date(p.time).getTime() - decalage, age: 0 } : heureReelle(p);
     if (!h || !Number.isFinite(h.t)) return;
     if (h.age === null) sansAge++;
-    else if (h.age > SEUIL_REJOUE_S) rejouees++;
     const t = Math.min(h.t, maintenant);   // une horloge en avance ne crée pas de mesure « dans le futur »
     if (t < debut) return;                 // mesurée avant la période affichée
     const v = {};
     let utile = false;
     noms.forEach(k => { if (plausible(k, p[k])) { v[k] = p[k]; utile = true; } });
-    if (utile) lus.push({ t, v, d: p.device_id || "" });
+    if (utile) lus.push({ t, v, d: p.device_id || "", r: h.age !== null && h.age > SEUIL_REJOUE_S });
   });
   if (lus.length === 0) return null;
   lus.sort((a, b) => a.t - b.t);
-  return { lus: sansDoublons(lus), rejouees, sansAge };
+  const uniques = sansDoublons(lus);
+  return { lus: uniques, rejouees: dureeRejouee(uniques), sansAge };
+}
+
+// Durée (ms) couverte par les mesures rejouées (lus trié, sans doublons) : chaque mesure rejouée vaut l'écart jusqu'à la
+// mesure suivante de la même carte, au plus ECART_REJEU_MAX_MS ; la dernière d'une carte vaut l'écart précédent.
+function dureeRejouee(lus) {
+  const parCarte = new Map();
+  for (const l of lus) {
+    if (!parCarte.has(l.d)) parCarte.set(l.d, []);
+    parCarte.get(l.d).push(l);
+  }
+  let total = 0;
+  for (const liste of parCarte.values()) {
+    let ecartPrecedent = 0;
+    for (let i = 0; i < liste.length; i++) {
+      const ecart = i + 1 < liste.length ? Math.min(liste[i + 1].t - liste[i].t, ECART_REJEU_MAX_MS) : ecartPrecedent;
+      if (liste[i].r) total += ecart;
+      ecartPrecedent = ecart;
+    }
+  }
+  return total;
 }
 
 // Une mesure peut arriver DEUX fois au serveur : il l'a enregistrée mais sa réponse s'est perdue en route, la carte
@@ -4158,7 +4188,8 @@ function afficherTout() {
 
   majEtat("etat", () => {
     const phrases = [trad("etat.points", { n: nbPoints, duree: libelleDuree(moyenne) })];
-    if (rejouees > 0) phrases.push(tradp("etat.rejouees", rejouees, { n: rejouees }));
+    // au moins 1 min : quelques mesures isolées arrivées en retard ne valent pas une phrase
+    if (rejouees >= 60000) phrases.push(trad("etat.rejouees", { duree: libelleCle("-" + Math.round(rejouees / 60000) + "m") }));
     if (sansAge === nbPoints) phrases.push(trad("etat.sans_age_tous", { champ: CHAMP_AGE }));
     else if (sansAge > 0) phrases.push(tradp("etat.sans_age", sansAge, { n: sansAge, champ: CHAMP_AGE }));
     if (typeof Chart === "undefined") phrases.push(trad(window.__chartKO ? "etat.chart_ko" : "etat.chart_attente"));
