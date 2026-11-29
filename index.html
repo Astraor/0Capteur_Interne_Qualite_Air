@@ -5408,12 +5408,12 @@ function initStoryScrolling() {
     }
   }
 
-  // ---------- Défilement par crans dans l'introduction (molette et clavier, ordinateur) ----------
+  // ---------- Défilement par crans dans l'introduction (molette, clavier et doigt) ----------
   // Avant, chaque coup de molette avançait les scènes d'une distance quelconque : on s'arrêtait souvent au milieu d'un
   // fondu (affiche encore floue, nom à moitié effacé). Désormais, de l'ouverture jusqu'à la barre des mesures, un cran
   // de molette mène à l'étape suivante de la scène, en un mouvement continu et adouci : on ne s'arrête que sur des
-  // images nettes. Au-delà de la barre des mesures, le défilement redevient normal. Le doigt (téléphone, tablette)
-  // n'est pas touché : il garde son défilement libre.
+  // images nettes. Au-delà de la barre des mesures, le défilement redevient normal. Au doigt (téléphone, tablette),
+  // même règle : un glissement = une étape, avec le même mouvement adouci (voir plus bas, « crans au doigt »).
   function arrets() {
     if (geoSale) { mesurer(); geoSale = false; }
     const g = geo, vh = window.innerHeight, liste = [];
@@ -5514,8 +5514,68 @@ function initStoryScrolling() {
     if (e.repeat && t - derniereTouche < 420) { if (window.scrollY <= (arrets().pop() || 0) - 3) e.preventDefault(); return; }
     if (cran(sens)) { e.preventDefault(); derniereTouche = t; }
   });
-  // Un geste de la personne (clic, doigt, barre de défilement) interrompt le mouvement en cours.
-  ["mousedown", "touchstart"].forEach(t => window.addEventListener(t, arreterCran, { passive: true }));
+  // Un clic (barre de défilement) interrompt le mouvement en cours. Le doigt est traité juste en dessous.
+  window.addEventListener("mousedown", arreterCran, { passive: true });
+
+  // ---------- Crans au doigt (téléphone, tablette) ----------
+  // Avant, le doigt gardait le défilement libre du navigateur : avec l'élan, on s'arrêtait n'importe où, souvent au
+  // milieu d'un fondu, et les scènes défilaient par à-coups. Désormais, dans l'introduction, un glissement vertical
+  // (au moins SEUIL_DOIGT_PX) mène à l'étape suivante ou précédente, exactement comme un cran de molette : même
+  // liste d'arrêts, même animation (allerA), un seul cran par glissement, quelle que soit sa longueur ou sa vitesse.
+  // Un glissement pendant le mouvement enchaîne vers l'étape d'après (comme une molette tournée). Ailleurs, rien ne
+  // change : glissement horizontal, pincement (2 doigts), chapitres, et la barre des mesures vers le bas restent au
+  // navigateur. Mouvement réduit, jeu de poussière et écran d'entrée : pas de crans (cransPossibles).
+  const SEUIL_DOIGT_PX = 28;
+  let doigt = null;          // geste en cours : { x, y, decide, gere, sens, fait }
+  let elanLibre = false;     // le dernier geste était libre (chapitres) : l'élan peut finir au milieu de l'introduction
+  window.addEventListener("touchstart", e => {
+    doigt = null;
+    if (e.touches.length !== 1 || !cransPossibles()) { arreterCran(); return; }
+    const liste = arrets(), fin = liste[liste.length - 1];
+    if (liste.length < 2 || window.scrollY > fin + 3) { arreterCran(); elanLibre = true; return; }   // chapitres : libre
+    elanLibre = false;
+    const t = e.touches[0];
+    // pas d'arreterCran : un nouveau glissement pendant le mouvement enchaîne vers l'étape suivante (cran part de cibleCran)
+    doigt = { x: t.clientX, y: t.clientY, decide: false, gere: false, sens: 0, fait: false };
+  }, { passive: true });
+  window.addEventListener("touchmove", e => {
+    if (!doigt) return;
+    if (e.touches.length !== 1) { doigt = null; return; }   // un 2e doigt : pincement, laissé au navigateur
+    const t = e.touches[0], dx = t.clientX - doigt.x, dy = t.clientY - doigt.y;
+    // Décision au PREMIER déplacement : un défilement déjà commencé par le navigateur ne peut plus être annulé.
+    if (!doigt.decide) {
+      if (!dx && !dy) { if (e.cancelable) e.preventDefault(); return; }
+      doigt.decide = true;
+      if (Math.abs(dx) > Math.abs(dy)) { doigt = null; return; }   // geste horizontal : laissé au navigateur
+      const sens = dy < 0 ? 1 : -1;                                  // doigt vers le haut = descendre dans la page
+      const fin = arrets().pop();
+      if (sens > 0 && window.scrollY >= fin - 3 && !animCran) { doigt = null; return; }   // barre des mesures : libre
+      doigt.gere = true;
+    }
+    if (!doigt.gere) return;
+    if (e.cancelable) e.preventDefault();          // pas de défilement natif : c'est le cran qui fait bouger la page
+    if (!doigt.fait && Math.abs(dy) >= SEUIL_DOIGT_PX) {
+      doigt.fait = true;                            // un seul cran par glissement, dès le seuil (pas besoin de lever le doigt)
+      cran(dy < 0 ? 1 : -1);
+    }
+  }, { passive: false });
+  ["touchend", "touchcancel"].forEach(t => window.addEventListener(t, () => { doigt = null; }, { passive: true }));
+
+  // Élan d'un glissement libre (depuis les chapitres, vers le haut) qui s'arrête au milieu de l'introduction : on finit
+  // sur l'étape la plus proche, pour ne jamais rester sur une image à moitié fondue.
+  let minuterieElan = 0;
+  window.addEventListener("scroll", () => {
+    if (!elanLibre || animCran) return;
+    clearTimeout(minuterieElan);
+    minuterieElan = setTimeout(() => {
+      if (!elanLibre || animCran || doigt || !cransPossibles()) return;
+      elanLibre = false;
+      const y = window.scrollY, liste = arrets(), fin = liste[liste.length - 1];
+      if (liste.length < 2 || y >= fin - 3) return;   // toujours dans les chapitres (ou sur la barre) : rien à faire
+      const proche = liste.reduce((a, v) => Math.abs(v - y) < Math.abs(a - y) ? v : a, liste[0]);
+      if (Math.abs(proche - y) > 3) { cibleCran = proche; allerA(proche); }
+    }, 160);
+  }, { passive: true });
 
   const planifier = () => { if (!enAttente) { enAttente = true; requestAnimationFrame(image); } };
   majDefilement = () => { geoSale = true; planifier(); };
