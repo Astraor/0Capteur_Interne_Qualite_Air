@@ -969,6 +969,14 @@
   .lg-val b { font: 700 1.3rem/1.1 var(--mono); }
   .lg-unite { font: 500 .78rem/1.2 var(--mono); color: var(--doux); }
   .lg-niv { align-self: center; padding: 3px 7px; border-radius: 2px; font: 700 .68rem/1 var(--sans); font-style: normal; text-transform: uppercase; letter-spacing: .04em; }
+  /* Légende des seuils, sous le graphe (les seuils n'ont plus d'étiquette dans le graphe) */
+  .seuils-legende { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; margin: 8px 0 0; font: 500 .74rem/1.5 var(--mono); color: var(--doux); }
+  .seuils-legende[hidden] { display: none; }
+  .sl-titre { font-weight: 600; }
+  .sl-groupe { white-space: nowrap; }
+  .seuils-legende b { color: var(--c); font-weight: 700; }
+  .seuils-legende b i { display: inline-block; width: 13px; margin-right: 4px; vertical-align: middle; border-top: 2px dashed var(--c); }
+  .seuils-legende b.hors { opacity: .62; }
   /* Cases à cocher des courbes : une pastille par mesure, de la couleur de sa courbe */
   .puces { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
   .puces:empty { display: none; }
@@ -1895,9 +1903,9 @@
 <!-- Traductions : un fichier par langue, puis le moteur. L'ordre compte (voir js/i18n.js).
      ?v=… : à changer à chaque modification de ces fichiers, sinon le navigateur peut garder l'ancienne version en cache
      (la page affichait alors les noms des clés, « pied.devise »…). -->
-<script src="lang/fr.js?v=20261124b"></script>
-<script src="lang/en.js?v=20261124b"></script>
-<script src="lang/ja.js?v=20261124b"></script>
+<script src="lang/fr.js?v=20261129a"></script>
+<script src="lang/en.js?v=20261129a"></script>
+<script src="lang/ja.js?v=20261129a"></script>
 <script src="js/i18n.js?v=20261124b"></script>
 <!-- Logo LED de la carte : onglet animé, écran d'entrée, introduction, chargement, pied de page (initLogosLed) -->
 <script src="js/logo-led.js?v=20261129a"></script>
@@ -2612,18 +2620,88 @@ function majMenuPas() {
 // 4) GRAPHES
 // =====================================================================
 
-// Plugin Chart.js maison : trace des lignes horizontales en pointillés (les seuils), chacune sur l'axe de sa mesure
-// (particules à gauche, CO₂ à droite). Une ligne n'est tracée que si l'une de ses courbes est cochée.
+// Seuils sur les graphes, chacun sur l'axe de sa mesure (particules à gauche, CO₂ à droite). Un seuil n'est montré
+// que si l'une de ses courbes est cochée.
+// - Rien d'écrit dans le graphe : les étiquettes (sur fond opaque) cachaient les courbes. Il reste un fin pointillé,
+//   tracé SOUS les courbes, et la valeur du seuil dans une pastille de sa couleur, sur l'axe, à côté du graphe. Les
+//   graduations trop proches d'une pastille s'effacent pour lui laisser la place.
+// - Légende sous le graphe : quel seuil est lequel (mesure, valeurs, unité, source). Un seuil hors de l'échelle
+//   affichée y est signalé d'une flèche (↑ au-dessus, ↓ au-dessous).
 // - Échelle : si un seuil est juste au-dessus (ou au-dessous) des courbes, l'axe s'étire pour le montrer (au plus
 //   +120 % de l'étendue des valeurs, sinon les courbes seraient écrasées en bas du graphe).
-// - Seuil trop loin : il n'est plus simplement caché ; une petite étiquette « ↑ seuil » est posée en haut (ou « ↓ » en
-//   bas) du graphe, pour savoir de quel côté il se trouve.
-// - Étiquettes : posées sur un fond (le pointillé ne les barre plus), jamais coupées par le haut du graphe, et
-//   décalées quand deux seuils sont trop proches pour ne pas se chevaucher.
-function creerPluginSeuils(lignes) {
+// Renvoie le plugin, et les deux rappels à poser sur les axes verticaux (graduations effacées, axe assez large).
+function outilsSeuils(lignes) {
   const ETIRE_MAX = 1.2;
   const visibleSur = (chart, l) => chart.data.datasets.some((d, i) => l.champs.includes(d.champ) && chart.isDatasetVisible(i));
-  return {
+  const taille = chart => (chart.width < 480 ? 10 : 11);
+  const police = chart => "700 " + taille(chart) + "px " + POLICE_MONO;
+  const hauteur = chart => taille(chart) + 5;                       // hauteur d'une pastille
+  const surAxe = (chart, id) => lignes.filter(l => l.axe === id && visibleSur(chart, l));
+
+  // Graduations trop proches d'un seuil (la pastille les couvrirait à moitié) : effacées. Appelé pendant le calcul de
+  // l'axe, avant que ses pixels ne soient connus : on passe par l'échelle (hauteur du graphe / étendue des valeurs).
+  function graduations(scale) {
+    const chart = scale.chart, etendue = scale.max - scale.min;
+    if (!scale.ticks || !scale.ticks.length || !(etendue > 0)) return;
+    const valeurs = surAxe(chart, scale.id).map(l => l.valeur).filter(v => v >= scale.min && v <= scale.max);
+    if (!valeurs.length) return;
+    const zone = chart.chartArea;
+    const h = zone && zone.bottom > zone.top ? zone.bottom - zone.top : Math.max(60, scale.maxHeight - 40);
+    const marge = (hauteur(chart) / 2 + 7) * etendue / h;             // demi-pastille + demi-graduation, en valeur
+    scale.ticks.forEach(t => { if (valeurs.some(v => Math.abs(t.value - v) < marge)) t.label = ""; });
+  }
+
+  // L'axe doit être assez large pour la pastille la plus longue (ex. « 1 000 »), en plus de son titre.
+  function largeur(scale) {
+    const chart = scale.chart, liste = surAxe(chart, scale.id);
+    if (!liste.length || scale.isHorizontal()) return;
+    const ctx = scale.ctx;
+    ctx.save();
+    ctx.font = police(chart);
+    const w = Math.max(...liste.map(l => ctx.measureText(nb(l.valeur)).width)) + 8;
+    ctx.restore();
+    const titre = scale.options.title;
+    const blocTitre = titre && titre.display ? ((titre.font && titre.font.size) || 11) * 1.2 + 8 : 0;
+    if (scale.width < w + blocTitre + 1) scale.width = Math.ceil(w + blocTitre + 1);
+  }
+
+  // Légende sous le graphe (réécrite seulement si quelque chose a changé : courbes cochées, zoom, échelle).
+  function legende(chart) {
+    const p = legendeDe(chart.canvas);
+    if (!p) return;
+    const vus = lignes.filter(l => visibleSur(chart, l)).map(l => {
+      const e = chart.scales[l.axe];
+      const etat = !e ? "" : l.valeur > e.max ? "haut" : l.valeur < e.min ? "bas" : "";
+      return { l, etat };
+    });
+    const sig = vus.map(v => v.l.groupe + v.l.valeur + v.etat).join("|");
+    if (sig === chart.__sigLegende) return;
+    chart.__sigLegende = sig;
+    p.replaceChildren();
+    p.hidden = !vus.length;
+    if (!vus.length) return;
+    p.append(el("span", "sl-titre", trad("seuil.legende")));
+    const groupes = [];
+    vus.forEach(v => {
+      let g = groupes.find(x => x.nom === v.l.groupe);
+      if (!g) groupes.push(g = { nom: v.l.groupe, unite: v.l.unite, atmo: v.l.atmo, vus: [] });
+      g.vus.push(v);
+    });
+    groupes.forEach(g => {
+      const bloc = el("span", "sl-groupe", g.nom + deuxPoints());
+      g.vus.sort((a, b) => a.l.valeur - b.l.valeur).forEach(v => {
+        const val = el("b", v.etat ? "hors" : "");
+        val.style.setProperty("--c", v.l.couleur);
+        val.append(el("i"), (v.etat === "haut" ? "↑ " : v.etat === "bas" ? "↓ " : "") + nb(v.l.valeur));
+        if (v.etat) val.title = trad(v.etat === "haut" ? "seuil.hors_haut" : "seuil.hors_bas");
+        bloc.append(" ", val);
+      });
+      bloc.append(" " + g.unite + (g.atmo ? trad("seuil.source") : ""));
+      p.append(bloc);
+    });
+  }
+
+  const plugin = {
     id: "seuils",
     afterDataLimits(chart, args) {
       const echelle = args.scale;
@@ -2640,70 +2718,83 @@ function creerPluginSeuils(lignes) {
       if (haut !== max) echelle.max = haut;
       if (bas !== min) echelle.min = Math.max(bas, min >= 0 && bas < 0 ? 0 : bas);
     },
-    afterDatasetsDraw(chart) {
+    afterUpdate(chart) { legende(chart); },
+    // Pointillés fins, sous les courbes (au-dessus de la grille)
+    beforeDatasetsDraw(chart) {
+      if (!lignes.length) return;
       const { ctx, chartArea } = chart;
-      const taille = chart.width < 480 ? 10 : 11;
-      const H = taille + 6;                     // hauteur d'une étiquette
-      const occupees = { gauche: [], droite: [] };
-      const horsHaut = [], horsBas = [];
       ctx.save();
-      ctx.font = "600 " + taille + "px " + POLICE_MONO;
-      ctx.textBaseline = "middle";
-      const etiquette = (texte, x, yCentre, couleur, alignDroite) => {
-        const w = ctx.measureText(texte).width + 8;
-        const gauche = alignDroite ? x - w : x;
-        ctx.fillStyle = "rgba(242, 244, 240, .92)";   // fond de la page : le pointillé passe derrière le texte
-        ctx.fillRect(gauche, yCentre - H / 2, w, H);
-        ctx.fillStyle = couleur;
-        ctx.textAlign = "left";
-        ctx.fillText(texte, gauche + 4, yCentre + 0.5);
-      };
-      // Seuils dans le graphe : ligne + étiquette
+      ctx.setLineDash([3, 4]);
+      ctx.lineWidth = 1.3;
+      ctx.globalAlpha = 0.85;
       lignes.forEach(l => {
         const echelle = chart.scales[l.axe];
         if (!echelle || !visibleSur(chart, l)) return;
         const y = echelle.getPixelForValue(l.valeur);
-        if (y < chartArea.top - 0.5) { horsHaut.push(l); return; }
-        if (y > chartArea.bottom + 0.5) { horsBas.push(l); return; }
-        ctx.setLineDash([6, 4]);
-        ctx.lineWidth = 1.5;
+        if (y < chartArea.top - 0.5 || y > chartArea.bottom + 0.5) return;
         ctx.strokeStyle = l.couleur;
         ctx.beginPath();
         ctx.moveTo(chartArea.left, y);
         ctx.lineTo(chartArea.right, y);
         ctx.stroke();
-        ctx.setLineDash([]);
-        // étiquette juste au-dessus de la ligne, ou en dessous si elle sortirait par le haut
-        const cote = l.axe !== "y" ? "droite" : "gauche";
-        let yc = y - H / 2 - 2;
-        if (yc - H / 2 < chartArea.top) yc = y + H / 2 + 2;
-        // pas de chevauchement avec une étiquette déjà posée du même côté
-        for (let essai = 0; essai < 6 && occupees[cote].some(o => Math.abs(o - yc) < H + 1); essai++) yc -= H + 1;
-        yc = Math.max(chartArea.top + H / 2, Math.min(chartArea.bottom - H / 2, yc));
-        occupees[cote].push(yc);
-        etiquette(l.texte, cote === "droite" ? chartArea.right - 2 : chartArea.left + 2, yc, l.couleur, cote === "droite");
       });
-      // Seuils hors de l'échelle : étiquettes empilées en haut (ou en bas) du graphe, du côté de leur axe
-      // seul le seuil le plus proche de chaque mesure est signalé (inutile d'annoncer 1 000 ppm si 800 est déjà hors échelle)
-      const empiler = (liste, enHaut) => {
-        const pile = { gauche: 0, droite: 0 };
-        const proche = {};
-        liste.forEach(l => {
-          const cle = l.champs.join();
-          if (!proche[cle] || (enHaut ? l.valeur < proche[cle].valeur : l.valeur > proche[cle].valeur)) proche[cle] = l;
+      ctx.restore();
+    },
+    // Pastilles sur les axes, hors du graphe, au bout de chaque pointillé
+    afterDraw(chart) {
+      if (!lignes.length) return;
+      const { ctx, chartArea } = chart;
+      const H = hauteur(chart);
+      const parAxe = {};
+      lignes.forEach(l => {
+        const echelle = chart.scales[l.axe];
+        if (!echelle || !visibleSur(chart, l)) return;
+        const y = echelle.getPixelForValue(l.valeur);
+        if (y < chartArea.top - 0.5 || y > chartArea.bottom + 0.5) return;
+        (parAxe[l.axe] = parAxe[l.axe] || []).push({ l, y, yc: y });
+      });
+      ctx.save();
+      ctx.font = police(chart);
+      ctx.textBaseline = "middle";
+      ctx.textAlign = "left";
+      Object.keys(parAxe).forEach(axe => {
+        const echelle = chart.scales[axe];
+        const droite = echelle.position === "right";
+        const haut = Math.max(chartArea.top, H / 2), bas = Math.min(chartArea.bottom, chart.height - H / 2);
+        // deux seuils trop proches : les pastilles s'écartent (vers le bas, puis vers le haut si ça déborde)
+        const liste = parAxe[axe].sort((a, b) => a.y - b.y);
+        liste.forEach((p, i) => { p.yc = Math.max(p.yc, haut, i ? liste[i - 1].yc + H + 1 : -Infinity); });
+        for (let i = liste.length - 1; i >= 0; i--) liste[i].yc = Math.min(liste[i].yc, i < liste.length - 1 ? liste[i + 1].yc - H - 1 : bas);
+        liste.forEach(p => {
+          const texte = nb(p.l.valeur);
+          const w = Math.ceil(ctx.measureText(texte).width) + 8;
+          const x = droite ? chartArea.right : chartArea.left - w;
+          const y0 = Math.round(p.yc - H / 2);
+          ctx.fillStyle = p.l.couleur;
+          ctx.beginPath();
+          if (ctx.roundRect) ctx.roundRect(x, y0, w, H, 3); else ctx.rect(x, y0, w, H);
+          ctx.fill();
+          ctx.fillStyle = "#ffffff";
+          ctx.fillText(texte, x + 4, y0 + H / 2 + 0.5);
         });
-        Object.values(proche).forEach(l => {
-          const cote = l.axe !== "y" ? "droite" : "gauche";
-          const k = pile[cote]++;
-          const yc = enHaut ? chartArea.top + H / 2 + 2 + k * (H + 2) : chartArea.bottom - H / 2 - 2 - k * (H + 2);
-          etiquette((enHaut ? "↑ " : "↓ ") + l.texte, cote === "droite" ? chartArea.right - 2 : chartArea.left + 2, yc, l.couleur, cote === "droite");
-        });
-      };
-      empiler(horsHaut, true);
-      empiler(horsBas, false);
+      });
       ctx.restore();
     },
   };
+  return { plugin, axe: { afterTickToLabelConversion: graduations, afterFit: largeur } };
+}
+
+// Légende des seuils, juste sous le graphe (créée au premier besoin).
+function legendeDe(canvas) {
+  const zone = canvas && canvas.parentElement;
+  if (!zone) return null;
+  let p = zone.nextElementSibling;
+  if (!p || !p.classList.contains("seuils-legende")) {
+    p = el("p", "seuils-legende");
+    p.hidden = true;
+    zone.after(p);
+  }
+  return p;
 }
 
 // Vrai sur un écran tactile (doigt) : l'info-bulle se range alors en haut du graphe.
@@ -2854,11 +2945,13 @@ function degrade(chart, couleur) {
 const OPT_DATE_LONGUE = { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" };
 const OPT_DATE_COURTE = { weekday: "short", hour: "2-digit", minute: "2-digit" };
 
-// Détruit le graphe d'un canvas (et son cadre de lecture).
+// Détruit le graphe d'un canvas (et son cadre de lecture ; la légende des seuils est cachée).
 function detruireGraphe(idCanvas) {
   const canvas = document.getElementById(idCanvas);
   const cadre = canvas && canvas.parentElement && canvas.parentElement.previousElementSibling;
   if (cadre && cadre.classList.contains("lecture-graphe")) cadre.remove();
+  const legende = canvas && canvas.parentElement && canvas.parentElement.nextElementSibling;
+  if (legende && legende.classList.contains("seuils-legende")) legende.hidden = true;
   if (graphes[idCanvas]) {
     graphes[idCanvas].destroy();
     delete graphes[idCanvas];
@@ -3523,14 +3616,17 @@ function dessiner(idCanvas, serie, champs, animer) {
     utiles.forEach(c => {
       const s = SEUILS[c];
       if (!s) return;
+      const groupe = s.libelle || nomChamp(c);
       s.tracer.forEach(i => {
-        const texte = (s.libelle || nomChamp(c)) + deuxPoints() + nb(s.limites[i]) + (s.atmo ? trad("seuil.source") : "");
-        const deja = lignes.find(l => l.texte === texte);   // PM1 et PM2.5 partagent la même ligne
+        const deja = lignes.find(l => l.groupe === groupe && l.valeur === s.limites[i]);   // PM1 et PM2.5 partagent la même ligne
         if (deja) { deja.champs.push(c); return; }
-        lignes.push({ valeur: s.limites[i], couleur: NIVEAUX[i + 1].couleur, texte, axe: CHAMPS[c].axe, champs: [c] });
+        lignes.push({ valeur: s.limites[i], couleur: NIVEAUX[i + 1].couleur, groupe, unite: CHAMPS[c].unite, atmo: !!s.atmo,
+          axe: CHAMPS[c].axe, champs: [c] });
       });
     });
   }
+  const seuils = outilsSeuils(lignes);
+  Object.keys(echelles).forEach(axe => { if (axe !== "x") Object.assign(echelles[axe], seuils.axe); });
 
   const temps = serie.map(r => r.t);
   const zeros = {};
@@ -3561,7 +3657,7 @@ function dessiner(idCanvas, serie, champs, animer) {
         },
       },
     },
-    plugins: [creerPluginSeuils(lignes), pluginCurseur],
+    plugins: [seuils.plugin, pluginCurseur],
   });
   graphes[idCanvas].__signature = signature;
   graphes[idCanvas].__courtes = courtes;
