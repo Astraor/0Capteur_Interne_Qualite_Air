@@ -1974,7 +1974,7 @@ I18N.initialiser();   // traduit le HTML (data-i18n…) AVANT de démarrer la pa
 // Les mesures passent par le relais Cloudflare (dossier relais/) : c'est lui qui ajoute la clé du groupe AirCarto.
 // La clé n'est donc plus écrite ici, dans une page publique (elle permettait aussi d'envoyer de fausses mesures).
 const URL_API = "https://mair-relais.astraor.workers.dev/donnees";
-const DEVICE_ID = "";      // adresse MAC d'une carte, ou "" pour toutes
+const DEVICE_ID = "5C:01:3B:F1:53:BC";   // adresse MAC de la carte affichée ("" : toutes les cartes du groupe)
 const RAFRAICHISSEMENT_MS = 5 * 60 * 1000;   // mise à jour toutes les 5 minutes (le serveur n'accepte pas plus souvent)
 
 // Une moyenne par intervalle selon la période : assez de points pour une
@@ -1985,12 +1985,17 @@ const MOYENNE = { "-6h": "5m", "-24h": "15m", "-7d": "1h" };
 // Le serveur date chaque mesure à sa RÉCEPTION. Quand la carte renvoie après une coupure des mesures
 // gardées en mémoire, elles arrivent avec la mauvaise heure. La carte joint donc le champ x_age_s
 // (secondes écoulées entre la mesure et son envoi) : heure réelle = heure de réception − x_age_s.
+// Depuis l'envoi PAR LOTS, la plupart des mesures rejouées arrivent avec leur date réelle (« ts ») : le serveur les
+// enregistre à cette heure-là. Elles portent x_retard_s (même durée) au lieu de x_age_s : rien à retrancher, il ne
+// sert qu'à les compter comme rejouées.
 // Pour que la correction soit juste, il faut des points NON moyennés par le serveur (sinon une mesure
 // rejouée se mélange à une mesure en direct dans la même moyenne). On demande donc :
 //   - FREQ_API : "" = points bruts (une mesure toutes les 10 s, 30 s pendant une longue coupure) ; sinon, une moyenne fine du serveur ;
 //   - FREQ_SECOURS : utilisée si le serveur refuse la requête sans "freq".
 // La moyenne affichée (MOYENNE ci-dessus) est ensuite recalculée ici, par la page.
-const CHAMP_AGE = "x_age_s";const FREQ_API = { "-6h": "", "-24h": "", "-7d": "5m" };
+const CHAMP_AGE = "x_age_s";
+const CHAMP_RETARD = "x_retard_s";   // mesure arrivée dans un lot (déjà à sa date réelle)
+const FREQ_API = { "-6h": "", "-24h": "", "-7d": "5m" };
 const FREQ_SECOURS = { "-6h": "1m", "-24h": "1m", "-7d": "5m" };
 const DUREE_PERIODE = { "-6h": 6 * 3600000, "-24h": 24 * 3600000, "-7d": 7 * 86400000 };
 
@@ -2351,8 +2356,28 @@ async function appelerApiPlage(debut, fin, freq) {
 
 const relaisRenseigne = () => !URL_API.includes("A-REMPLACER");
 
+// Adresse MAC réduite à ses 12 chiffres hexadécimaux en majuscules (le serveur l'enregistre ainsi : 5C013BF153BC)
+const idCarte = id => String(id || "").replace(/[^0-9a-f]/gi, "").toUpperCase();
+const ID_CARTE = idCarte(DEVICE_ID);
+// Le serveur filtre par device_id. Si une réponse filtrée revient vide, on vérifie UNE fois sans le filtre : si la
+// carte y figure, le serveur n'a pas reconnu l'adresse, et la page filtre alors elle-même.
+let filtreServeur = !!ID_CARTE, filtreVerifie = false;
 async function interrogerApi(params) {
-  if (DEVICE_ID) params.set("device_id", DEVICE_ID);
+  if (filtreServeur) params.set("device_id", ID_CARTE);
+  let points = await lireApi(params);
+  if (filtreServeur && !filtreVerifie && points.length === 0) {
+    filtreVerifie = true;
+    params.delete("device_id");
+    const tous = await lireApi(params);
+    if (tous.some(p => idCarte(p.device_id) === ID_CARTE)) {
+      filtreServeur = false;
+      points = tous;
+    }
+  } else if (points.length > 0) filtreVerifie = true;
+  // filtre de la page, en plus : les mesures d'une autre carte du groupe (essais…) ne se mélangent jamais aux siennes
+  return ID_CARTE ? points.filter(p => !p.device_id || idCarte(p.device_id) === ID_CARTE) : points;
+}
+async function lireApi(params) {
   let reponse;
   try {
     reponse = await fetch(URL_API + "?" + params);
@@ -2377,7 +2402,9 @@ async function interrogerApi(params) {
 // ---- Rafraîchissement incrémental ----
 // Toutes les 5 min, on ne redemande que ce qui est arrivé depuis la requête précédente (avec 2 min de recouvrement),
 // au lieu de toute la période : quelques Ko au lieu de ~1,5 Mo pour 24 h de mesures brutes (l'API n'est pas compressée).
-// Les mesures rejouées après une coupure sont datées à leur RÉCEPTION : elles sont donc bien dans ce complément.
+// Les mesures rejouées une par une après une coupure sont datées à leur RÉCEPTION : elles sont donc bien dans ce
+// complément. Celles qui arrivent PAR LOTS sont datées à leur heure RÉELLE, donc avant le complément : tant que le
+// complément en contient (champ x_retard_s, porté aussi par la mesure fraîche du lot), toute la période est rechargée.
 // Une moyenne du serveur est datée à la fin de son intervalle : on repart du début de l'avant-dernier intervalle
 // (aligné sur la grille du serveur), et la version complète d'un intervalle remplace sa version partielle.
 let pointsBruts = null;   // { periode, freq, fin, points } : réponse brute du serveur, complétée à chaque passage
@@ -2392,18 +2419,22 @@ async function chargerPoints(periode) {
   if (p && p.periode === periode && debutRequete - p.fin < INCREMENTAL_MAX_MS) {
     const fms = p.freq ? enMs(p.freq) : 0;
     const depuis = p.freq ? Math.floor((p.fin - 2 * fms) / fms) * fms : p.fin - RECOUVREMENT_MS;
-    const { points: nouveaux, fenetres } = await remplacerRejeus(await appelerApiPlage(depuis, debutRequete, p.freq), p.freq);
-    // on oublie ce qui a été REÇU avant le début de la période (une mesure est toujours prise avant d'être reçue)
-    const limite = debutRequete - reglages.duree - fms;
-    const tous = new Map();
-    for (const x of p.points) {
-      if (Date.parse(x.time) < limite) continue;
-      if (!x._brut && dansFenetres(x, fenetres)) continue;   // moyenne remplacée par les mesures brutes de sa tranche
-      tous.set(clePoint(x), x);
+    const complement = await appelerApiPlage(depuis, debutRequete, p.freq);
+    if (!complement.some(arriveParLot)) {
+      const { points: nouveaux, fenetres } = await remplacerRejeus(complement, p.freq);
+      // on oublie ce qui a été REÇU avant le début de la période (une mesure est toujours prise avant d'être reçue)
+      const limite = debutRequete - reglages.duree - fms;
+      const tous = new Map();
+      for (const x of p.points) {
+        if (Date.parse(x.time) < limite) continue;
+        if (!x._brut && dansFenetres(x, fenetres)) continue;   // moyenne remplacée par les mesures brutes de sa tranche
+        tous.set(clePoint(x), x);
+      }
+      for (const x of nouveaux) tous.set(clePoint(x), x);
+      pointsBruts = { periode, freq: p.freq, fin: debutRequete, points: [...tous.values()] };
+      return pointsBruts.points;
     }
-    for (const x of nouveaux) tous.set(clePoint(x), x);
-    pointsBruts = { periode, freq: p.freq, fin: debutRequete, points: [...tous.values()] };
-    return pointsBruts.points;
+    // rattrapage par lots en cours : on recharge toute la période (ci-dessous)
   }
   const recus = await chargerMesures(periode);
   const freq = (reglages.freq === "" && brutPossible) ? "" : (reglages.freq || reglages.secours);   // après : brutPossible a pu changer
@@ -2467,15 +2498,23 @@ async function chargerMesures(periode) {
   return appelerApi(periode, voulue === "" ? reglages.secours : voulue);
 }
 
-// Heure réelle d'un point : heure de réception (champ "time") moins x_age_s.
-// age = null si le point n'a pas de x_age_s valide (la page garde alors l'heure du serveur).
+// Une durée en secondes (x_age_s, x_retard_s) : null si absente ou invalide
+function lireDuree(brut) {
+  const v = (brut === null || brut === undefined || brut === "") ? NaN : Number(brut);
+  return (Number.isFinite(v) && v >= 0 && v <= AGE_MAX_S) ? v : null;
+}
+// Le point est-il arrivé dans un lot ? (le serveur l'a alors enregistré à son heure réelle)
+const arriveParLot = p => p[CHAMP_RETARD] !== undefined && p[CHAMP_RETARD] !== null && p[CHAMP_RETARD] !== "";
+
+// Heure réelle d'un point : heure de réception (champ "time") moins x_age_s. Un point arrivé dans un lot est déjà à
+// son heure réelle : son x_retard_s sert seulement à le compter comme rejoué.
+// age = null si le point n'a ni l'un ni l'autre (la page garde alors l'heure du serveur).
 function heureReelle(p) {
   const recu = new Date(p.time).getTime();
   if (!Number.isFinite(recu)) return null;
-  const brut = p[CHAMP_AGE];
-  const age = (brut === null || brut === undefined || brut === "") ? NaN : Number(brut);
-  const valide = Number.isFinite(age) && age >= 0 && age <= AGE_MAX_S;
-  return { t: recu - (valide ? age * 1000 : 0), age: valide ? age : null };
+  const age = lireDuree(p[CHAMP_AGE]);
+  if (age !== null) return { t: recu - age * 1000, age };
+  return { t: recu, age: lireDuree(p[CHAMP_RETARD]) };
 }
 
 // Corrige l'heure de chaque point et ne garde que les mesures de la période, triées dans le temps.
