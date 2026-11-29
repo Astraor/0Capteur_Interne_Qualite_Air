@@ -302,6 +302,11 @@
     // Taille : repeint dès que le canvas change de taille (fenêtre, plein écran, élément qui réapparaît).
     if ("ResizeObserver" in window) new ResizeObserver(repeindre).observe(cv);
     else window.addEventListener("resize", repeindre);
+    // Téléphone : logo hors de l'écran caché (visibility: hidden), sinon son image est renvoyée à la carte graphique à
+    // chaque image d'un défilement, même sans être redessinée. Marge d'un quart d'écran : il réapparaît avant d'être vu.
+    if ("IntersectionObserver" in window && window.matchMedia && window.matchMedia("(pointer: coarse)").matches) {
+      new IntersectionObserver(([e]) => { cv.style.visibility = e.isIntersecting ? "" : "hidden"; }, { rootMargin: "25% 0px" }).observe(cv);
+    }
     // À l'écran ou non : les éclats et la boucle attendent que le logo soit vu.
     if ("IntersectionObserver" in window) {
       new IntersectionObserver(([e]) => {

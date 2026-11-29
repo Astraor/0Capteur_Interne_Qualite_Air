@@ -321,6 +321,19 @@
   .point .onde .coeur { fill: currentColor; }
   .point .onde .anneau { fill: none; stroke: currentColor; stroke-width: 2px; opacity: 0; animation: onde 2.2s ease-out infinite; }
   .statut.ok .point .onde, .pied-statut.ok .point .onde { display: block; }
+  /* Écran tactile : animer le rayon d'un cercle SVG oblige le fil principal à recalculer et repeindre à chaque image,
+     en permanence (y compris pour le pied de page, hors écran). L'onde y est un anneau agrandi par transform + opacity,
+     joué par la carte graphique. Même géométrie : r 4 → 12,8 et trait 2 → 6,4 unités = agrandissement × 3,2 d'un
+     anneau de 32 unités de diamètre extérieur (la zone .onde), trait 6,4 (intérieur à 60 % du rayon). */
+  @media (pointer: coarse) {
+    .point .onde .anneau { animation: none; display: none; }
+    .statut.ok .point::after, .pied-statut.ok .point::after {
+      content: ""; position: absolute; left: -110%; top: -110%; width: 320%; height: 320%; border-radius: 50%; pointer-events: none;
+      background: radial-gradient(closest-side, transparent 59%, currentColor 61%, currentColor 98%, transparent 100%);
+      opacity: 0; transform: scale(.3125); animation: onde-tactile 2.2s ease-out infinite; will-change: transform, opacity;
+    }
+  }
+  @keyframes onde-tactile { 0% { transform: scale(.3125); opacity: .7; } 100% { transform: scale(1); opacity: 0; } }
   .statut.ok .point, .pied-statut.ok .point { background: transparent; }
   .statut.alerte .point { border-radius: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
   .statut.erreur .point { border-radius: 1px; }
@@ -436,6 +449,10 @@
   /* Flèches « ↓ » animées : voir dessinerFleches() (tracé SVG animé, pas de transform) */
   .fleche-svg { display: inline-block; width: .75em; height: 1em; vertical-align: -.14em; overflow: visible; }
   .fleche-svg path { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  /* Écran tactile : la flèche monte et descend par transform (jouée par la carte graphique, voir dessinerFleches).
+     Même mouvement que le SMIL : de --fh à --fb unités de la boîte (16 unités = 1em), courbe sinusoïdale, aller-retour. */
+  .fleche-css { animation: fleche-va var(--fd, .9s) cubic-bezier(.37, 0, .63, 1) infinite alternate; will-change: transform; }
+  @keyframes fleche-va { from { transform: translateY(calc(var(--fh, 0) * 1em / 16)); } to { transform: translateY(calc(var(--fb, 6) * 1em / 16)); } }
   @keyframes monte { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
   @keyframes tourne { to { transform: rotate(360deg); } }
   @keyframes bat { from { transform: scale(.6667) rotate(.02deg); } to { transform: scale(1) rotate(.02deg); } }
@@ -899,6 +916,10 @@
     transition: left 1.7s var(--courbe), width 1.7s var(--courbe);
   }
   .js .bloc:not(.vu) .incert-bande { left: 0%; width: 0%; }
+  /* Écran tactile : tant que le chapitre n'est pas apparu, les jauges se placent sans transition. Leur transition de
+     « left » (1,7 s) recalcule la mise en page à chaque image : elle tournait pendant le chargement, sous l'écran
+     d'entrée, quand les mesures arrivaient (le chapitre était encore invisible). Elle se joue toujours à l'apparition. */
+  @media (pointer: coarse) { .js .bloc:not(.vu) :is(.plage, .plage-texte, .repere, .incert-bande) { transition: none; } }
   /* Loupe automatique (voir majLoupe) : seconde jauge, plus fine, sous la principale */
   /* Une ligne réservée au titre (« loupe ×11 ») tout en haut ; le trait min–max, la barre, le repère et les graduations
      sont dessous : rien ne peut plus le recouvrir. Le titre a un fond : les pointillés qui relient la loupe à la jauge
@@ -1278,6 +1299,7 @@
   html.mouvement-reduit :is(.hero-disque, .tampon svg, .tampon-point, .descendre span,
     .squelette-texte, .chargement-texte, .mot.attente #verdict-lettres) { animation: none; }
   html.mouvement-reduit .statut .point .onde .anneau { display: none; }
+  html.mouvement-reduit .statut .point::after, html.mouvement-reduit .pied-statut .point::after { display: none; }
   html.mouvement-reduit .tampon-point { transform: scale(.6667); }   /* point dessiné à 21 px : taille de repos (14 px) sans animation */
   html.mouvement-reduit .lettre { animation: fondu .6s ease both; animation-delay: calc(var(--i, 0) * 30ms + 100ms); }
   html.mouvement-reduit .apparait { animation: fondu .7s ease both; animation-delay: calc(var(--d, 0) * 90ms + 100ms); }
@@ -3593,7 +3615,13 @@ function animerNombre(carte, vers, decimales) {
 }
 
 // Au moment où le chapitre apparaît, les chiffres comptent de 0 à leur valeur.
+// Téléphone : si le chapitre apparaît pendant un cran de l'introduction, le décompte attend la fin du mouvement (il
+// réécrit 6 nombres à chaque image, donc recalcule la mise en page, pile pendant la fin de la transition).
 function rejouerCompteurs() {
+  if (window.__cranAnime && window.matchMedia && window.matchMedia("(pointer: coarse)").matches) {
+    setTimeout(rejouerCompteurs, 100);
+    return;
+  }
   Object.keys(cartes).forEach(c => {
     const carte = cartes[c];
     if (!carte.rejouer) return;
@@ -3907,7 +3935,11 @@ function ajusterHero() {
 }
 
 // Le texte du verdict est mémorisé sous forme de fonction : il se réécrit si la langue change.
-let bandeauCourant = null;   // { fabrique: () => ({ prefixe, mot, titre }) }
+let bandeauCourant = null;
+// Vrai pendant afficherVerdict : ajusterHero (plusieurs mises en page forcées du bandeau) n'y est fait qu'une fois, à la
+// fin, une fois les lignes sous le verdict écrites. Avant, il était fait deux fois de suite (le premier résultat était
+// aussitôt recalculé) : ~7 ms de gagnés au téléphone à chaque nouveau verdict, dont l'arrivée des mesures au chargement.
+let ajusterHeroDiffere = false;   // { fabrique: () => ({ prefixe, mot, titre }) }
 
 // Écrit le préfixe, le grand mot et le titre de l'onglet dans la langue courante.
 function ecrireTextesBandeau() {
@@ -3918,7 +3950,7 @@ function ecrireTextesBandeau() {
   document.getElementById("verdict").className = "mot " + classeTaille(mot);
   document.getElementById("verdict-sr").textContent = mot;
   ecrireMot(mot);
-  ajusterHero();
+  if (!ajusterHeroDiffere) ajusterHero();
 }
 
 // Logo de l'onglet : le logo LED de la carte (js/logo-led.js), qui s'allume au chargement comme l'écran de la carte au
@@ -4001,6 +4033,11 @@ function majLecture(pire, plusRecent, ancien) {
 
 // ancien : la dernière mesure date de trop longtemps pour parler de l'air « en ce moment ».
 function afficherVerdict(pire, plusRecent, ancien) {
+  ajusterHeroDiffere = true;
+  try { afficherVerdictSansAjuster(pire, plusRecent, ancien); } finally { ajusterHeroDiffere = false; }
+  ajusterHero();   // les lignes sous le verdict changent la hauteur du bandeau
+}
+function afficherVerdictSansAjuster(pire, plusRecent, ancien) {
   if (ancien) {
     majBandeau("ancien", () => ({ prefixe: trad("verdict.pas_de"), mot: trad("verdict.ancienne"), titre: trad("meta.titre") }), NEUTRE, 0);
   } else if (pire) {
@@ -4012,7 +4049,6 @@ function afficherVerdict(pire, plusRecent, ancien) {
     majBandeau("inconnu", () => ({ prefixe: trad("verdict.qualite"), mot: trad("verdict.inconnue"), titre: trad("meta.titre") }), NEUTRE, 0);
   }
   majLecture(pire, plusRecent, ancien);
-  ajusterHero();   // les lignes sous le verdict changent la hauteur du bandeau
 }
 
 function afficherVerdictVide() {
@@ -4457,6 +4493,7 @@ function creerNuage() {
   if (!hero || !canvas || !canvas.getContext) return null;
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
+  cacherHorsEcran(canvas, hero);
 
   const TYPES = [
     { r: 1.2, alpha: 0.65, agitation: 1.0 },
@@ -4710,16 +4747,26 @@ function creerNuage() {
     collisions();
   }
 
+  // Téléphone, hors mode jeu : c'était l'animation la plus lourde de l'introduction (simulation des chocs + des centaines
+  // de grains redessinés en plein écran, ~25 % du processeur au repos sur un téléphone moyen), et l'accueil saccadait.
+  // On y dessine 30 images/s au lieu de 60 (des grains qui dérivent lentement : la différence ne se voit pas), en un
+  // seul pas de simulation par image, et rien pendant un cran (la page bouge : les grains restent figés le temps de la
+  // transition, ~0,5 s). Le mode jeu (où l'on touche les grains) garde 60 images/s. Ordinateur : inchangé.
+  const tactileAccueil = !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
   function boucle(temps) {
     image = 0;
     if (!tourne) return;
+    if (tactileAccueil && !hero.classList.contains("jeu")) {
+      if (window.__cranAnime) { precedent = 0; image = requestAnimationFrame(boucle); return; }   // figé pendant un cran
+      if (precedent && temps - precedent < 30) { image = requestAnimationFrame(boucle); return; }  // 30 images/s
+    }
     const dt = precedent ? Math.min(3, (temps - precedent) / 16.667) : 1;
     precedent = temps;
     if (++compte % 20 === 1) lireCouleur();
     // vitesse ≠ 1 (mode jeu) : le temps de la simulation est accéléré ou ralenti ; au-delà de 1,5 image d'un coup,
-    // il est découpé en petits pas pour que les chocs restent justes.
+    // il est découpé en petits pas pour que les chocs restent justes (téléphone hors jeu : pas de 2,5 images au plus).
     const tps = dt * vitesse;
-    const n = Math.max(1, Math.ceil(tps / 1.5));
+    const n = Math.max(1, Math.ceil(tps / (tactileAccueil && !hero.classList.contains("jeu") ? 2.5 : 1.5)));
     for (let k = 0; k < n; k++) avancer(tps / n);
     dessiner();
     image = requestAnimationFrame(boucle);
@@ -4750,7 +4797,8 @@ function creerNuage() {
 
   function mesurer() {
     const tactile = !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
-    const ratio = Math.min(window.devicePixelRatio || 1, tactile ? 1.5 : 2);   // téléphone : canvas moins lourd, les grains sont des points flous de toute façon
+    // téléphone : canvas moins lourd (1,25x : 30 % de pixels en moins qu'en 1,5x), les grains sont des points flous de toute façon
+    const ratio = Math.min(window.devicePixelRatio || 1, tactile ? 1.25 : 2);
     const ancienneLarg = larg, ancienneHaut = haut;
     larg = hero.clientWidth;
     haut = hero.clientHeight;
@@ -4958,7 +5006,17 @@ function dessinerFleches() {
   // forme au repos dans une boîte 12 × 16 (≈ 1 em de haut) ; dy décale tout le tracé vers le bas
   const trace = dy => `M6 ${2 + dy}V${13 + dy}M2 ${9 + dy}L6 ${13 + dy}L10 ${9 + dy}`;
   const sinus = ".37 0 .63 1;.37 0 .63 1";
+  // Écran tactile : pas de SMIL. Une animation SMIL est calculée et repeinte par le fil principal à CHAQUE image, même
+  // hors de l'écran : la page entière était recalculée 60 fois par seconde en permanence, ce qui saccadait l'introduction
+  // au téléphone. La flèche y est déplacée par une animation CSS de transform, que la carte graphique joue seule (sans
+  // le fil principal). Le défaut de Firefox (déplacement au pixel près) ne se voit pas sur un écran de téléphone (3 pixels
+  // physiques par pixel CSS). Ordinateur : inchangé.
+  const tactile = !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
   const fleche = (haut, bas, duree) => {
+    if (tactile) {
+      const style = reduit() ? "" : ` style="--fh:${haut};--fb:${bas};--fd:${duree / 2}s"`;
+      return `<svg class="fleche-svg${reduit() ? "" : " fleche-css"}" viewBox="0 0 12 16" aria-hidden="true" focusable="false"${style}><path d="${trace(0)}"></path></svg>`;
+    }
     const anim = reduit() ? "" :
       `<animate attributeName="d" dur="${duree}s" repeatCount="indefinite" calcMode="spline" keyTimes="0;.5;1" keySplines="${sinus}" values="${trace(haut)};${trace(bas)};${trace(haut)}"></animate>`;
     return `<svg class="fleche-svg" viewBox="0 0 12 16" aria-hidden="true" focusable="false"><path d="${trace(haut)}">${anim}</path></svg>`;
@@ -5155,6 +5213,7 @@ function initStoryScrolling() {
   } : null;
   // Le flou du titre est coûteux : réservé aux ordinateurs (souris), pas aux écrans tactiles.
   const flou = !!(window.matchMedia && window.matchMedia("(hover: hover) and (pointer: fine)").matches);
+  const tactileScene = !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
   const borne = v => (v < 0 ? 0 : v > 1 ? 1 : v);
 
   const memo = { barre: -1, scene: -1, ouv: -1, dansOuv: null, reel: -1, rayon: -1 };
@@ -5249,7 +5308,10 @@ function initStoryScrolling() {
       if (hors) hero.dispatchEvent(new Event("horsjeu"));
     }
     hero.style.scale = (1 - p * 0.07).toFixed(4);
-    const rayon = Math.round(p * 40);   // pixels entiers : un arrondi qui change oblige à repeindre le bandeau
+    // Chaque changement d'arrondi oblige à repeindre tout le bandeau (plein écran) : en pixels entiers sur ordinateur,
+    // par paliers de 10 px au téléphone (4 repeints sur toute la transition au lieu de 40 ; mesuré : le passage
+    // « accueil → mesures » passe de 7-9 images lentes à 3 sur un téléphone simulé).
+    const rayon = tactileScene ? Math.round(p * 4) * 10 : Math.round(p * 40);
     if (rayon !== memo.rayon) { memo.rayon = rayon; hero.style.borderRadius = rayon + "px"; }
     if (!scene) return;
     if (scene.disque) {
@@ -5601,6 +5663,8 @@ function initStoryScrolling() {
   // (chapitre actif, bandeau) soit toujours juste, même si le navigateur n'envoie pas d'événement à l'arrêt.
   let minuterieFin = 0;
   window.addEventListener("scroll", () => {
+    // Pendant un cran, allerA recalcule déjà les scènes à chaque image (image()) : inutile de les recalculer une 2e fois.
+    if (animCran) return;
     planifier();
     clearTimeout(minuterieFin);
     minuterieFin = setTimeout(planifier, 120);
@@ -5618,9 +5682,25 @@ function initStoryScrolling() {
 }
 
 // Les éléments apparaissent en glissant quand on arrive dessus en défilant.
+// Téléphone : un canvas hors de l'écran est caché (visibility: hidden). Sinon, à chaque image d'un défilement, le
+// navigateur renvoyait son image à la carte graphique même sans qu'il ait été redessiné (ciel étoilé, poussière de
+// l'accueil, logo du pied de page : ~5 % du processeur pendant tout défilement, mesuré sur un téléphone simulé). Marge
+// d'un quart d'écran : il réapparaît avant d'entrer dans l'écran. Ordinateur : rien ne change.
+function cacherHorsEcran(canvas, zone) {
+  if (!canvas || !("IntersectionObserver" in window) || !window.matchMedia || !window.matchMedia("(pointer: coarse)").matches) return;
+  new IntersectionObserver(([e]) => { canvas.style.visibility = e.isIntersecting ? "" : "hidden"; }, { rootMargin: "25% 0px" })
+    .observe(zone || canvas);
+}
+
 function initRevelations() {
   const cibles = Array.from(document.querySelectorAll(".revele, .bloc"));
+  // Téléphone : un élément qui arrive à l'écran pendant un cran de l'introduction n'apparaît qu'à la fin du mouvement.
+  // Sinon, à la fin du passage « accueil → mesures », l'apparition du chapitre « Dernière mesure » (glissement des
+  // blocs, jauges qui se placent, compteurs, première peinture de tout son contenu) tombait pendant les dernières
+  // images de la transition et la faisait saccader.
+  const tactileRev = !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
   const montrer = e => {
+    if (tactileRev && window.__cranAnime) { setTimeout(() => montrer(e), 80); return; }
     e.classList.add("vu");
     // l'en-tête d'un chapitre ne reste jamais caché alors que son contenu est à l'écran (arrivée par un lien, défilement rapide)
     if (e.classList.contains("bloc")) e.querySelectorAll(".revele").forEach(c => c.classList.add("vu"));
@@ -5794,6 +5874,7 @@ function initEtoilesOuverture() {
   const canvas = document.getElementById("ouv-etoiles");
   const ctx = canvas && canvas.getContext ? canvas.getContext("2d") : null;
   if (!ctx) return;
+  cacherHorsEcran(canvas, document.getElementById("ouverture"));
   let larg = 0, haut = 0, etoiles = [], visible = true, tourne = false, image = 0;
 
   // Deux mouvements par étoile : une respiration lente (douce), et de temps en temps un bref éclat (le scintillement),
@@ -5842,7 +5923,9 @@ function initEtoilesOuverture() {
   }
   // Téléphone : ciel plein écran redessiné à chaque image. En 2x, ~1,5 million de pixels à envoyer à la carte graphique
   // à chaque image, en plein défilement : résolution 1,5x (des points de lumière, la différence ne se voit pas),
-  // 30 images/s pour le scintillement, et pause complète pendant un cran (la page bouge : priorité au défilement).
+  // 25 images/s pour le scintillement (lent : la différence ne se voit pas), pause complète pendant un cran (la page
+  // bouge : priorité au défilement) et tant que l'écran d'entrée ou le voile de chargement le recouvre (il tournait
+  // dessous, invisible, pendant tout le chargement).
   const tactileCiel = !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
   let dernierDessin = 0;
   function mesurer() {
@@ -5857,7 +5940,10 @@ function initEtoilesOuverture() {
   function boucle(t) {
     image = 0;
     if (!tourne) return;
-    if (!tactileCiel || (!window.__cranAnime && t - dernierDessin >= 32)) { dernierDessin = t; dessiner(t); }
+    const r = document.documentElement.classList;
+    if (!tactileCiel || (!window.__cranAnime && !r.contains("gate-ouvert") && !r.contains("charge-led") && t - dernierDessin >= 40)) {
+      dernierDessin = t; dessiner(t);
+    }
     image = requestAnimationFrame(boucle);
   }
   function actualiser() {
@@ -6600,13 +6686,31 @@ function initBarreMobile() {
   const panneaux = [document.getElementById("perso"), document.getElementById("export")].filter(Boolean);
   let yAvant = window.scrollY, rangee = false;
   const ranger = r => { if (r !== rangee) { rangee = r; barre.classList.toggle("barre-rangee", r); } };
+  // « La barre est épinglée en haut » : avant, getBoundingClientRect() à chaque événement de défilement, juste après les
+  // écritures des scènes de l'introduction, ce qui forçait le navigateur à recalculer la mise en page en plein défilement
+  // (jusqu'à ~2 ms par image au téléphone, autant que tout le calcul des scènes). Un repère invisible de 1 px posé juste
+  // avant la barre (là où elle serait sans « sticky ») est suivi par un IntersectionObserver : la barre est épinglée dès
+  // que ce repère passe au-dessus des 8 premiers pixels de l'écran. Plus aucune lecture pendant le défilement.
+  let colle = false;
+  if ("IntersectionObserver" in window) {
+    const repere = document.createElement("div");
+    repere.setAttribute("aria-hidden", "true");
+    repere.style.cssText = "height:1px;margin:0 0 -1px;padding:0;pointer-events:none;visibility:hidden";
+    barre.before(repere);
+    new IntersectionObserver(([e]) => { colle = !e.isIntersecting && e.boundingClientRect.top < 8; }, { rootMargin: "-8px 0px 0px 0px" }).observe(repere);
+  }
+  // etroit.matches relu à chaque événement de défilement pouvait forcer un recalcul des styles : gardé en mémoire
+  let estEtroit = etroit.matches;
+  const majEtroit = () => { estEtroit = etroit.matches; };
+  if (etroit.addEventListener) etroit.addEventListener("change", majEtroit); else if (etroit.addListener) etroit.addListener(majEtroit);
   window.addEventListener("scroll", () => {
+    if (!estEtroit) { if (rangee) ranger(false); return; }   // ordinateur, tablette : jamais rangée, rien à calculer
     const y = window.scrollY, dy = y - yAvant;
     if (Math.abs(dy) < 8) return;          // petits tremblements du doigt : ignorés
     yAvant = y;
-    const colle = barre.getBoundingClientRect().bottom <= barre.offsetHeight + 8;   // la barre est épinglée en haut
+    if (!("IntersectionObserver" in window)) colle = barre.getBoundingClientRect().bottom <= barre.offsetHeight + 8;
     const ouvert = panneaux.some(p => !p.hidden);
-    ranger(etroit.matches && dy > 0 && colle && !ouvert && y > 40);
+    ranger(dy > 0 && colle && !ouvert && y > 40);
   }, { passive: true });
   const montrer = () => ranger(false);
   if (etroit.addEventListener) etroit.addEventListener("change", montrer);
