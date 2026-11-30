@@ -90,7 +90,7 @@ window.I18N_DICT.en = {
   "ouv.legende": "Just as the <em>Bonne Mère</em> watches over Marseille, <em>La Bonne M’air</em> watches over your air.",
   "ouv.defiler": "Scroll",
   "reel.sur": "Highlights",
-  "reel.titre": "Small box. Big attention.",
+  "reel.titre": "<span>Small box.</span> <span>Big attention.</span>",
   "reel.1.u": "readings",
   "reel.1.t": "Everything that matters in a room’s air.",
   "reel.1.p": "Fine particles PM1, PM2.5 and PM10, and CO₂: the key indicators of healthy indoor air.",
