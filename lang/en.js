@@ -295,7 +295,7 @@ window.I18N_DICT.en = {
   "export.erreur_dates": "In the calendar, choose a first day (and, if needed, a last day) that have readings, with an end time after the start time.",
   "export.erreur": "Export failed: {message}",
   /* ---------- Raccourci, calendrier d'export ---------- */
-  "mesures.aller": "Go to the readings",
+  "mesures.aller": "Skip the introduction",
   "export.p_30d": "Last 30 days",
   "export.p_tout": "Whole history",
   "export.recherche": "Looking for the first reading…",

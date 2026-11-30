@@ -1411,7 +1411,7 @@
 <div class="bascule-aide" id="bascule-aide" role="status" aria-live="polite"></div>
 
 <!-- Raccourci vers les mesures : visible après l'écran d'entrée, tant que l'on n'est pas arrivé à la barre des mesures -->
-<button type="button" class="aller-mesures" id="aller-mesures" hidden><span data-i18n="mesures.aller">Aller aux mesures</span> <span class="fleche" aria-hidden="true">↓</span></button>
+<button type="button" class="aller-mesures" id="aller-mesures" hidden><span data-i18n="mesures.aller">Sauter l’introduction</span> <span class="fleche" aria-hidden="true">↓</span></button>
 
 <nav class="sommaire-story" id="sommaire" aria-label="Chapitres de la page" data-i18n-attr="aria-label:nav.chapitres" hidden>
   <p class="sommaire-etat" id="sommaire-etat" aria-hidden="true"></p>
@@ -5137,7 +5137,7 @@ function creerNuage() {
 }
 
 // Tampon qui tourne : le texte est écrit le long d'un cercle, étiré pour boucler exactement.
-// Flèches « ↓ » qui montent et descendent (bouton flottant « Aller aux mesures », « Voir les mesures », « Faites défiler »).
+// Flèches « ↓ » qui montent et descendent (bouton flottant « Sauter l’introduction », « Voir les mesures », « Faites défiler »).
 // Un caractère (« ↓ ») déplacé par CSS avançait par marches d'un pixel dans Firefox, qui cale les lettres sur la grille
 // des pixels. La flèche est donc un tracé SVG, déplacé en bloc par transform avec une rotation infime (pas de calage au
 // pixel). Courbe sinusoïdale : pas d'arrêt net en haut ni en bas.
@@ -5574,7 +5574,7 @@ function initStoryScrolling() {
     const libre = !fixe && !!((ouvEl && g.ouvH > 0 && y < g.ouvTop + g.ouvH - vh * 0.6) || (reel && g.reelH > 0 && y > g.reelTop - vh * 0.3 && y < g.reelTop + g.reelH - vh * 0.7));
     if (!tout && libre !== memo.dansOuv) { memo.dansOuv = libre; document.documentElement.classList.toggle("scene-libre", libre); }
     // Toute l'introduction (ouverture, manifeste, points forts) : sur téléphone la carte « Introduction » du bas s'efface et
-    // « Aller aux mesures » descend (voir .aller-mesures) ; ouv-haut : première page, le bouton se tient près de « Faites défiler »
+    // « Sauter l’introduction » descend (voir .aller-mesures) ; ouv-haut : première page, le bouton se tient près de « Faites défiler »
     const intro = !fixe && !!(ouvEl && g.ouvH > 0 && y < ((reel && g.reelH > 0) ? g.reelTop + g.reelH - vh * 0.7 : g.ouvTop + g.ouvH));
     const haut = intro && y < g.ouvTop + 0.03 * Math.max(1, g.ouvH - vh);
     if (!tout && intro !== memo.intro) { memo.intro = intro; document.documentElement.classList.toggle("scene-intro", intro); }
@@ -6863,7 +6863,7 @@ function initExport() {
   });
 }
 
-// ---------- Raccourci « Aller aux mesures » ----------
+// ---------- Raccourci « Sauter l’introduction » ----------
 // Bouton flottant, visible une fois l'écran d'entrée (plein écran) passé, tant que la barre des mesures n'est pas
 // atteinte et que le lien « Voir les mesures » du bandeau n'est pas à l'écran.
 function initAllerMesures() {
@@ -6893,7 +6893,7 @@ function initAllerMesures() {
 // =====================================================================
 // Introduction déjà vue (mémorisée) et barre collante du téléphone
 // =====================================================================
-// Dès que la barre des mesures est atteinte (en défilant ou avec « Aller aux mesures »), l'introduction compte comme vue :
+// Dès que la barre des mesures est atteinte (en défilant ou avec « Sauter l’introduction »), l'introduction compte comme vue :
 // aux visites suivantes, la page s'ouvre directement sur les mesures (classe intro-masquee posée dans <head>).
 function initIntroVue() {
   const cible = document.getElementById("mesures");

@@ -294,7 +294,7 @@ window.I18N_DICT.ja = {
   "export.erreur_dates": "カレンダーで測定値のある開始日(必要なら終了日も)を選び、終了時刻を開始時刻より後にしてください。",
   "export.erreur": "エクスポートできません：{message}",
   /* ---------- Raccourci, calendrier d'export ---------- */
-  "mesures.aller": "測定値へ移動",
+  "mesures.aller": "イントロをスキップ",
   "export.p_30d": "直近30日間",
   "export.p_tout": "全履歴",
   "export.recherche": "最初の測定値を探しています…",
