@@ -300,7 +300,7 @@ window.I18N_DICT.fr = {
   "export.erreur_dates": "Choisissez dans le calendrier un premier jour (et, si besoin, un dernier jour) qui ont des mesures, avec une heure de fin après l'heure de début.",
   "export.erreur": "Export impossible\u00a0: {message}",
   /* ---------- Raccourci, calendrier d'export ---------- */
-  "mesures.aller": "Aller aux mesures",
+  "mesures.aller": "Sauter l’introduction",
   "export.p_30d": "30 derniers jours",
   "export.p_tout": "Tout l'historique",
   "export.recherche": "Recherche de la première mesure…",
