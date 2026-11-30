@@ -1473,7 +1473,7 @@
         <li class="atout">
           <p class="atout-chiffre">4<small data-i18n="reel.1.u">mesures</small></p>
           <h3 data-i18n="reel.1.t">Tout ce qui compte dans l’air d’une pièce.</h3>
-          <p data-i18n="reel.1.p">Les quatre indicateurs clés d’un air intérieur sain&nbsp;: particules fines PM1, PM2.5, PM10 et CO₂.</p>
+          <p data-i18n="reel.1.p">Particules fines PM1, PM2.5 et PM10, et CO₂&nbsp;: les indicateurs clés d’un air intérieur sain.</p>
         </li>
         <li class="atout">
           <p class="atout-chiffre">10<small data-i18n="reel.2.u">s</small></p>
@@ -1488,7 +1488,7 @@
         <li class="atout">
           <p class="atout-chiffre">1&#8239;000<small>ppm</small></p>
           <h3 data-i18n="reel.4.t">On vous dit quand aérer.</h3>
-          <p data-i18n="reel.4.p">Le message «&nbsp;AÉRER&nbsp;» s’affiche sur l’écran dès que le CO₂ dépasse 1&nbsp;000&nbsp;ppm.</p>
+          <p data-i18n="reel.4.p">Sur l’écran, le message «&nbsp;AÉRER&nbsp;» apparaît dès que le CO₂ dépasse 1&nbsp;000&nbsp;ppm.</p>
         </li>
         <li class="atout">
           <p class="atout-chiffre">−100<small>ppm</small></p>
@@ -6889,6 +6889,64 @@ function initChiffresReel() {
   demander();
 }
 
+// ---------- Marque-page : la page se rouvre là où on l'avait laissée ----------
+// La position est mémorisée (sur cet appareil) quand on quitte ou recharge la page, et toutes les 2 s. Elle est écrite
+// relativement à une grande section (le contenu change de hauteur selon l'écran et les données chargées) : section +
+// décalage en pixels. À l'ouverture, on y retourne dès que la section existe et que la page est assez haute ; on s'arrête
+// dès que la personne touche à la page elle-même, ou après 8 s. Pas de retour si l'adresse contient un #lien.
+function initMarquePage() {
+  const CLE = "position-page", VALIDITE_MS = 30 * 86400000;
+  const SECTIONS = ["ouverture", "manifeste", "atouts", "piste", "chapitre-mesures", "chapitre-air", "thum", "aller-plus-loin"];
+  try { if ("scrollRestoration" in history) history.scrollRestoration = "manual"; } catch (e) { /* tant pis */ }
+  const visible = el => el && el.offsetHeight > 0;
+  const noter = () => {
+    try {
+      const y = window.scrollY;
+      if (y < 80) { localStorage.removeItem(CLE); return; }
+      let ancre = null, decalage = 0;
+      SECTIONS.forEach(id => {
+        const el = document.getElementById(id);
+        if (!visible(el)) return;
+        const haut = el.getBoundingClientRect().top;
+        if (haut <= 1) { ancre = id; decalage = Math.round(-haut); }
+      });
+      if (ancre) localStorage.setItem(CLE, JSON.stringify({ ancre, decalage, y: Math.round(y), t: Date.now() }));
+    } catch (e) { /* stockage bloqué : pas de marque-page */ }
+  };
+  let derniere = -1;
+  setInterval(() => { if (document.hidden || window.scrollY === derniere) return; derniere = window.scrollY; noter(); }, 2000);
+  window.addEventListener("pagehide", noter);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) noter(); });
+
+  // Retour à la position mémorisée
+  if (location.hash) return;
+  let m = null;
+  try { m = JSON.parse(localStorage.getItem(CLE)); } catch (e) { /* illisible */ }
+  if (!m || !m.ancre || Date.now() - m.t > VALIDITE_MS) return;
+  let fini = false;
+  const arreter = () => { fini = true; };
+  ["wheel", "touchstart", "keydown", "pointerdown", "click"].forEach(e => window.addEventListener(e, arreter, { once: true, passive: true }));
+  const debut = Date.now();
+  let posee = window.scrollY;   // dernière position que nous avons nous-mêmes posée : si la page est ailleurs, la personne a défilé
+  const essayer = () => {
+    if (fini || Date.now() - debut > 8000) return;
+    if (Math.abs(window.scrollY - posee) > 6) return;
+    const el = document.getElementById(m.ancre);
+    if (visible(el)) {
+      const cible = Math.round(el.getBoundingClientRect().top + window.scrollY + m.decalage);
+      const maxi = document.documentElement.scrollHeight - window.innerHeight;
+      if (maxi >= cible - 2 || Date.now() - debut > 5000) {
+        if (Math.abs(window.scrollY - cible) > 2) {
+          try { window.scrollTo({ top: Math.min(cible, maxi), behavior: "instant" }); } catch (e) { window.scrollTo(0, Math.min(cible, maxi)); }
+          posee = window.scrollY;
+        }
+      }
+    }
+    setTimeout(essayer, 250);
+  };
+  essayer();
+}
+
 function initAllerMesures() {
   const bouton = document.getElementById("aller-mesures");
   const cible = document.getElementById("mesures");
@@ -7031,6 +7089,7 @@ function demarrer() {
   securise(initAllerMesures);
   securise(initChiffresReel);
   securise(initIntroVue);
+  securise(initMarquePage);
   securise(initBarreMobile);
   securise(initVersion);
   securise(ajusterHero);   // avant même les données : le bandeau tient dans l'écran dès l'arrivée
