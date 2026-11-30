@@ -336,7 +336,7 @@
   .statut.alerte .point { border-radius: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
   .statut.erreur .point { border-radius: 1px; }
 
-  /* ---------- Sélecteur de langue (3 exemplaires : écran d'entrée, bandeau, pied de page) ---------- */
+  /* ---------- Sélecteur de langue (4 exemplaires : écran d'entrée, première page de l'introduction, bandeau, pied de page) ---------- */
   .langues { --fg: var(--encre); --inv: var(--fond); display: inline-flex; border: 2px solid currentColor; border-radius: 2px; }
   .hero .langues { --fg: var(--ciel-texte); --inv: var(--ciel); }
   .entree-plein .langues, .pied .langues { --fg: var(--fond); --inv: var(--encre); }
@@ -350,6 +350,11 @@
   .langues button:focus-visible { outline: 3px solid currentColor; outline-offset: -5px; }
   @media (pointer: coarse) { .langues button { min-width: 44px; min-height: 44px; } }
   .ep-int .langues { margin-top: 10px; }
+  /* première page de l'introduction : en haut à droite, sur le fond noir ; il s'efface avec le nom quand on défile */
+  .ouv-langues {
+    position: absolute; z-index: 2; top: calc(14px + env(safe-area-inset-top, 0px)); right: var(--gouttiere);
+    --fg: #f2f4f0; --inv: #000; color: rgba(242, 244, 240, .78);
+  }
   @media print { .langues { display: none !important; } }
 
   /* ---------- Titre et verdict ---------- */
@@ -709,7 +714,22 @@
   @keyframes aller-apparait { from { opacity: 0; transform: translateY(12px); } }
   @media (hover: hover) { .aller-mesures:hover { background: var(--encre); color: var(--fond); } }
   .aller-mesures:focus-visible { outline: 3px solid var(--cobalt); outline-offset: 3px; }
-  @media (max-width: 899px) { .aller-mesures { bottom: calc(82px + env(safe-area-inset-bottom, 0px)); } }
+  /* Téléphone : au repos le bouton est posé au-dessus de la carte « Introduction » du bas (82 px). Pendant l'introduction
+     (classe scene-intro, voir calculer) cette carte s'efface : le bouton descend, par translate (jouée par la carte
+     graphique), à sa place d'introduction :
+       - tout en haut (ouv-haut) : juste au-dessus de « Faites défiler » (48 px du bord) ;
+       - ensuite : au milieu de l'espace libre sous le titre de l'affiche (--aller-p2). L'affiche est centrée et sa
+         hauteur vaut min(écran, 1,49 × largeur) ; son titre s'arrête ~4,5 % au-dessus de son bord bas ; le bouton
+         (44 px) est centré entre le titre et le bas de l'écran, sans jamais descendre sous 20 px. Sous le titre il
+         reste aussi la place de la barre d'avancement des points forts, qui est au-dessus. */
+  :root { --aller-p2: max(20px, calc(25vh - .2275 * min(100vh, 149.06vw) - 22px)); }
+  @supports (height: 100dvh) { :root { --aller-p2: max(20px, calc(25dvh - .2275 * min(100dvh, 149.06vw) - 22px)); } }
+  @media (max-width: 899px) {
+    .aller-mesures { bottom: calc(82px + env(safe-area-inset-bottom, 0px)); transition: translate .4s var(--courbe); }
+    html.scene-intro .aller-mesures { translate: 0 calc(82px - var(--aller-p2)); }
+    html.scene-intro.ouv-haut .aller-mesures { translate: 0 34px; }
+    html.scene-intro .sommaire-story { opacity: 0; pointer-events: none; }
+  }
   html.jeu-actif .aller-mesures, html.gate-ouvert .aller-mesures { display: none !important; }
   html.mouvement-reduit .aller-mesures { animation: none; }
   @media print { .aller-mesures { display: none !important; } }
@@ -1421,6 +1441,12 @@
     </div>
 
     <div class="ouv-marque" id="ouv-marque">
+      <!-- Sélecteur de langue n° 2 : première page de l'introduction -->
+      <div class="langues ouv-langues" role="group" data-i18n-attr="aria-label:lang.groupe" aria-label="Langue">
+        <button type="button" data-lang="fr" lang="fr" aria-label="Français" aria-pressed="true">FR</button>
+        <button type="button" data-lang="en" lang="en" aria-label="English" aria-pressed="false">EN</button>
+        <button type="button" data-lang="ja" lang="ja" aria-label="日本語" aria-pressed="false">日本語</button>
+      </div>
       <div class="module-led ouv-led" aria-hidden="true"><div class="panneau-led"><canvas id="ouv-led"></canvas></div></div>
       <p class="ouv-sur" data-i18n="ouv.sur">Surveillance de la qualité de l'air intérieur</p>
       <h2 class="marque-nom" id="ouverture-titre">La Bonne M’air</h2>
@@ -1507,7 +1533,7 @@
         <span id="statut-texte">Chargement…</span>
       </p>
 
-      <!-- Sélecteur de langue n° 2 : bandeau d'accueil -->
+      <!-- Sélecteur de langue n° 3 : bandeau d'accueil -->
       <div class="langues" role="group" data-i18n-attr="aria-label:lang.groupe" aria-label="Langue">
         <button type="button" data-lang="fr" lang="fr" aria-label="Français" aria-pressed="true">FR</button>
         <button type="button" data-lang="en" lang="en" aria-label="English" aria-pressed="false">EN</button>
@@ -1904,7 +1930,7 @@
 
     <!-- Bas de page : réglages et retour en haut -->
     <div class="pied-bas">
-      <!-- Sélecteur de langue n° 3 : pied de page (le bandeau d'accueil se range en défilant) -->
+      <!-- Sélecteur de langue n° 4 : pied de page (le bandeau d'accueil se range en défilant) -->
       <div class="langues" role="group" data-i18n-attr="aria-label:lang.groupe" aria-label="Langue">
         <button type="button" data-lang="fr" lang="fr" aria-label="Français" aria-pressed="true">FR</button>
         <button type="button" data-lang="en" lang="en" aria-label="English" aria-pressed="false">EN</button>
@@ -5322,7 +5348,7 @@ function initStoryScrolling() {
   const flou = !!(window.matchMedia && window.matchMedia("(hover: hover) and (pointer: fine)").matches) && !/Firefox\//.test(navigator.userAgent);
   const borne = v => (v < 0 ? 0 : v > 1 ? 1 : v);
 
-  const memo = { barre: -1, scene: -1, ouv: -1, dansOuv: null, reel: -1, visMarque: null };
+  const memo = { barre: -1, scene: -1, ouv: -1, dansOuv: null, intro: null, haut: null, reel: -1, visMarque: null };
 
   // ---------- Écriture des styles : directe, ou confiée au navigateur sous forme d'animation ----------
   // Pendant un cran (molette, clavier, doigt), la transition est connue d'avance : position de départ, d'arrivée, durée,
@@ -5547,6 +5573,12 @@ function initStoryScrolling() {
     // Scènes noires plein écran (ouverture, points forts) : les barres de la page s'effacent
     const libre = !fixe && !!((ouvEl && g.ouvH > 0 && y < g.ouvTop + g.ouvH - vh * 0.6) || (reel && g.reelH > 0 && y > g.reelTop - vh * 0.3 && y < g.reelTop + g.reelH - vh * 0.7));
     if (!tout && libre !== memo.dansOuv) { memo.dansOuv = libre; document.documentElement.classList.toggle("scene-libre", libre); }
+    // Toute l'introduction (ouverture, manifeste, points forts) : sur téléphone la carte « Introduction » du bas s'efface et
+    // « Aller aux mesures » descend (voir .aller-mesures) ; ouv-haut : première page, le bouton se tient près de « Faites défiler »
+    const intro = !fixe && !!(ouvEl && g.ouvH > 0 && y < ((reel && g.reelH > 0) ? g.reelTop + g.reelH - vh * 0.7 : g.ouvTop + g.ouvH));
+    const haut = intro && y < g.ouvTop + 0.03 * Math.max(1, g.ouvH - vh);
+    if (!tout && intro !== memo.intro) { memo.intro = intro; document.documentElement.classList.toggle("scene-intro", intro); }
+    if (!tout && haut !== memo.haut) { memo.haut = haut; document.documentElement.classList.toggle("ouv-haut", haut); }
 
     // Points forts : la rangée de cartes glisse vers la gauche (petite pause au début et à la fin)
     if (reelPiste && g.reelDelta > 0 && !fixe) {
