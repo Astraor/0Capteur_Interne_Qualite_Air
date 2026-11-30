@@ -14,7 +14,7 @@
  * Autres commandes : aide (aide page | ecran | wifi | maj | bt) | status | verbose on/off | calib oui | vider_file |
  *   oublier | maj
  *   bt appairer | bt demarrage on/off | bt liste | bt oublier [n]   (Bluetooth, câble USB seulement)
- *   set relais <url> | set jeton <jeton>   (console à distance, voir relais/LISEZMOI.md)
+ *   set relais <url> | set jeton <jeton>   (console à distance)
  *
  * CONSOLE SANS FIL (le moniteur série, sans câble) :
  *   - À DISTANCE, par Internet (CONSOLE_DISTANTE) : la carte envoie son journal au relais Cloudflare (HTTPS) et

@@ -1,4 +1,4 @@
-# Relais Cloudflare de La Bonne M'Air (offre gratuite). Mise en ligne : npx wrangler deploy (voir LISEZMOI.md)
+# Relais Cloudflare de La Bonne M'Air (offre gratuite). Mise en ligne : npx wrangler deploy
 # Wrangler 4.36 ou plus récent (pour [[ratelimits]]) : npx wrangler --version
 name = "mair-relais"
 main = "src/index.js"
