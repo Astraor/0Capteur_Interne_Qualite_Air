@@ -11,7 +11,8 @@
  * La carte garde jusqu'à 5 réseaux en mémoire et se connecte toute seule au meilleur réseau
  * connu visible (pas besoin de reboot). Le type (entreprise / classique) est choisi PAR RÉSEAU.
  *   wifi list | wifi del <n|nom> | wifi scan | wifi connect
- * Autres commandes : aide | status | verbose on/off | calib oui | vider_file | oublier | maj
+ * Autres commandes : aide (aide page | ecran | wifi | maj | bt) | status | verbose on/off | calib oui | vider_file |
+ *   oublier | maj
  *   bt appairer | bt demarrage on/off | bt liste | bt oublier [n]   (Bluetooth, câble USB seulement)
  *   set relais <url> | set jeton <jeton>   (console à distance, voir relais/LISEZMOI.md)
  *
@@ -24,8 +25,10 @@
  *     téléphone ne peut s'appairer que dans les 2 min qui suivent « bt appairer » tapé au câble USB (ou une mise sous
  *     tension, si « bt demarrage on ») ; les téléphones déjà appairés se reconnectent à tout moment.
  *   Par Bluetooth et à distance, SEULES les commandes sans secret, sans effacement et sans effet durable sont
- *   acceptées (aide, status, verbose, calib, reboot, wifi scan, wifi connect, maj, diag tls), une par seconde au plus
- *   (wifi scan / wifi connect / maj : une fois par 30 s ; reboot et diag tls : une fois par 5 min) :
+ *   acceptées (aide, status, verbose, calib, reboot, wifi scan, wifi connect, maj, diag tls, page ; Bluetooth : lum
+ *   et nuit aussi), une par seconde au plus, sauf page et aide, exécutées dès réception (wifi scan / wifi connect /
+ *   maj : une fois par 30 s ; reboot et diag tls : une fois par 5 min). Une commande refusée ou mal tapée affiche
+ *   pourquoi, puis l'aide de cette commande (ou celle de la source : « aide » n'y montre que ce qui est possible) :
  *   Wi-Fi, clé, jeton, relais, oublier, vider_file, calib oui = câble USB uniquement, et ce qu'affichent Wi-Fi,
  *   set et oublier ne quitte jamais le câble USB. (Le nom du réseau connecté, lui, apparaît dans « status ».)
  * SAISIE : le texte saisi s'affiche (écho), Retour arrière efface un caractère,
@@ -38,7 +41,8 @@
  *   build_flags = -DCORE_DEBUG_LEVEL=0
  *
  * ÉCRAN : interrupteurs en haut du fichier
- *   DOUBLE_BUFFER (dessin sans scintillement), TRANSITION_FONDU (fondu entre les pages),
+ *   DOUBLE_BUFFER (dessin sans scintillement), TRANSITION_FONDU (fondu entre les pages, joué par la tâche de
+ *   l'écran), ECRAN_TEMPS_PRECIS (lignes allumées un nombre exact de cycles : pas de scintillement la nuit),
  *   ANIMATIONS (clignement des yeux, chiffres qui glissent, sommet de la courbe qui clignote),
  *   AFFICHER_ETAT (page d'icônes intercalée).
  *   Pages (UNE mesure par écran) : CO2 | AERER (si CO2 élevé) | PM1 | PM2.5 | PM10 | INDICE ATMO | courbe CO2
@@ -129,6 +133,10 @@
 #define DOUBLE_BUFFER             1  // 1 = dessin sans scintillement | 0 si l'écran reste noir ou s'affiche mal
 #define ANIMATIONS                0  // 1 = clignement, chiffres qui glissent, sommet de courbe qui clignote | 0 = calme
 #define TRANSITION_FONDU          1  // 1 = fondu au noir entre deux pages (~0,4 s, ~0,15 s vers / depuis ÉTAT) | 0 = sec
+                                     //     (avec DOUBLE_BUFFER seulement : la nouvelle page est préparée hors écran)
+#define ECRAN_TEMPS_PRECIS        1  // 1 = chaque ligne allumée un nombre exact de cycles (voir afficherPlan) : plus de
+                                     //     scintillement à faible luminosité ni pendant une mise à jour | 0 = display()
+                                     //     de PxMatrix, comme avant (si l'écran s'affichait mal avec 1)
 #ifndef AIRCARTO_HTTPS
 #define AIRCARTO_HTTPS            1  // 1 = mesures envoyées en HTTPS (clé chiffrée, serveur vérifié) | 0 = HTTP simple
                                      //     (clé du groupe lisible sur le réseau : seulement si le HTTPS pose problème)
@@ -171,7 +179,18 @@
 // taille, ~6 Ko de mémoire vive en plus (double tampon), sans rien changer à l'affichage. (À définir AVANT l'include.)
 #define PxMATRIX_MAX_WIDTH  64
 #define PxMATRIX_MAX_HEIGHT 32
+// afficherPlan (ECRAN_TEMPS_PRECIS) lit les tampons de PxMatrix et appelle sa sélection de ligne, déclarés « private »
+// dans la bibliothèque. Ses dépendances sont incluses d'abord (protégées contre une 2e lecture), puis PxMatrix seule
+// est lue avec private = public : rien d'autre ne change dans la bibliothèque ni dans ce programme.
+#include <SPI.h>
+#include <Adafruit_GFX.h>
+#include <soc/spi_struct.h>
+#include <esp32-hal-gpio.h>
+#define private public
 #include <PxMatrix.h>
+#undef private
+#include <soc/soc.h>
+#include <soc/gpio_reg.h>   // GPIO_OUT_W1TS_REG / W1TC_REG : broche OE pilotée directement (afficherPlan)
 // Police : la 5x7 intégrée à Adafruit GFX, en taille 1 (textes) et 2 (valeurs)
 
 // HTTPS vers AirCarto et vers le relais : certificats racines acceptés (Let's Encrypt, Google, SSL.com, Sectigo)
@@ -503,12 +522,130 @@ void IRAM_ATTR onTimer() {
   if (woken) portYIELD_FROM_ISR();
 }
 
+// ---------- Fondu entre deux pages, joué par la tâche de l'écran ----------
+// Avant, loop() changeait la luminosité à chaque tour : ~20 ms au mieux, et rien pendant la lecture des capteurs ou
+// une commande (jusqu'à plusieurs dixièmes de seconde) : le fondu avançait par à-coups, et restait parfois au noir.
+// Désormais la luminosité est recalculée par refreshTask à chaque image (60 à 125 fois par seconde), d'après l'heure :
+// le fondu est régulier quoi que fasse loop(). La nouvelle page est dessinée par loop() dès le DÉBUT du fondu, dans le
+// tampon caché (double tampon) ; refreshTask la montre elle-même à l'instant où l'écran est noir.
+//   fonduEtat : 0 aucun | 1 l'ancienne page s'éteint | 2 la nouvelle s'allume
+volatile uint8_t fonduEtat = 0;
+volatile unsigned long fonduT0 = 0;          // début de la phase en cours (millis)
+volatile unsigned long fonduDemi = 0;        // durée d'une phase (ms)
+volatile bool fonduPagePrete = false;        // nouvelle page dessinée dans le tampon caché : montrée au noir
+portMUX_TYPE verrouFondu = portMUX_INITIALIZER_UNLOCKED;
+volatile uint16_t lumEcranPleine = 255;      // luminosité PxMatrix (0..255) hors fondu (reglerLuminositeEcran)
+
+// Luminosité de l'image qui commence (refreshTask, au début de chaque image), en 1/256 de pas PxMatrix (0..65280) :
+// les derniers instants d'un fondu, près du noir, restent progressifs. Fondu en carré de l'avancement (l'œil voit une
+// baisse régulière ; une variation linéaire semble finir d'un coup).
+static uint32_t luminositeImage() {
+  uint32_t lum = (uint32_t)lumEcranPleine << 8;
+  portENTER_CRITICAL(&verrouFondu);
+  uint8_t etat = fonduEtat;
+  if (etat != 0) {
+    unsigned long now = millis(), t = now - fonduT0, d = fonduDemi;
+    if (etat == 1 && t >= d) {
+      if (fonduPagePrete) {
+#if DOUBLE_BUFFER
+        display.showBuffer();      // au noir : la nouvelle page (déjà dessinée) remplace l'ancienne
+#endif
+        fonduPagePrete = false;
+        fonduEtat = etat = 2;
+        fonduT0 = now;
+        t = 0;
+      } else {
+        lum = 0;                   // page pas encore prête : on reste au noir
+        etat = 0xFF;
+      }
+    }
+    if (etat == 1 || etat == 2) {
+      if (etat == 2 && t >= d) {
+        fonduEtat = 0;             // fin du fondu : pleine luminosité
+      } else {
+        uint32_t f = d ? 255UL * t / d : 255UL;
+        if (f > 255UL) f = 255UL;
+        if (etat == 1) f = 255UL - f;
+        lum = lum * f / 255UL * f / 255UL;
+      }
+    }
+  }
+  portEXIT_CRITICAL(&verrouFondu);
+  return lum;
+}
+
+#if ECRAN_TEMPS_PRECIS
+// ---------- Affichage précis ----------
+// display() de PxMatrix allume chaque ligne pendant un temps compté en microsecondes ENTIÈRES, en attendant que
+// micros() avance. À faible luminosité (nuit, fondus), ces temps tombent à 1 ou 2 µs, arrondis au hasard à ±1 µs selon
+// l'instant où tombe le tic de micros(), et rallongés quand une interruption (tic du système toutes les 1 ms, port
+// série) arrive pendant qu'une ligne est allumée : chaque ligne avait une luminosité différente à chaque image (texte
+// qui scintille et « grésille ») et le plan de couleur le plus faible tombait à 0 µs (couleurs faussées, détails
+// sombres effacés). Pendant une écriture en mémoire flash (mise à jour), le processeur s'arrêtait parfois une ligne
+// allumée : éclairs. afficherPlan fait le même travail (mêmes tampons, mêmes lignes, même ordre), mais allume chaque
+// ligne un nombre EXACT de cycles du processeur (1/240 µs), interruptions masquées le temps de l'éclair (au plus
+// 120 µs) : plus de hasard ni de plan perdu, et une écriture en flash attend la fin de l'éclair (l'écran est alors
+// éteint, au lieu d'une ligne qui reste allumée).
+static uint32_t cyclesParMicro = 240;   // fréquence du processeur en MHz (lue dans setupDisplay)
+
+static inline __attribute__((always_inline)) uint32_t cyclesCpu() {
+  uint32_t c;
+  __asm__ __volatile__("rsr %0, ccount" : "=a"(c));
+  return c;
+}
+
+// Allume la ligne déjà chargée pendant « cycles » cycles exactement (fonction en mémoire interne : aucune attente de
+// la mémoire flash pendant l'éclair).
+static void IRAM_ATTR eclairLigne(uint32_t cycles) {
+  UBaseType_t masque = portSET_INTERRUPT_MASK_FROM_ISR();
+  const uint32_t t0 = cyclesCpu();
+  REG_WRITE(GPIO_OUT_W1TC_REG, 1UL << P_OE);   // OE à 0 : la ligne s'allume
+  while ((uint32_t)(cyclesCpu() - t0) < cycles) { }
+  REG_WRITE(GPIO_OUT_W1TS_REG, 1UL << P_OE);   // OE à 1 : éteinte
+  portCLEAR_INTERRUPT_MASK_FROM_ISR(masque);
+}
+
+// Durée d'allumage du plan de couleur le plus faible (les autres : ×2, ×4, ×8), pour une luminosité PxMatrix en 1/256
+// (0..65280) : même formule que display(30) de PxMatrix (30 µs × 2^plan × luminosité / 255 / 2), sans l'arrondi à la µs.
+static uint32_t cyclesPlanFaible(uint32_t lum256) {
+  return (uint32_t)((30ULL * lum256 * cyclesParMicro + 65280ULL) / 130560ULL);
+}
+
+// Un « plan de couleur » de toute l'image (1 bit sur 4 de chaque couleur), comme un appel à display() de PxMatrix
+// (puce SHIFT, sans fast update) : pour chaque ligne, sélection, envoi des pixels, verrou, éclair.
+static void afficherPlan(uint32_t cyclesPlan0) {
+  const uint8_t plan = display._display_color;
+#if DOUBLE_BUFFER
+  auto tampon = display._active_buffer ? &display.PxMATRIX_buffer2 : &display.PxMATRIX_buffer;
+#else
+  auto tampon = &display.PxMATRIX_buffer;
+#endif
+  const uint16_t n = display._send_buffer_size;
+  const uint32_t duree = cyclesPlan0 << plan;
+  for (uint8_t i = 0; i < display._row_pattern; i++) {
+    display.set_mux(i);
+    SPI.writeBytes(&(*tampon)[plan][i * n], n);
+    digitalWrite(P_LAT, HIGH);
+    digitalWrite(P_LAT, LOW);
+    if (duree != 0) eclairLigne(duree);
+  }
+  display._display_color = (uint8_t)((plan + 1) % PxMATRIX_COLOR_DEPTH);
+}
+#endif
+
 void refreshTask(void*) {
+  uint32_t lumImage = 255UL << 8;   // luminosité de l'image en cours (fixée à son 1er plan : mêmes poids pour ses 4 plans)
   for (;;) {
     if (xSemaphoreTake(refreshSem, portMAX_DELAY)) {
       if (ecranSuspendu) continue;   // le dernier envoi a laissé les LED éteintes : écran noir, sans clignoter
       rafraichissementEnCours = true;
+      if (display._display_color == 0) lumImage = luminositeImage();
+#if ECRAN_TEMPS_PRECIS
+      afficherPlan(cyclesPlanFaible(lumImage));
+#else
+      display.setBrightness((uint8_t)(lumImage >> 8));
       display.display(30);  // durée d'allumage de chaque ligne, en µs
+#endif
       rafraichissementEnCours = false;
       nbRafraichissements++;
     }
@@ -518,6 +655,10 @@ void refreshTask(void*) {
 static const BaseType_t COEUR_ECRAN = 1;   // cœur de refreshTask (le même que loop : voir plus haut)
 
 void setupDisplay() {
+#if ECRAN_TEMPS_PRECIS
+  cyclesParMicro = getCpuFrequencyMhz();
+  if (cyclesParMicro == 0) cyclesParMicro = 240;
+#endif
   display.begin(16);  // balayage 1/16
   display.setDriverChip(SHIFT);
   display.setColorOrder(RRBBGG);  // couleurs inversées ? essayez RRGGBB
@@ -546,16 +687,17 @@ void setupDisplay() {
 // deviendraient trop courts et les couleurs perdraient des nuances.
 static uint16_t periodeRafraichissementUs = 4000;
 void reglerLuminositeEcran(uint8_t lum) {
-  if (timer == NULL) { display.setBrightness(lum); return; }   // (avant setupDisplay : période fixe de 4 ms)
+  if (timer == NULL) { display.setBrightness(lum); lumEcranPleine = lum; return; }   // (avant setupDisplay : 4 ms)
   // durée moyenne d'un appel : 16 lignes × (~25 µs d'envoi + allumage moyen des 4 plans, 56 µs à 255)
   uint32_t appelUs = 16UL * (25UL + 56UL * lum / 255UL);
   uint32_t p = appelUs * 100UL / 35UL;          // ~35 % du cœur 1
-  p = (p + 250UL) / 500UL * 500UL;              // par pas de 500 µs : pas de réglage à chaque image d'un fondu
+  p = (p + 250UL) / 500UL * 500UL;              // par pas de 500 µs
   if (p < 2000UL) p = 2000UL;
   if (p > 4000UL) p = 4000UL;
   uint32_t lumEcran = ((uint32_t)lum * p + 2000UL) / 4000UL;   // même lumière qu'à 4 ms
   if (lum > 0 && lumEcran == 0) lumEcran = 1;
   display.setBrightness((uint8_t)lumEcran);
+  lumEcranPleine = (uint16_t)lumEcran;          // refreshTask en part (fondu compris), dès l'image suivante
   if (p == periodeRafraichissementUs) return;
   periodeRafraichissementUs = (uint16_t)p;
   timerAlarmWrite(timer, p, true);
@@ -713,6 +855,7 @@ void btEcrire(const uint8_t* b, size_t n);        // Bluetooth (section BLUETOOT
 // D'où vient une commande : le câble USB peut tout ; Bluetooth et relais seulement la liste blanche.
 enum SourceCommande : uint8_t { SOURCE_USB, SOURCE_BLUETOOTH, SOURCE_RELAIS };
 void deposerCommande(const char* texte, uint8_t source);   // file d'attente, exécutée par loop()
+uint8_t sourceCommande = SOURCE_USB;   // d'où vient la commande en cours d'exécution (l'aide s'y adapte)
 void diagnosticTls();                                      // commande « diag tls » (section COMMANDES)
 
 class SortieConsole : public Print {
@@ -914,17 +1057,19 @@ bool aRedessiner = false;  // un seul redessin par tour de loop()
 bool aTransition = false;  // fondu à faire au prochain affichage (changement de page)
 bool ecranEteint = false;
 uint8_t luminositeCourante = 255;  // luminosité choisie par majLuminosite (le fondu y revient)
-// Fondu en cours (sans bloquer loop() : majFondu() avance à chaque tour) : 0 = aucun, 1 = l'ancienne page s'éteint,
-// 2 = la nouvelle s'allume. allongementPage : durée du fondu qui a amené la page courante (ajoutée à sa durée).
-uint8_t phaseFondu = 0;
-unsigned long tFondu = 0, demiFondu = 0, allongementPage = 0;
+// Fondu en cours : voir fonduEtat (joué par refreshTask). allongementPage : durée du fondu qui a amené la page
+// courante (ajoutée à sa durée).
+unsigned long allongementPage = 0;
 bool fonduCourt = false;          // prochain fondu court (~0,15 s) : logo de démarrage, fin du code Bluetooth
 uint8_t pageAvantFondu = 0;       // page quittée (ÉTAT -> fondu court)
 
-// Arrête net un fondu (alerte, code Bluetooth, écran Wi-Fi, nuit) : pleine luminosité tout de suite.
+// Arrête net un fondu (alerte, code Bluetooth, écran Wi-Fi, nuit) : pleine luminosité dès l'image suivante. Une page
+// préparée et pas encore montrée est abandonnée : l'appelant dessine et présente lui-même ce qu'il faut.
 void arreterFondu() {
-  if (phaseFondu != 0) reglerLuminositeEcran(luminositeCourante);
-  phaseFondu = 0;
+  portENTER_CRITICAL(&verrouFondu);
+  fonduEtat = 0;
+  fonduPagePrete = false;
+  portEXIT_CRITICAL(&verrouFondu);
   allongementPage = 0;
 }
 uint8_t niveauJour = NIVEAU_JOUR_DEFAUT, niveauNuit = NIVEAU_NUIT_DEFAUT;            // 1..10 (commande « lum »)
@@ -2944,6 +3089,8 @@ void tacheEnvoi(void* param) {
 #if CONSOLE_DISTANTE
 static const unsigned long SYNC_REPOS_MS        = 30000UL;   // personne ne regarde : un paquet toutes les 30 s
 static const unsigned long SYNC_LIVE_MS         = 2000UL;    // console ouverte : presque en direct
+static const unsigned long SYNC_RAPIDE_MS       = 1000UL;    // commande tapée il y a moins d'1 min (le relais le dit) :
+                                                             // la suivante, et les réponses, arrivent 1 s plus tôt
 static const unsigned long SYNC_ERREUR_MAX_MS   = 300000UL;  // relais injoignable : on espace jusqu'à 5 min
 static const size_t        JOURNAL_TAILLE       = 6144;      // journal en attente d'envoi (les plus vieilles lignes sautent)
 static const size_t        PAQUET_MAX_OCTETS    = 3072;      // au plus par envoi
@@ -2961,6 +3108,7 @@ bool journalDebutLigne = true;
 SemaphoreHandle_t mutexJournal = NULL;
 volatile bool relaisConfigure = false;   // relais ET jeton présents : sinon on ne garde rien
 volatile bool consoleLive = false;       // le relais dit qu'une page console est ouverte
+volatile bool consoleVite = false;       // ... et qu'on vient d'y taper une commande (échanges plus rapprochés)
 // Où en est la tâche du relais (affiché par status) : pour voir tout de suite où elle attend si les échanges cessent.
 enum EtatRelais : uint8_t { RELAIS_DEMARRAGE, RELAIS_SANS_RESEAU, RELAIS_ATTENTE, RELAIS_VERROU, RELAIS_MEMOIRE,
                             RELAIS_ECHANGE, RELAIS_MAJ };
@@ -3147,6 +3295,7 @@ static bool synchroniserRelais() {
   JsonDocument doc;
   if (deserializeJson(doc, rep)) return true;   // reçu, mais réponse illisible
   consoleLive = doc["live"] | false;
+  consoleVite = consoleLive && (doc["vite"] | false);   // (ancien relais : jamais)
   for (JsonVariant c : doc["cmds"].as<JsonArray>()) {
     const char* t = c.as<const char*>();
     if (t && *t) deposerCommande(t, SOURCE_RELAIS);
@@ -3165,7 +3314,15 @@ class FluxMaj : public Stream {
   size_t write(uint8_t c) override { return write(&c, 1); }
   size_t write(const uint8_t* b, size_t n) override {
     if (!ok || recu + n > total) { ok = false; return 0; }
-    if (esp_ota_write(ota, b, n) != ESP_OK) { ok = false; return 0; }   // l'emplacement est déjà effacé : pages seulement
+    // L'emplacement est déjà effacé : pages seulement, une de 256 octets à la fois. Pendant une écriture en flash, les
+    // deux cœurs s'arrêtent, l'écran aussi : un morceau entier du téléchargement (~1,5 Ko, plusieurs ms d'un coup)
+    // faisait sauter une ou deux images de l'écran à chaque fois (scintillement pendant toute la mise à jour) ; une
+    // page ne l'arrête qu'une fraction de ms. (Avec ECRAN_TEMPS_PRECIS, une écriture attend en plus la fin de l'éclair
+    // en cours : jamais de ligne figée allumée.)
+    for (size_t i = 0; i < n; i += 256) {
+      size_t k = (n - i < 256) ? n - i : 256;
+      if (esp_ota_write(ota, b + i, k) != ESP_OK) { ok = false; return 0; }
+    }
     mbedtls_md_update(&ctx, b, n);
     recu += n;
     majProgression = (uint8_t)(recu * 100ULL / total);
@@ -3380,7 +3537,7 @@ void tacheRelais(void* param) {
     vTaskDelay(pdMS_TO_TICKS(100));
     unsigned long now = millis();
     surveillerOta();
-    if (!relaisConfigure || !reseauOK()) { consoleLive = false; changerEtatRelais(RELAIS_SANS_RESEAU); continue; }
+    if (!relaisConfigure || !reseauOK()) { consoleLive = consoleVite = false; changerEtatRelais(RELAIS_SANS_RESEAU); continue; }
     if (demandeMaj != 0) {
       changerEtatRelais(RELAIS_MAJ);
       bool installer = (demandeMaj == 2);
@@ -3421,10 +3578,10 @@ void tacheRelais(void* param) {
       echecs = 0;
       nbSyncOK++;
       tDernierSyncOK = millis();
-      attente = consoleLive ? SYNC_LIVE_MS : SYNC_REPOS_MS;
+      attente = consoleVite ? SYNC_RAPIDE_MS : consoleLive ? SYNC_LIVE_MS : SYNC_REPOS_MS;
     } else {
       nbSyncEchecs++;
-      consoleLive = false;
+      consoleLive = consoleVite = false;
       if (echecs < 10) echecs++;
       attente = min(SYNC_ERREUR_MAX_MS, SYNC_REPOS_MS * echecs);   // 30 s, 60 s, 90 s... jusqu'à 5 min
       // Visible (USB, Bluetooth, puis journal à distance dès que le relais répond) : sans ce message, un relais
@@ -4795,52 +4952,30 @@ void presenter() {
 #endif
 }
 
-// Transition entre deux pages : fondu au noir puis retour, en jouant sur la LUMINOSITÉ de tout l'écran
-// (aucun trait ni balayage de couleur), SANS bloquer loop() (capteurs, console, Bluetooth continuent pendant le fondu).
-// Luminosité en carré de l'avancement : l'œil voit une baisse régulière (une variation linéaire semble finir d'un coup).
-void lumiFondu(unsigned long t, bool sortie) {
-  uint32_t f = demiFondu ? (uint32_t)255 * t / demiFondu : 255;   // 0..255
-  if (f > 255) f = 255;
-  if (sortie) f = 255 - f;
-  reglerLuminositeEcran((uint16_t)((uint32_t)luminositeCourante * f * f / 65025UL));
-}
-
-// Lance le fondu vers la page courante (déjà choisie) : l'ancienne image reste affichée et s'éteint ;
-// la nouvelle sera dessinée dans le noir par majFondu().
+// Transition entre deux pages : fondu au noir puis retour, en jouant sur la LUMINOSITÉ de tout l'écran (aucun trait
+// ni balayage de couleur). Lance le fondu vers la page courante (déjà choisie) : l'ancienne image reste affichée et
+// s'éteint pendant que la nouvelle est dessinée dans le tampon caché ; refreshTask la montre au noir, puis l'allume
+// (voir luminositeImage). loop() continue pendant ce temps (capteurs, console, Bluetooth).
 void demarrerFondu() {
   bool court = fonduCourt || pageAvantFondu == PAGE_ETAT || pageCourante == PAGE_ETAT;
   fonduCourt = false;
   unsigned long demi = court ? FONDU_COURT_DEMI_MS : FONDU_DEMI_MS;
-  if (demi == 0) { arreterFondu(); dessinerContenu(); presenter(); return; }   // TRANSITION_FONDU 0 : changement sec
-  unsigned long now = millis();
-  unsigned long dejaNoir = 0;   // fondu précédent pas fini (bouton) : on repart de la luminosité où il en était
-  if (phaseFondu != 0 && demiFondu) {
-    unsigned long t = now - tFondu;
-    if (t < demiFondu) dejaNoir = (phaseFondu == 2) ? demi - demi * t / demiFondu : demi * t / demiFondu;
-    else if (phaseFondu == 1) dejaNoir = demi;   // déjà au noir
-  }
-  demiFondu = demi;
-  tFondu = now - dejaNoir;
-  phaseFondu = 1;
+  if (demi == 0 || !DOUBLE_BUFFER) { arreterFondu(); dessinerContenu(); presenter(); return; }   // changement sec
+  // Fondu précédent pas fini (commande, bouton) : on repart de la luminosité où il en est. Plus d'échange de tampon
+  // en attente : le tampon caché est à nous le temps d'y dessiner la nouvelle page.
+  portENTER_CRITICAL(&verrouFondu);
+  fonduPagePrete = false;
+  unsigned long now = millis(), t = now - fonduT0, d = fonduDemi;
+  unsigned long dejaNoir = 0;
+  if (fonduEtat == 1) dejaNoir = (d != 0 && t < d) ? demi * t / d : demi;          // déjà en train de s'éteindre
+  else if (fonduEtat == 2 && d != 0 && t < d) dejaNoir = demi - demi * t / d;      // pas encore rallumée
+  fonduDemi = demi;
+  fonduT0 = now - dejaNoir;
+  fonduEtat = 1;
+  portEXIT_CRITICAL(&verrouFondu);
   allongementPage = 2 * demi;
-}
-
-// Appelée à chaque tour de loop() : fait avancer le fondu en cours.
-void majFondu(unsigned long now) {
-  if (phaseFondu == 0) return;
-  unsigned long t = now - tFondu;
-  if (phaseFondu == 1) {
-    if (t < demiFondu) { lumiFondu(t, true); return; }
-    reglerLuminositeEcran(0);
-    dessinerContenu();   // nouvelle page, dessinée dans le noir
-    presenter();
-    phaseFondu = 2;
-    tFondu = now;
-    t = 0;
-  }
-  if (t < demiFondu) { lumiFondu(t, false); return; }
-  reglerLuminositeEcran(luminositeCourante);
-  phaseFondu = 0;
+  dessinerContenu();        // nouvelle page, dans le tampon caché (l'écran montre toujours l'ancienne)
+  fonduPagePrete = true;    // refreshTask l'échange au noir
 }
 
 void afficher() {
@@ -4856,7 +4991,7 @@ void afficher() {
     demarrerFondu();
     return;
   }
-  if (phaseFondu == 1) return;   // l'ancienne page s'éteint encore : la nouvelle sera dessinée au noir
+  if (fonduEtat == 1) return;    // l'ancienne page s'éteint encore : la nouvelle attend, déjà dessinée, d'être montrée
   dessinerContenu();
   presenter();
 }
@@ -4982,10 +5117,17 @@ void afficherPage() {
                  pageFigee ? "figée ('page auto' : reprendre la rotation)" : "rotation automatique");
 }
 
-// Aide de la commande « page » (nom de page inconnu), la même au câble USB et par Bluetooth.
+// Aide de la commande « page » (aussi « aide page », et toute commande « page ... » mal tapée, d'où qu'elle vienne).
 void aidePage() {
-  Console.println("Écran : page | page suivante|precedente (ou + / -) | page fixe|auto | page <nom> : "
-                  "co2 aerer pm1 pm2.5 pm10 atmo courbe wifi etat");
+  static const char* const AIDE_PAGE[] = {
+    "Écran, commande page :",
+    "  page                  page affichée, et si la rotation est figée",
+    "  page suivante | page + , page precedente | page -   dans l'ordre de la rotation",
+    "  page <nom>            co2  aerer  pm1  pm2.5  pm10  atmo  courbe  wifi  etat",
+    "                        (aerer : CO2 élevé seulement ; courbe : après 2 min ; wifi : hors ligne seulement)",
+    "  page fixe | page auto fige la page affichée / reprend la rotation (les alertes passent quand même)",
+  };
+  for (const char* ligne : AIDE_PAGE) Console.println(ligne);
 }
 
 // Reconnaît une commande « page » ; l'exécute si executer. Faux = pas une commande de page valide (sert aussi à la
@@ -5269,7 +5411,7 @@ void majLuminosite() {
   bool eteint = (ECRAN_ETEINT_NUIT && nuit);
   if (eteint != ecranEteint) { ecranEteint = eteint; aRedessiner = true; }
   luminositeCourante = lum;
-  if (phaseFondu == 0) reglerLuminositeEcran(lum);   // pendant un fondu, majFondu() y revient tout seul
+  reglerLuminositeEcran(lum);   // un fondu en cours part de cette luminosité (refreshTask)
 }
 
 // =====================================================================
@@ -5419,46 +5561,166 @@ bool commandeEcran(const String &commande, bool executer) {
   return true;
 }
 
-// Affiche la liste des commandes disponibles dans le moniteur série.
-void afficherAide() {
-  static const char* const AIDE[] = {
-    "Commandes disponibles :",
-    "  status                état de la carte (réseau, file d'attente, clé...)",
+// Aide du réglage de l'écran (lum, nuit) : « aide ecran », et toute commande lum / nuit mal tapée.
+void aideEcran(uint8_t source) {
+  static const char* const AIDE_ECRAN[] = {
+    "Écran, luminosité et mode nuit :",
+    "  lum                   luminosité de jour et de nuit (niveaux 1 à 10), et celle du moment",
+    "  lum + | lum -         un niveau de plus / de moins pour la période en cours (jour ou nuit)",
+    "  lum jour <1..10>      niveau de jour (lum jour + | lum jour - : un de plus / de moins) ; pareil : lum nuit ...",
+    "  lum defaut            jour 10/10, nuit 2/10",
+    "  nuit                  heures du mode nuit ; nuit <début> <fin> : ex. nuit 22 7 ; nuit off : jamais",
+  };
+  for (const char* ligne : AIDE_ECRAN) Console.println(ligne);
+  if (source == SOURCE_RELAIS) Console.println("  (lum et nuit : câble USB ou Bluetooth seulement, pas depuis la console à distance)");
+}
+
+// Aide Wi-Fi : « aide wifi », et toute commande wifi refusée à distance.
+void aideWifi(uint8_t source) {
+  if (source != SOURCE_USB) {
+    Console.println("Wi-Fi à distance : wifi scan (réseaux visibles, * = connu) | wifi connect (relance la connexion)");
+    Console.println("  Ajouter, supprimer, lister les réseaux en mémoire : câble USB seulement ('aide wifi' au câble).");
+    return;
+  }
+  static const char* const AIDE_WIFI[] = {
+    "Wi-Fi (câble USB) :",
     "  wifi list             réseaux Wi-Fi en mémoire (5 au maximum)",
     "  wifi add <nom> [mdp]  ajoute / modifie un Wi-Fi classique (sans mdp = réseau ouvert)",
     "  wifi ent <nom> <identifiant> <mdp>   ajoute un WPA2 Entreprise (ex. eduroam)",
     "  wifi ent test         eduroam refusé : le certificat est-il en cause ? (un essai sans le vérifier)",
     "                        nom avec espaces : entre guillemets, ex. wifi add \"Box de Paul\" mdp",
-    "  wifi del <n|nom>       supprime UN réseau : son numéro ('wifi list') ou son nom",
-    "  wifi scan             liste les réseaux visibles (* = connu)",
-    "  wifi connect          relance la connexion tout de suite",
-    "  set cle <clé>         clé du groupe AirCarto (32 caractères)",
-    "  set relais <url>      adresse du relais Cloudflare (https://...workers.dev)",
-    "  set jeton <jeton>     jeton secret de la carte auprès du relais (16 caractères au moins)",
-    "  maj                   cherche une mise à jour publiée (maj installer : l'installe)",
-    "  maj oublier           réautorise une version qui a échoué sur la carte",
-    "  diag tls              teste les connexions HTTPS (AirCarto, relais) et affiche la raison d'un échec",
+    "  wifi del <n|nom>      supprime UN réseau : son numéro ('wifi list') ou son nom",
+    "  wifi scan             liste les réseaux visibles (* = connu) ; aussi à distance",
+    "  wifi connect          relance la connexion tout de suite ; aussi à distance",
+  };
+  for (const char* ligne : AIDE_WIFI) Console.println(ligne);
+}
+
+// Aide de la mise à jour : « aide maj », et toute commande maj mal tapée.
+void aideMaj(uint8_t source) {
+  Console.println("Mise à jour : maj (cherche la dernière version publiée) | maj installer (la télécharge et l'installe)");
+  Console.println(source == SOURCE_USB ? "  maj oublier : réautorise une version qui a échoué sur la carte"
+                                       : "  maj oublier : câble USB seulement");
+}
+
+// Aide Bluetooth (câble USB seulement) : « aide bt ».
+void aideBluetooth() {
+  static const char* const AIDE_BT[] = {
+    "Bluetooth (câble USB seulement) :",
     "  bt appairer           autorise un nouveau téléphone Bluetooth pendant 2 min",
     "  bt demarrage on|off   autorise aussi un nouveau téléphone 2 min après la mise sous tension",
     "  bt liste              téléphones Bluetooth appairés",
     "  bt oublier [n]        oublie le téléphone n ('bt liste'), ou tous sans numéro",
-    "  lum                   luminosité de l'écran : lum + / lum - (période en cours, jour ou nuit),",
-    "                        lum jour|nuit <1..10> ou +/-, lum defaut",
-    "  nuit <début> <fin>    heures du mode nuit, ex. nuit 22 7 (nuit off : jamais)",
+  };
+  for (const char* ligne : AIDE_BT) Console.println(ligne);
+}
+
+// Aide d'un sujet (« aide page », « aide ecran »...) ; faux si le sujet est inconnu.
+bool aideSujet(const String &sujet, uint8_t source) {
+  if (sujet == "page" || sujet == "pages") { aidePage(); return true; }
+  if (sujet == "ecran" || sujet == "écran" || sujet == "lum" || sujet == "nuit") { aideEcran(source); return true; }
+  if (sujet == "wifi") { aideWifi(source); return true; }
+  if (sujet == "maj") { aideMaj(source); return true; }
+  if (sujet == "bt" || sujet == "bluetooth") { aideBluetooth(); return true; }
+  return false;
+}
+
+// Aide de la console à distance et du Bluetooth : seulement ce qui y est possible (court : elle s'affiche aussi à
+// chaque commande inconnue).
+void afficherAideDistante(uint8_t source) {
+  bool bt = (source == SOURCE_BLUETOOTH);
+  Console.printf("Commandes possibles %s ('aide page', 'aide ecran', 'aide wifi', 'aide maj' : le détail) :\n",
+                 bt ? "par Bluetooth" : "depuis la console à distance");
+  Console.println("  Écran    page | page suivante | page precedente (ou + / -) | page fixe | page auto");
+  Console.println("           page co2 | aerer | pm1 | pm2.5 | pm10 | atmo | courbe | wifi | etat");
+  if (bt) Console.println("           lum | lum + | lum - | lum jour|nuit <1..10> | lum defaut | nuit <début> <fin> | nuit off");
+  Console.println("  Carte    status | verbose on | verbose off | reboot | calib (explications)");
+  Console.println("  Réseau   wifi scan | wifi connect | diag tls");
+  Console.println("  Mise à jour   maj | maj installer");
+  Console.printf("Câble USB seulement : ajout / suppression de Wi-Fi, clé, relais, jeton, calib oui, Bluetooth, effacements%s.\n",
+                 bt ? "" : " ; lum et nuit : câble USB ou Bluetooth");
+}
+
+// Commande « aide » (ou « help ») : complète au câble USB, réduite à ce qui est possible par Bluetooth ou à distance.
+void afficherAide(uint8_t source) {
+  if (source != SOURCE_USB) { afficherAideDistante(source); return; }
+  static const char* const AIDE[] = {
+    "Commandes (câble USB : toutes) | 'aide page', 'aide ecran', 'aide wifi', 'aide maj', 'aide bt' : le détail",
+    " Écran",
     "  page                  page affichée ; page suivante | page precedente (ou page + / page -)",
-    "  page <nom>            affiche une page : co2 aerer pm1 pm2.5 pm10 atmo courbe wifi etat",
-    "  page fixe|auto        fige la page affichée / reprend la rotation (les alertes passent quand même)",
+    "  page <nom>            co2 aerer pm1 pm2.5 pm10 atmo courbe wifi etat ; page fixe | page auto",
+    "  lum                   luminosité : lum + | lum - | lum jour|nuit <1..10> | lum defaut",
+    "  nuit <début> <fin>    heures du mode nuit, ex. nuit 22 7 (nuit off : jamais)",
+    " Carte",
+    "  status                état de la carte (réseau, file d'attente, clé...)",
+    "  verbose on|off        active / coupe l'affichage automatique des mesures",
     "  reboot                redémarre la carte",
-    "  verbose on|off        active/coupe l'affichage automatique des mesures",
-    "  calib oui             calibrage du zéro CO2 (seulement après 20 min à l'air libre)",
+    "  calib | calib oui     calibrage du zéro CO2 : explications | le lance (après 20 min à l'air libre)",
+    " Réseau",
+    "  wifi list | wifi scan | wifi connect   réseaux en mémoire | visibles | relance la connexion",
+    "  wifi add <nom> [mdp] | wifi ent <nom> <identifiant> <mdp> | wifi del <n|nom>   ('aide wifi')",
+    "  set cle <clé>         clé du groupe AirCarto (32 caractères)",
+    "  set relais <url>      adresse du relais Cloudflare (https://...workers.dev)",
+    "  set jeton <jeton>     jeton secret de la carte auprès du relais (16 caractères au moins)",
+    "  diag tls              teste les connexions HTTPS (AirCarto, relais) et affiche la raison d'un échec",
+    " Mise à jour",
+    "  maj | maj installer   cherche | installe la dernière version publiée ; maj oublier : réautorise une version refusée",
+    " Bluetooth",
+    "  bt appairer | bt liste | bt oublier [n] | bt demarrage on|off   ('aide bt')",
+    " Effacements",
     "  vider_file            supprime les mesures stockées en attente",
-    "  oublier               efface identifiants et clé de la carte",
+    "  oublier               efface réseaux Wi-Fi, identifiants, clé, jeton du relais et téléphones",
     "Saisie : Retour arrière = efface 1 caractère | Ctrl+U = efface toute la ligne",
-    "À distance (console du relais, Bluetooth) : aide, status, verbose, calib, reboot, wifi scan,",
-    "wifi connect, maj, diag tls, page. Bluetooth aussi (pas le relais) : lum, nuit.",
-    "Wi-Fi, clé, jeton, relais, calib oui, bt et effacements : câble USB seulement.",
+    "Par Bluetooth et depuis la console à distance, 'aide' ne montre que ce qui y est possible.",
   };
   for (const char* ligne : AIDE) Console.println(ligne);
+}
+
+// Commande réservée au câble USB (elle existe, mais pas à distance) : réglages du Wi-Fi, clé, relais, jeton,
+// Bluetooth, calibrage, effacements. (Wi-Fi : seuls « wifi scan » et « wifi connect » passent à distance.)
+static bool commandeUsbSeule(const String &bas, const String &mot) {
+  return mot == "set" || mot == "bt" || bas == "oublier" || bas == "vider_file" || bas == "calib oui" ||
+         bas == "maj oublier" || bas == "wifi" || bas == "wifi list" || bas.startsWith("wifi add") ||
+         bas.startsWith("wifi ent") || bas.startsWith("wifi del");
+}
+
+// Commande à distance (Bluetooth, relais) refusée : on dit pourquoi, puis on montre l'aide qui va avec (jamais un simple
+// « interdit ») : une commande à moitié fausse (« page 1 ») mène à l'aide de sa commande, une inconnue à l'aide de cette
+// source. On ne recopie que le premier mot d'une commande qui pourrait contenir un mot de passe (wifi, set...).
+static void expliquerRefus(const String &bas, uint8_t source) {
+  const char* origine = (source == SOURCE_BLUETOOTH) ? "Bluetooth" : "console à distance";
+  int sp = bas.indexOf(' ');
+  String mot = (sp < 0) ? bas : bas.substring(0, sp);
+  bool sansSecret = mot.startsWith("page") || mot.startsWith("lum") || mot == "nuit" || mot == "verbose" || mot == "maj" ||
+                    mot == "calib" || mot == "aide" || mot == "help" || mot == "status" || mot == "reboot" || mot == "diag";
+  String montre = sansSecret ? bas.substring(0, 40) : ((sp < 0) ? bas.substring(0, 20) : mot.substring(0, 20) + " ...");
+  if (mot.startsWith("page")) {   // aussi « page1 », « pages »
+    Console.printf("> %s : forme inconnue (%s). Voici les formes possibles :\n", montre.c_str(), origine);
+    aidePage();
+    return;
+  }
+  if (mot.startsWith("lum") || mot == "nuit") {
+    if (source == SOURCE_RELAIS) Console.printf("> %s : réglage de l'écran au câble USB ou par Bluetooth seulement.\n", montre.c_str());
+    else Console.printf("> %s : forme inconnue (%s). Voici les formes possibles :\n", montre.c_str(), origine);
+    aideEcran(source);
+    return;
+  }
+  if (commandeUsbSeule(bas, mot)) {
+    Console.printf("> %s : réservée au câble USB (refusée depuis %s).\n", montre.c_str(), origine);
+    if (mot == "wifi") aideWifi(source);
+    else if (mot == "maj") aideMaj(source);
+    else Console.println("  Tapez 'aide' pour les commandes possibles d'ici.");
+    return;
+  }
+  if (mot == "wifi") { Console.printf("> %s : inconnue.\n", montre.c_str()); aideWifi(source); return; }
+  if (mot == "maj") { Console.printf("> %s : forme inconnue.\n", montre.c_str()); aideMaj(source); return; }
+  if (mot == "verbose") { Console.printf("> %s : forme inconnue. verbose on | verbose off\n", montre.c_str()); return; }
+  if (mot == "calib") {
+    Console.printf("> %s : forme inconnue. 'calib' : les explications ; 'calib oui' (le calibrage) : câble USB.\n", montre.c_str());
+    return;
+  }
+  Console.printf("> %s : commande inconnue (%s).\n", montre.c_str(), origine);
+  afficherAideDistante(source);
 }
 
 // Résumé de l'état de la carte (réseau, clé, file d'attente...) à la demande, commande « status ».
@@ -5759,7 +6021,14 @@ void executerCommande(const String &cmd) {
   // Chaque branche ci-dessous correspond à une commande : aide, status, reboot, lum, nuit, page, verbose, set, calib,
   // vider_file, oublier.
   if (bas == "aide" || bas == "help") {
-    afficherAide();
+    afficherAide(sourceCommande);
+  } else if (bas.startsWith("aide ") || bas.startsWith("help ")) {
+    String sujet = bas.substring(5);
+    sujet.trim();
+    if (!aideSujet(sujet, sourceCommande)) {
+      Console.printf("Pas d'aide sur « %s » : voici l'aide générale.\n", sujet.substring(0, 20).c_str());
+      afficherAide(sourceCommande);
+    }
   } else if (bas == "status") {
     afficherStatus();
   } else if (bas == "reboot") {
@@ -5769,10 +6038,12 @@ void executerCommande(const String &cmd) {
   } else if (commandeEcran(bas, true)) {
     // lum ..., nuit ... (exécutée)
   } else if (bas == "lum" || bas.startsWith("lum ") || bas == "nuit" || bas.startsWith("nuit ")) {
-    Console.println("Écran : lum | lum + | lum - | lum jour|nuit <1..10> | lum defaut | nuit <début> <fin> | nuit off");
+    Console.printf("Écran : « %s » : forme inconnue.\n", bas.substring(0, 40).c_str());
+    aideEcran(sourceCommande);
   } else if (commandePage(bas, true)) {
     // page, page suivante, page co2... (exécutée)
-  } else if (bas.startsWith("page ")) {
+  } else if (bas.startsWith("page")) {
+    Console.printf("Écran : « %s » : forme inconnue.\n", bas.substring(0, 40).c_str());
     aidePage();
   } else if (bas == "verbose on" || bas == "verbose off") {
     verbose = (bas == "verbose on");
@@ -5869,7 +6140,9 @@ void executerCommande(const String &cmd) {
     relancerWifi(false);
     Console.println("Réseaux Wi-Fi, identifiants, clé, jeton du relais et téléphones effacés de la carte.");
   } else {
-    Console.println("Commande inconnue. Tapez 'aide'.");
+    int sp = bas.indexOf(' ');
+    Console.printf("Commande inconnue (« %s »). Tapez 'aide', ou 'aide page', 'aide ecran', 'aide wifi'...\n",
+                   ((sp < 0) ? bas : bas.substring(0, sp)).substring(0, 20).c_str());
   }
 }
 
@@ -5970,6 +6243,7 @@ bool commandeAutoriseeADistance(const String &bas) {
     "wifi scan", "wifi connect", "maj", "maj installer", "diag tls"
   };
   for (const char* a : AUTORISEES) if (bas == a) return true;
+  if (bas.startsWith("aide ") || bas.startsWith("help ")) return bas.length() <= 30;   // aide d'un sujet (lecture seule)
   return commandePage(bas, false);
 }
 
@@ -6053,24 +6327,12 @@ void executerCommandeSource(const String &cmd, uint8_t source) {
   if (source != SOURCE_USB) {
     const char* origine = (source == SOURCE_BLUETOOTH) ? "Bluetooth" : "console à distance";
     bool permise = (source == SOURCE_BLUETOOTH) ? commandeAutoriseeBluetooth(bas) : commandeAutoriseeADistance(bas);
-    // Bluetooth, « page <nom inconnu> » : même réponse qu'au câble USB (la liste des pages), au lieu d'un simple refus
-    if (!permise && source == SOURCE_BLUETOOTH && bas.startsWith("page ")) {
-      Console.printf("> page ... : page inconnue (%s).\n", origine);
-      aidePage();
-      return;
-    }
-    if (!permise) {
-      // on ne recopie que le premier mot : la suite peut contenir un mot de passe
-      int sp = bas.indexOf(' ');
-      String debut = (sp < 0) ? bas : bas.substring(0, sp) + " ...";
-      Console.printf("> %s : refusée depuis %s (%s). Tapez 'aide'.\n", debut.c_str(), origine,
-                     commandeEcran(bas, false) ? "écran : câble USB ou Bluetooth seulement"
-                     : bas.startsWith("page ") ? "page inconnue : tapez 'page'" : "réservée au câble USB");
-      return;
-    }
+    if (!permise) { expliquerRefus(bas, source); return; }   // pourquoi, puis l'aide qui va avec
     if (!commandeDistantePermise(bas, origine)) return;
     Console.printf("> %s   (%s)\n", bas.c_str(), origine);
+    sourceCommande = source;
     executerCommande(bas);
+    sourceCommande = SOURCE_USB;
     return;
   }
   // USB : tout est permis. Seules les commandes de la liste blanche (sans secret) sont recopiées à distance avec ce
@@ -6108,14 +6370,28 @@ void deposerCommande(const char* texte, uint8_t source) {
   if (texte != nullptr) LOG("Commande ignorée : déjà %u en attente.\n", (unsigned)NB_COMMANDES_ATTENTE);
 }
 
+// Commande sans effet durable ni coût (page de l'écran, aide) : exécutée dès réception, sans attendre son tour d'une
+// seconde. Avant, « page suivante » tapée deux fois de suite attendait 1 s de plus à chaque fois : l'écran changeait
+// en retard, et parfois après que la rotation était passée d'elle-même à la page suivante (décalage).
+static bool commandeImmediate(const char* texte) {
+  String bas = texte;
+  normaliserCommande(bas);
+  return bas == "page" || bas.startsWith("page ") || bas == "aide" || bas == "help" ||
+         bas.startsWith("aide ") || bas.startsWith("help ");
+}
+
 void traiterCommandesAttente() {
   if (mutexCommandes == NULL || nbCommandesAttente == 0) return;
-  // Bluetooth et relais : une commande par seconde au plus ; les suivantes attendent leur tour dans la file.
-  if (tDerniereDistante != 0 && millis() - tDerniereDistante < ECART_COMMANDES_DISTANTES_MS) return;
-  tDerniereDistante = millis() | 1UL;
   CommandeAttente c;
   xSemaphoreTake(mutexCommandes, portMAX_DELAY);
-  c = commandesAttente[0];
+  c = commandesAttente[0];   // la première ne bouge pas tant que loop() ne la retire pas (on n'ajoute qu'à la fin)
+  xSemaphoreGive(mutexCommandes);
+  // Bluetooth et relais : une commande par seconde au plus (sauf page et aide) ; les suivantes attendent leur tour.
+  if (!commandeImmediate(c.texte)) {
+    if (tDerniereDistante != 0 && millis() - tDerniereDistante < ECART_COMMANDES_DISTANTES_MS) return;
+    tDerniereDistante = millis() | 1UL;
+  }
+  xSemaphoreTake(mutexCommandes, portMAX_DELAY);
   for (uint8_t i = 1; i < nbCommandesAttente; i++) commandesAttente[i - 1] = commandesAttente[i];
   nbCommandesAttente--;
   xSemaphoreGive(mutexCommandes);
@@ -6374,8 +6650,6 @@ void loop() {
     signatureSpeciale = sig;
     aRedessiner = true;
   }
-
-  majFondu(now);   // fondu entre deux pages : un cran par tour
 
   // Un seul redessin, même si lecture + changement de page + animation tombent ensemble
   if (aRedessiner) {
