@@ -278,7 +278,8 @@ const $ = (id) => document.getElementById(id);
 // attente : délai imposé par la carte entre deux envois (la touche reste grisée pendant ce temps).
 const GROUPES = [
   { titre: "Consulter", touches: [
-    { c: "status", nom: "État complet", aide: "Wi-Fi, envois, capteurs, version, mémoire", large: true },
+    { c: "status", nom: "État complet", aide: "Wi-Fi, envois, capteurs, version, mémoire" },
+    { c: "aide", nom: "Aide", aide: "Les commandes possibles d'ici" },
   ] },
   { titre: "Écran", touches: [
     { c: "page precedente", nom: "◀ Page précédente", aide: "Dans l'ordre de la rotation" },
@@ -440,7 +441,7 @@ async function envoyer(t) {
     enAttente = Math.max(enAttente, 1);   // au prochain relevé, 0 en attente = la carte l'a prise
     void t.bouton.offsetWidth;            // relance l'animation si on renvoie la même commande
     t.bouton.classList.add("envoyee");
-    retour("« " + t.nom + " » envoyée : la carte la prend à son prochain échange (" + (rythme <= 2000 ? "2 s" : "30 s") +
+    retour("« " + t.nom + " » envoyée : la carte la prend à son prochain échange (" + (rythme <= 2000 ? "1 à 2 s" : "30 s") +
            " si elle est en ligne).");
     majTouches();
     rafraichir();

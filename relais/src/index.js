@@ -22,11 +22,22 @@ import PAGE_CONSOLE from "./console.html";
 // « calib oui » n'y est plus : il fausserait les mesures de CO2 jusqu'au prochain calibrage (câble USB seulement).
 // Commandes « page » : changer la page de l'écran (sans effet durable). MÊMES NOMS que NOMS_PAGES dans main.cpp.
 export const NOMS_PAGES = ["co2", "aerer", "aérer", "pm1", "pm2.5", "pm25", "pm10", "atmo", "courbe", "wifi", "etat", "état"];
+// « aide <sujet> » : le détail d'une commande (lecture seule). MÊMES SUJETS que aideSujet dans main.cpp.
+export const SUJETS_AIDE = ["page", "pages", "ecran", "écran", "lum", "nuit", "wifi", "maj", "bt", "bluetooth"];
 export const COMMANDES_AUTORISEES = [
   "aide", "help", "status", "verbose on", "verbose off", "calib", "reboot",
   "wifi scan", "wifi connect", "maj", "maj installer", "diag tls",
   "page", ...["suivante", "+", "precedente", "précédente", "-", "fixe", "auto", ...NOMS_PAGES].map((m) => "page " + m),
+  ...SUJETS_AIDE.flatMap((s) => ["aide " + s, "help " + s]),
 ];
+// Commande hors liste : celles de ces familles (sans secret possible) partent quand même à la carte, qui répond par
+// l'aide de la commande (« page 1 » : les formes de « page ») ; celles qui peuvent contenir un mot de passe (Wi-Fi,
+// set...) ne quittent jamais le relais et ne sont pas écrites au journal.
+const FAMILLES_TRANSMISES = ["page", "aide", "help", "lum", "nuit", "verbose", "status", "calib", "maj", "reboot", "diag"];
+const MOTS_USB = ["wifi", "set", "bt", "oublier", "vider_file"];
+// Après une commande de la console, la carte échange toutes les 1 s (au lieu de 2 s) pendant cette durée : la commande
+// suivante et les réponses arrivent plus vite.
+const RAPIDE_APRES_COMMANDE_MS = 60000;
 // Lignes que seul le relais écrit (connexions, commandes de la console, séparateurs, alertes de sécurité). Une ligne
 // de la CARTE qui commencerait pareil (nom de Wi-Fi piégé, réponse de serveur...) est préfixée par « carte : »,
 // pour qu'elle ne puisse pas se faire passer pour une trace du relais.
@@ -635,7 +646,15 @@ export class Relais {
         const texte = normaliser((corps && corps.texte) || "");
         if (!texte || texte.length > 100) return json({ erreur: "commande vide ou trop longue" }, 400);
         if (!COMMANDES_AUTORISEES.includes(texte)) {
-          return json({ erreur: "Réservée au câble USB (ou inconnue). À distance : status, verbose on/off, calib, reboot, wifi scan, wifi connect, maj, maj installer, diag tls, page (suivante, precedente, fixe, auto, co2, pm1, pm2.5, pm10, atmo, courbe, etat…), aide (calib oui : câble USB)." }, 403);
+          const mot = texte.split(" ")[0];
+          if (MOTS_USB.includes(mot)) {
+            return json({ erreur: `« ${mot} … » : réservée au câble USB (Wi-Fi, clé, relais, jeton, Bluetooth, effacements). ` +
+                                  "À distance : wifi scan et wifi connect. Touche « Aide » : la liste des commandes possibles." }, 403);
+          }
+          if (!FAMILLES_TRANSMISES.some((f) => mot.startsWith(f)) || texte.length > 60) {
+            return json({ erreur: `Commande inconnue : « ${mot.slice(0, 20)} ». Touche « Aide » : la liste des commandes possibles d'ici.` }, 403);
+          }
+          // forme inconnue d'une commande sans secret : la carte répond par son aide
         }
         const n = this.q("SELECT COUNT(*) AS n FROM commandes")[0].n;
         if (n >= MAX_COMMANDES_ATTENTE) return json({ erreur: "déjà trop de commandes en attente" }, 429);
@@ -698,8 +717,9 @@ export class Relais {
     // commandes en attente : remises UNE seule fois (si la réponse se perd, la commande est perdue, jamais doublée)
     const cmds = this.q("SELECT id, texte FROM commandes ORDER BY id");
     if (cmds.length) this.q("DELETE FROM commandes WHERE id <= ?", cmds[cmds.length - 1].id);
-    // « presque direct » (un échange toutes les 2 s) seulement hors mode économie
+    // « presque direct » (un échange toutes les 2 s, 1 s juste après une commande) seulement hors mode économie
     const live = this.niveau() === 0 && maintenant - this.consoleVue < CONSOLE_LIVE_MS;
-    return json({ live, cmds: cmds.map((c) => c.texte) });
+    const vite = live && (cmds.length > 0 || maintenant - (this.derniereCommande || 0) < RAPIDE_APRES_COMMANDE_MS);
+    return json({ live, vite, cmds: cmds.map((c) => c.texte) });
   }
 }
