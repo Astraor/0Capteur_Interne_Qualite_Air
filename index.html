@@ -350,9 +350,9 @@
   .langues button:focus-visible { outline: 3px solid currentColor; outline-offset: -5px; }
   @media (pointer: coarse) { .langues button { min-width: 44px; min-height: 44px; } }
   .ep-int .langues { margin-top: 10px; }
-  /* première page de l'introduction : en haut à droite, sur le fond noir ; il s'efface avec le nom quand on défile */
+  /* première page de l'introduction : en haut à gauche (« Sauter l'introduction » est à droite), sur le fond noir ; il s'efface avec le nom quand on défile */
   .ouv-langues {
-    position: absolute; z-index: 2; top: calc(14px + env(safe-area-inset-top, 0px)); right: var(--gouttiere);
+    position: absolute; z-index: 2; top: calc(12px + env(safe-area-inset-top, 0px)); left: var(--gouttiere);
     --fg: #f2f4f0; --inv: #000; color: rgba(242, 244, 240, .78);
   }
   @media print { .langues { display: none !important; } }
@@ -504,7 +504,7 @@
   }
   .ouv-sous { margin: 0; max-width: 30ch; font-size: clamp(1.05rem, 2.2vw, 1.5rem); font-weight: 500; font-stretch: 110%; line-height: 1.3; color: rgba(242, 244, 240, .86); }
   .ouv-legende {
-    position: absolute; left: 0; right: 0; top: clamp(18px, 6vh, 70px); margin: 0 auto; padding: 0 var(--gouttiere);
+    position: absolute; left: 0; right: 0; top: max(clamp(18px, 6vh, 70px), calc(64px + env(safe-area-inset-top, 0px))); margin: 0 auto; padding: 0 var(--gouttiere);
     max-width: 34ch; text-align: center; font-size: clamp(1.1rem, 2.6vw, 1.9rem); font-weight: 600; font-stretch: 105%; line-height: 1.25;
     text-shadow: 0 2px 18px #000, 0 0 4px #000;
   }
@@ -700,36 +700,22 @@
   html.mouvement-reduit .cal-jour { transition: none; }
   html.mouvement-reduit .cal-jour.attente { animation: none; }
 
-  /* Raccourci flottant vers les mesures (après l'écran d'entrée) */
+  /* « Sauter l'introduction » (après l'écran d'entrée) : petit bouton en haut à droite, comme sur une vidéo */
   .aller-mesures {
-    /* centré sans translate(-50 %) : une position au demi-pixel rendait le texte et la flèche flous et saccadés */
-    position: fixed; z-index: 75; left: 0; right: 0; width: max-content; margin: 0 auto; bottom: calc(20px + env(safe-area-inset-bottom, 0px));
-    display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 10px 20px;
-    border: 2px solid var(--encre); border-radius: 999px; background: var(--fond); color: var(--encre);
-    font: 700 .85rem/1 var(--sans); font-stretch: 112%; white-space: nowrap;
-    box-shadow: 0 4px 18px rgba(14, 27, 36, .28); cursor: pointer;
+    position: fixed; z-index: 75; top: calc(12px + env(safe-area-inset-top, 0px)); right: var(--gouttiere);
+    display: inline-flex; align-items: center; min-height: 36px; padding: 8px 16px;
+    border: 1px solid rgba(242, 244, 240, .45); border-radius: 999px; background: rgba(0, 0, 0, .55); color: #f2f4f0;
+    font: 600 .8rem/1 var(--sans); font-stretch: 108%; white-space: nowrap; cursor: pointer;
     animation: aller-apparait .45s var(--courbe) both;
   }
-  .aller-mesures .fleche { display: inline-block; }
-  @keyframes aller-apparait { from { opacity: 0; transform: translateY(12px); } }
-  @media (hover: hover) { .aller-mesures:hover { background: var(--encre); color: var(--fond); } }
+  /* manifeste (fond clair) : mêmes couleurs que le texte de la page */
+  html:not(.scene-libre) .aller-mesures { border-color: rgba(14, 27, 36, .35); background: rgba(242, 244, 240, .8); color: var(--encre); }
+  @media (pointer: coarse) { .aller-mesures { min-height: 40px; } }
+  @keyframes aller-apparait { from { opacity: 0; } }
+  @media (hover: hover) { .aller-mesures:hover { background: #f2f4f0; color: #000; } }
   .aller-mesures:focus-visible { outline: 3px solid var(--cobalt); outline-offset: 3px; }
-  /* Téléphone : au repos le bouton est posé au-dessus de la carte « Introduction » du bas (82 px). Pendant l'introduction
-     (classe scene-intro, voir calculer) cette carte s'efface : le bouton descend, par translate (jouée par la carte
-     graphique), à sa place d'introduction :
-       - tout en haut (ouv-haut) : juste au-dessus de « Faites défiler » (48 px du bord) ;
-       - ensuite : au milieu de l'espace libre sous le titre de l'affiche (--aller-p2). L'affiche est centrée et sa
-         hauteur vaut min(écran, 1,49 × largeur) ; son titre s'arrête ~4,5 % au-dessus de son bord bas ; le bouton
-         (44 px) est centré entre le titre et le bas de l'écran, sans jamais descendre sous 20 px. Sous le titre il
-         reste aussi la place de la barre d'avancement des points forts, qui est au-dessus. */
-  :root { --aller-p2: max(20px, calc(25vh - .2275 * min(100vh, 149.06vw) - 22px)); }
-  @supports (height: 100dvh) { :root { --aller-p2: max(20px, calc(25dvh - .2275 * min(100dvh, 149.06vw) - 22px)); } }
-  @media (max-width: 899px) {
-    .aller-mesures { bottom: calc(82px + env(safe-area-inset-bottom, 0px)); transition: translate .4s var(--courbe); }
-    html.scene-intro .aller-mesures { translate: 0 calc(82px - var(--aller-p2)); }
-    html.scene-intro.ouv-haut .aller-mesures { translate: 0 34px; }
-    html.scene-intro .sommaire-story { opacity: 0; pointer-events: none; }
-  }
+  /* téléphone : la carte « Introduction » du bas s'efface pendant l'introduction (elle couvrait le texte du manifeste) */
+  @media (max-width: 899px) { html.scene-intro .sommaire-story { opacity: 0; pointer-events: none; } }
   html.jeu-actif .aller-mesures, html.gate-ouvert .aller-mesures { display: none !important; }
   html.mouvement-reduit .aller-mesures { animation: none; }
   @media print { .aller-mesures { display: none !important; } }
@@ -1411,7 +1397,7 @@
 <div class="bascule-aide" id="bascule-aide" role="status" aria-live="polite"></div>
 
 <!-- Raccourci vers les mesures : visible après l'écran d'entrée, tant que l'on n'est pas arrivé à la barre des mesures -->
-<button type="button" class="aller-mesures" id="aller-mesures" hidden><span data-i18n="mesures.aller">Sauter l’introduction</span> <span class="fleche" aria-hidden="true">↓</span></button>
+<button type="button" class="aller-mesures" id="aller-mesures" hidden><span data-i18n="mesures.aller">Sauter l’introduction</span></button>
 
 <nav class="sommaire-story" id="sommaire" aria-label="Chapitres de la page" data-i18n-attr="aria-label:nav.chapitres" hidden>
   <p class="sommaire-etat" id="sommaire-etat" aria-hidden="true"></p>
@@ -5153,8 +5139,8 @@ function dessinerFleches() {
     const classes = reduit() ? "fleche-svg" : "fleche-svg fleche-css" + (flottante ? " flottante" : "");
     return `<svg class="${classes}" viewBox="0 0 12 16" aria-hidden="true" focusable="false"><path d="${trace(0)}"></path></svg>`;
   };
-  // mouvements (voir .fleche-css) : bouton flottant −2 → +3 px en 1,6 s ; les autres 0 → 5 px en 0,9 s
-  const reglages = [[".aller-mesures .fleche", true], [".ouv-fleche", false], [".descendre > span", false]];
+  // mouvements (voir .fleche-css) : 0 → 5 px en 0,9 s
+  const reglages = [[".ouv-fleche", false], [".descendre > span", false]];
   reglages.forEach(([selecteur, flottante]) => {
     document.querySelectorAll(selecteur).forEach(el => {
       if (el.querySelector(".fleche-svg")) return;
@@ -5348,7 +5334,7 @@ function initStoryScrolling() {
   const flou = !!(window.matchMedia && window.matchMedia("(hover: hover) and (pointer: fine)").matches) && !/Firefox\//.test(navigator.userAgent);
   const borne = v => (v < 0 ? 0 : v > 1 ? 1 : v);
 
-  const memo = { barre: -1, scene: -1, ouv: -1, dansOuv: null, intro: null, haut: null, reel: -1, visMarque: null };
+  const memo = { barre: -1, scene: -1, ouv: -1, dansOuv: null, intro: null, reel: -1, visMarque: null };
 
   // ---------- Écriture des styles : directe, ou confiée au navigateur sous forme d'animation ----------
   // Pendant un cran (molette, clavier, doigt), la transition est connue d'avance : position de départ, d'arrivée, durée,
@@ -5573,12 +5559,9 @@ function initStoryScrolling() {
     // Scènes noires plein écran (ouverture, points forts) : les barres de la page s'effacent
     const libre = !fixe && !!((ouvEl && g.ouvH > 0 && y < g.ouvTop + g.ouvH - vh * 0.6) || (reel && g.reelH > 0 && y > g.reelTop - vh * 0.3 && y < g.reelTop + g.reelH - vh * 0.7));
     if (!tout && libre !== memo.dansOuv) { memo.dansOuv = libre; document.documentElement.classList.toggle("scene-libre", libre); }
-    // Toute l'introduction (ouverture, manifeste, points forts) : sur téléphone la carte « Introduction » du bas s'efface et
-    // « Sauter l’introduction » descend (voir .aller-mesures) ; ouv-haut : première page, le bouton se tient près de « Faites défiler »
+    // Toute l'introduction (ouverture, manifeste, points forts) : sur téléphone la carte « Introduction » du bas s'efface
     const intro = !fixe && !!(ouvEl && g.ouvH > 0 && y < ((reel && g.reelH > 0) ? g.reelTop + g.reelH - vh * 0.7 : g.ouvTop + g.ouvH));
-    const haut = intro && y < g.ouvTop + 0.03 * Math.max(1, g.ouvH - vh);
     if (!tout && intro !== memo.intro) { memo.intro = intro; document.documentElement.classList.toggle("scene-intro", intro); }
-    if (!tout && haut !== memo.haut) { memo.haut = haut; document.documentElement.classList.toggle("ouv-haut", haut); }
 
     // Points forts : la rangée de cartes glisse vers la gauche (petite pause au début et à la fin)
     if (reelPiste && g.reelDelta > 0 && !fixe) {
