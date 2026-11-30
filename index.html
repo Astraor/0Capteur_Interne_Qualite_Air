@@ -532,16 +532,15 @@
   .js .reel-scene { position: sticky; top: 0; height: 100vh; height: 100svh; padding: 0; }
   @supports (height: 100dvh) { .js .reel-scene { height: 100dvh; } }
   .reel-sur { margin: 0 0 8px; font: 600 .78rem/1.3 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: #8cc8f5; }
-  /* Titre : une phrase par ligne (chaque phrase est un <span> insécable). La taille est ajustée par le script
-     (ajusterTitreReel) pour que la ligne la plus longue occupe toute la largeur disponible, sans dépasser 11 % de la
-     hauteur de l'écran (les cartes doivent tenir dessous). Ici, la valeur de départ (et sans script). */
+  /* Titre : une phrase par ligne (chaque phrase est un <span> insécable), taille calée sur la largeur de l'écran pour
+     que la plus longue (« Grandes attentions. ») tienne toujours sur une ligne. */
   .reel-tete h2 {
     margin: 0; font-family: var(--titre); font-weight: 800; font-stretch: 72%;
-    font-size: clamp(1.75rem, 8.2vw, 4.6rem); line-height: .98; letter-spacing: -.01em;
+    font-size: clamp(1.75rem, 8.2vw, 4.6rem); line-height: 1; letter-spacing: -.01em;
   }
-  .reel-tete { width: 100%; }   /* dans la colonne flex, les marges auto la réduisaient à la largeur du titre */
-  .reel-tete h2 span { display: table; white-space: nowrap; }   /* table : une ligne chacune, largeur = son texte (mesurée) */
+  .reel-tete h2 span { display: inline-block; white-space: nowrap; }
   .reel-tete h2 span + span { color: #8cc8f5; }
+  @media (max-width: 899px) { .reel-tete h2 span { display: block; } }
   .reel-fenetre { overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
   .reel-fenetre::-webkit-scrollbar { display: none; }
   .js .reel-fenetre { overflow: visible; }
@@ -559,7 +558,7 @@
   }
   .atout-chiffre {
     margin: 0 0 auto; display: flex; align-items: baseline; gap: 8px; white-space: nowrap; font-variant-numeric: tabular-nums;
-    font-family: var(--titre); font-weight: 900; font-stretch: 62%; font-size: clamp(3.4rem, 22cqi, 6.6rem); line-height: .9; letter-spacing: -.02em;
+    font-family: var(--titre); font-weight: 900; font-stretch: 62%; font-size: var(--taille-chiffre, clamp(3.4rem, 22cqi, 6.6rem)); line-height: .9; letter-spacing: -.02em;
     background: linear-gradient(180deg, #f2f4f0 10%, #8cc8f5 100%); -webkit-background-clip: text; background-clip: text; color: transparent;
   }
   .atout-chiffre small { font-family: var(--sans); font-size: 1.1rem; font-weight: 700; font-stretch: 110%; letter-spacing: 0; color: #8cc8f5; -webkit-text-fill-color: #8cc8f5; }
@@ -6860,28 +6859,32 @@ function initExport() {
 // ---------- Raccourci « Sauter l’introduction » ----------
 // Bouton flottant, visible une fois l'écran d'entrée (plein écran) passé, tant que la barre des mesures n'est pas
 // atteinte et que le lien « Voir les mesures » du bandeau n'est pas à l'écran.
-// Titre « Petit boîtier. Grandes attentions. » : sa ligne la plus longue remplit la largeur disponible (fenêtre, police,
-// langue). Une seule mesure par changement de taille ou de langue, jamais pendant le défilement.
-function initTitreReel() {
-  const h = document.getElementById("reel-titre");
-  if (!h || !("ResizeObserver" in window)) return;
-  const tete = h.parentElement;
+// Grands chiffres des cartes des points forts (« 1 000 ppm », « 2 capteurs »…) : une même taille pour toutes les
+// cartes, la plus grande possible pour que le plus large (chiffre + unité) remplisse la largeur de sa carte. Recalculée
+// quand la fenêtre change de taille, quand la langue change et quand la police est chargée (jamais pendant le défilement).
+function initChiffresReel() {
+  const piste = document.getElementById("reel-piste");
+  if (!piste || !("ResizeObserver" in window)) return;
+  const chiffres = [...piste.querySelectorAll(".atout-chiffre")];
+  if (!chiffres.length) return;
   let attente = 0;
   const ajuster = () => {
     attente = 0;
-    const lignes = h.querySelectorAll("span");
-    if (!lignes.length) return;
-    const taille = parseFloat(getComputedStyle(h).fontSize);
-    const dispo = tete.clientWidth - parseFloat(getComputedStyle(tete).paddingLeft) - parseFloat(getComputedStyle(tete).paddingRight);
-    let large = 0;
-    lignes.forEach(l => { large = Math.max(large, l.getBoundingClientRect().width); });
-    if (!large || !dispo) return;
-    const voulue = Math.min(taille * dispo / large * 0.98, window.innerHeight * 0.11, 150);
-    if (Math.abs(voulue - taille) > 0.5) h.style.fontSize = Math.max(26, voulue).toFixed(1) + "px";
+    const taille = parseFloat(getComputedStyle(chiffres[0]).fontSize);
+    const zone = document.createRange();
+    let rapport = Infinity;
+    chiffres.forEach(c => {
+      zone.selectNodeContents(c);
+      const large = zone.getBoundingClientRect().width;
+      if (large > 0 && c.clientWidth > 0) rapport = Math.min(rapport, c.clientWidth / large);
+    });
+    if (!isFinite(rapport)) return;
+    const voulue = Math.max(48, Math.min(taille * rapport * 0.97, window.innerHeight * 0.2, 170));
+    if (Math.abs(voulue - taille) > 0.5) piste.style.setProperty("--taille-chiffre", voulue.toFixed(1) + "px");
   };
   const demander = () => { if (!attente) attente = requestAnimationFrame(ajuster); };
-  new ResizeObserver(demander).observe(tete);
-  new MutationObserver(demander).observe(h, { childList: true, subtree: true, characterData: true });   // langue changée
+  new ResizeObserver(demander).observe(chiffres[0].parentElement);
+  new MutationObserver(demander).observe(piste, { childList: true, subtree: true, characterData: true });   // langue changée
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(demander);
   demander();
 }
@@ -7026,7 +7029,7 @@ function demarrer() {
   securise(initLogosLed);   // avant initPleinEcran : le logo de l'introduction doit exister quand l'écran d'entrée se ferme
   securise(initPleinEcran);
   securise(initAllerMesures);
-  securise(initTitreReel);
+  securise(initChiffresReel);
   securise(initIntroVue);
   securise(initBarreMobile);
   securise(initVersion);
