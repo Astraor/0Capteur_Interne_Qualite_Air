@@ -1473,7 +1473,7 @@
         <li class="atout">
           <p class="atout-chiffre">4<small data-i18n="reel.1.u">mesures</small></p>
           <h3 data-i18n="reel.1.t">Tout ce qui compte dans l’air d’une pièce.</h3>
-          <p data-i18n="reel.1.p">Particules fines PM1, PM2.5 et PM10, et CO₂ : les indicateurs clés d’un air intérieur sain.</p>
+          <p data-i18n="reel.1.p">Les quatre indicateurs clés d’un air intérieur sain&nbsp;: particules fines PM1, PM2.5, PM10 et CO₂.</p>
         </li>
         <li class="atout">
           <p class="atout-chiffre">10<small data-i18n="reel.2.u">s</small></p>
@@ -1487,8 +1487,8 @@
         </li>
         <li class="atout">
           <p class="atout-chiffre">1&#8239;000<small>ppm</small></p>
-          <h3 data-i18n="reel.4.t">L’écran vous dit quand aérer.</h3>
-          <p data-i18n="reel.4.p">Sur l’écran LED 64 × 32, le message « AÉRER » apparaît dès que le CO₂ dépasse 1 000 ppm.</p>
+          <h3 data-i18n="reel.4.t">On vous dit quand aérer.</h3>
+          <p data-i18n="reel.4.p">Le message «&nbsp;AÉRER&nbsp;» s’affiche sur l’écran dès que le CO₂ dépasse 1&nbsp;000&nbsp;ppm.</p>
         </li>
         <li class="atout">
           <p class="atout-chiffre">−100<small>ppm</small></p>
@@ -1496,9 +1496,9 @@
           <p data-i18n="reel.5.p">Une chute rapide du CO₂, d’au moins 100 ppm en deux minutes environ, est repérée comme une aération.</p>
         </li>
         <li class="atout">
-          <p class="atout-chiffre">12<small data-i18n="reel.6.u">h</small></p>
+          <p class="atout-chiffre">4<small data-i18n="reel.6.u">jours</small></p>
           <h3 data-i18n="reel.6.t">Coupure réseau ? Rien n’est perdu.</h3>
-          <p data-i18n="reel.6.p">Sans Wi-Fi, la carte garde environ 12 heures de mesures en mémoire, puis les renvoie toute seule, à leur heure réelle.</p>
+          <p data-i18n="reel.6.p">Sans Wi-Fi, la carte garde environ 4 jours de mesures en mémoire, puis les renvoie toute seule, à leur heure réelle.</p>
         </li>
         <li class="atout">
           <p class="atout-chiffre">6<small data-i18n="reel.7.u">niveaux</small></p>
@@ -6370,7 +6370,7 @@ const TRANCHE_BRUTE_MS = 7 * 86400000;        // mesures brutes : 7 jours par re
 const TRANCHE_MOY_MS = 31 * 86400000;         // avec une moyenne : 31 jours par requête au plus (limite du serveur)
 const EXPORT_BRUT_MAX_MS = 31 * 86400000;     // mesures brutes dans un fichier : 31 jours au plus (~90 000 lignes)
 const EXPORT_BRUT_LOCAL_MS = 7 * 86400000;    // jusqu'à 7 jours, les moyennes sont recalculées ici (heures exactes)
-const RETARD_REJEU_MS = 12 * 3600000;         // une mesure rejouée arrive jusqu'à ~12 h après avoir été prise
+const RETARD_REJEU_MS = 4 * 86400000;         // une mesure rejouée arrive jusqu'à ~4 jours après avoir été prise (autonomie hors ligne de la carte)
 const HISTORIQUE_VIDES_MAX = 3;               // début de l'historique : on s'arrête après 3 tranches de 31 jours vides
 const HISTORIQUE_TRANCHES_MAX = 36;           // ... et en tout cas après ~3 ans
 const JOUR_MS = 86400000;
