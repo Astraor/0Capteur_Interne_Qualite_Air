@@ -95,7 +95,7 @@ window.I18N_DICT.fr = {
   "ouv.legende": "Comme la <em>Bonne Mère</em> veille sur Marseille, <em>La Bonne M’air</em> veille sur votre air.",
   "ouv.defiler": "Faites défiler",
   "reel.sur": "Points forts",
-  "reel.titre": "Petit boîtier. Grandes attentions.",
+  "reel.titre": "<span>Petit boîtier.</span> <span>Grandes attentions.</span>",
   "reel.1.u": "mesures",
   "reel.1.t": "Tout ce qui compte dans l’air d’une pièce.",
   "reel.1.p": "Particules fines PM1, PM2.5 et PM10, et CO₂ : les indicateurs clés d’un air intérieur sain.",

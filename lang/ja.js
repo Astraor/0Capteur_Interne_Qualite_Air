@@ -91,7 +91,7 @@ window.I18N_DICT.ja = {
   "ouv.legende": "マルセイユを見守る<em>「ボンヌ・メール」</em>のように、<em>La Bonne M’air</em>はあなたの空気を見守ります。",
   "ouv.defiler": "スクロール",
   "reel.sur": "ハイライト",
-  "reel.titre": "小さな箱に、大きな気配り。",
+  "reel.titre": "<span>小さな箱に、</span><span>大きな気配り。</span>",
   "reel.1.u": "項目",
   "reel.1.t": "部屋の空気で大切なものを、すべて。",
   "reel.1.p": "微小粒子PM1・PM2.5・PM10とCO₂。健康的な室内空気の重要な指標です。",
