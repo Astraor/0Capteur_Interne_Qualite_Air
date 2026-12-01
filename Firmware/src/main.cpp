@@ -177,6 +177,7 @@
 #include <Preferences.h>
 #include <ArduinoJson.h>
 #include <time.h>
+#include <sys/time.h>
 #include <esp_system.h>
 #include <esp_task_wdt.h>
 #include <ModbusMaster.h>
@@ -2826,6 +2827,74 @@ static void signalerMemoireTls(const char* debut) {
 }
 #endif
 
+// Heure du serveur en texte : « 2026-12-01T10:15:30Z » (ISO 8601, fraction de seconde et décalage facultatifs) ou
+// un nombre de secondes (ou de millisecondes) écrit en chiffres. Renvoie false si le texte n'est pas reconnu.
+bool epochDepuisTexte(const char* s, int64_t &t) {
+  if (s == nullptr) return false;
+  while (*s == ' ') s++;
+  if (*s == 0) return false;
+  bool chiffres = true;
+  for (const char* p = s; *p; p++) if (*p < '0' || *p > '9') { chiffres = false; break; }
+  if (chiffres) {
+    if (strlen(s) > 15) return false;
+    t = strtoll(s, nullptr, 10);
+    if (t > 100000000000LL) t /= 1000;   // millisecondes
+    return true;
+  }
+  int a = 0; unsigned m = 0, j = 0, h = 0, mi = 0, sec = 0; int lus = 0;
+  if (sscanf(s, "%d-%u-%u%*c%u:%u:%u%n", &a, &m, &j, &h, &mi, &sec, &lus) != 6 || lus <= 0) return false;
+  if (a < 1970 || a > 2200 || m < 1 || m > 12 || j < 1 || j > 31 || h > 23 || mi > 59 || sec > 60) return false;
+  t = joursDepuis1970(a, m, j) * 86400LL + (int64_t)h * 3600 + (int64_t)mi * 60 + sec;
+  const char* r = s + lus;
+  if (*r == '.') { r++; while (*r >= '0' && *r <= '9') r++; }                  // fraction de seconde : ignorée
+  if (*r == '+' || *r == '-') {                                                  // décalage : « +02:00 », « -0500 »
+    int signe = (*r == '-') ? -1 : 1;
+    unsigned dh = 0, dm = 0;
+    if (sscanf(r + 1, "%2u:%2u", &dh, &dm) < 1 && sscanf(r + 1, "%2u%2u", &dh, &dm) < 1) return false;
+    if (dh > 14 || dm > 59) return false;
+    t -= (int64_t)signe * ((int64_t)dh * 3600 + (int64_t)dm * 60);
+    r++;
+    while ((*r >= '0' && *r <= '9') || *r == ':') r++;
+  } else if (*r == 'Z' || *r == 'z') {
+    r++;
+  }
+  while (*r == ' ') r++;
+  return *r == 0;   // tout autre reste (« UTC+9 », « CET »…) : texte refusé plutôt qu'une heure fausse
+}
+
+// Pas d'heure NTP (réseau qui bloque le NTP, démarrage récent) : les mesures stockées d'un démarrage précédent ne
+// peuvent pas être datées, donc ne partent pas. Les réponses d'AirCarto, reçues en HTTPS authentifié (contrairement au
+// NTP), contiennent l'heure du serveur (server_time) : elle règle l'horloge, à une ou deux secondes près (durée de la
+// réponse). Jamais utilisée si l'heure est déjà valide, et refusée si elle est antérieure à la compilation du programme
+// ou après 2100.
+void reglerHeureDepuisServeur(JsonVariant v) {
+  int64_t t = 0;
+  bool ok = false;
+  if (v.is<const char*>()) {
+    ok = epochDepuisTexte(v.as<const char*>(), t);
+  } else {   // nombre de secondes (cas réel d'AirCarto : 1796137982) ; absent ou autre type : as<double>() donne 0
+    double d = v.as<double>();
+    if (d > 1e11) d /= 1000.0;   // millisecondes
+    t = (int64_t)d;
+    ok = d > 0;
+  }
+  int64_t ref = secondesCompilation();
+  if (ref < 1700000000LL) ref = 1700000000LL;
+  static bool signale = false;
+  if (!ok || t < ref || t > 4102444800LL) {
+    if (!signale) {
+      signale = true;
+      Console.println("Pas d'heure NTP, et la réponse d'AirCarto n'a pas d'heure exploitable (server_time) : mesures stockées en attente.");
+    }
+    return;
+  }
+  struct timeval tv;
+  tv.tv_sec = (time_t)t;
+  tv.tv_usec = 0;
+  settimeofday(&tv, nullptr);
+  Console.println("Pas d'heure NTP : horloge réglée d'après la réponse d'AirCarto (server_time).");
+}
+
 // Un POST ; la réponse du serveur décide de la suite
 ResultatPush posterAuServeur(const String &payload) {
   // Le serveur compte 10 s entre le début de deux requêtes : on note l'heure AVANT l'envoi
@@ -2928,6 +2997,7 @@ ResultatPush posterAuServeur(const String &payload) {
       if (margePushMs >= MARGE_PUSH_MIN_MS + 100) margePushMs -= 100;
     }
     etatEnvoi = 1;
+    if (!heureValide()) reglerHeureDepuisServeur(rep["server_time"].as<JsonVariant>());   // pas de NTP : l'heure du serveur dépanne
     return PUSH_OK;
   }
   succesDeSuite = 0;
@@ -6199,7 +6269,9 @@ void afficherStatus() {
   Console.println();
   // Envoi par lots : état, et ce que les lots ont déjà renvoyé depuis le démarrage
   Console.printf("envoi par lots : %s", lotsArretes ? "arrêté (lots refusés par le serveur : une par une jusqu'au redémarrage)"
-                 : unParUnRestant > 0 ? "en pause (un lot refusé repart une mesure à la fois)" : "possible");
+                 : unParUnRestant > 0 ? "en pause (un lot refusé repart une mesure à la fois)"
+                 : !heureValide() ? "impossible pour l'instant (pas d'heure : les mesures stockées ne peuvent pas être datées)"
+                 : nbAttenteTexte > 0 ? "après l'ancien fichier texte (renvoyé une mesure à la fois)" : "possible");
   if (unParUnRestant > 0 && !lotsArretes) Console.printf(", encore %u mesures", (unsigned)unParUnRestant);
   Console.printf(" | taille visée %u Ko", (unsigned)((lotOctets + 512) / 1024));
   if (nbLots > 0)
