@@ -1405,6 +1405,11 @@ const char* typeReseau(int8_t i) {
 }
 
 // Le pilote Wi-Fi donne la raison de chaque déconnexion : on la garde pour le diagnostic
+// Fin d'un scan (voir lancerScan) : la bibliothèque a déjà rangé la liste ; on prévient seulement la machine à états.
+volatile bool scanFini = false;
+volatile esp_err_t erreurLancerScan = ESP_OK;
+void surFinScan(WiFiEvent_t, WiFiEventInfo_t) { scanFini = true; }
+
 void surDeconnexion(WiFiEvent_t, WiFiEventInfo_t info) {
   uint8_t r = info.wifi_sta_disconnected.reason;
   if (r != WIFI_REASON_ASSOC_LEAVE) raisonDeco = r;  // ASSOC_LEAVE = c'est nous qui avons coupé
@@ -1538,9 +1543,19 @@ void lancerScan() {
 #if WIFI_ACTIVE
   WiFi.disconnect(false, false);
   WiFi.scanDelete();
+  WiFi.enableSTA(true);
+  // Le scan est lancé directement dans le pilote (et non par WiFi.scanNetworks) : la bibliothèque abandonne sa propre
+  // attente au bout de 20 x l'écoute par canal (3 s ici) et déclarait « échec » un scan encore en cours, que le
+  // Bluetooth ralentit. Ici on attend l'événement de fin (surFinScan), au plus WIFI_SCAN_MAX_MS.
   // Écoute courte sur chaque canal : la radio est partagée avec le Bluetooth, qui ne peut ni diffuser ni répondre
   // pendant un scan (un téléphone qui se connecte à ce moment-là échoue : « gatt status 133 »).
-  WiFi.scanNetworks(true, false, false, WIFI_SCAN_MS_CANAL);
+  wifi_scan_config_t cfg = {};
+  cfg.scan_type = WIFI_SCAN_TYPE_ACTIVE;
+  cfg.scan_time.active.min = 100;
+  cfg.scan_time.active.max = WIFI_SCAN_MS_CANAL;
+  scanFini = false;
+  erreurLancerScan = esp_wifi_scan_start(&cfg, false);
+  if (erreurLancerScan != ESP_OK) scanFini = true;   // pas de scan en cours : la machine à états passe aussitôt à la suite
   etatWifi = WIFI_SCAN;
   tEtatWifi = millis();
   aRedessiner = true;
@@ -1819,6 +1834,7 @@ void initialiserWiFi() {
   WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);      // eduroam a plein de bornes : on prend la plus forte
   WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
   WiFi.onEvent(surDeconnexion, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+  WiFi.onEvent(surFinScan, ARDUINO_EVENT_WIFI_SCAN_DONE);
   if (nbReseaux == 0) {
     Console.println("Aucun Wi-Fi en mémoire : tapez 'wifi add <nom> <mdp>' ou 'wifi ent <nom> <identifiant> <mdp>'.");
   }
@@ -1842,15 +1858,17 @@ void gererWiFi(unsigned long now) {
       return;
 
     case WIFI_SCAN: {
-      int n = WiFi.scanComplete();
-      if (n == WIFI_SCAN_RUNNING && now - tEtatWifi < WIFI_SCAN_MAX_MS) return;
-      // Scan raté ou bloqué (la bibliothèque abandonne au bout de 6 s, le pilote peut encore scanner) : on l'arrête
-      // vraiment, sinon la connexion qui suit tombe en plein scan et échoue.
+      if (!scanFini && now - tEtatWifi < WIFI_SCAN_MAX_MS) return;
+      int n = scanFini ? WiFi.scanComplete() : WIFI_SCAN_RUNNING;
+      // Scan raté ou bloqué (le pilote peut encore scanner) : on l'arrête vraiment, sinon la connexion qui suit tombe en
+      // plein scan et échoue.
       if (n < 0) {
         if (wifiInteractif || verbose)
-          Console.printf("Wi-Fi : le scan de la bibliothèque n'a donné aucune liste (%s ; mémoire libre %u o, plus grand bloc %u o) : "
+          Console.printf("Wi-Fi : le scan n'a donné aucune liste (%s ; mémoire libre %u o, plus grand bloc %u o) : "
                          "lecture de secours dans le pilote. Sans liste, un réseau entreprise (eduroam) n'est jamais essayé.\n",
-                         n == WIFI_SCAN_RUNNING ? "délai de 12 s dépassé" : "échec", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+                         erreurLancerScan != ESP_OK ? "lancement refusé, code " : (scanFini ? "échec" : "délai dépassé"),
+                         (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+        if (erreurLancerScan != ESP_OK && (wifiInteractif || verbose)) Console.printf("Wi-Fi : esp_wifi_scan_start : code %d.\n", (int)erreurLancerScan);
         int lues = scanDeSecours();   // liste lue directement dans le pilote
         if (lues <= 0) { esp_wifi_scan_stop(); n = -1; }
         else n = lues;
@@ -4793,6 +4811,23 @@ void dessinerTuile(int i, const char* mot, uint16_t c) {
   ecrireCentre(mot, X_TUILE[i], 24, 1, c);
 }
 
+// Chiffres compacts 3 x 5 px (4 px par chiffre avec l'espace) : un nombre de 4 ou 5 chiffres (jusqu'à 16 128 mesures en
+// attente) tient ainsi dans une tuile de 21 px, là où la police standard (6 px par chiffre) en demanderait 29.
+static const uint8_t CHIFFRE_COMPACT[10][5] = {
+  {7, 5, 5, 5, 7}, {2, 6, 2, 2, 7}, {7, 1, 7, 4, 7}, {7, 1, 7, 1, 7}, {5, 5, 7, 1, 1},
+  {7, 4, 7, 1, 7}, {7, 4, 7, 5, 7}, {7, 1, 1, 2, 2}, {7, 5, 7, 5, 7}, {7, 5, 7, 1, 7},
+};
+void dessinerTuileCompacte(int i, const char* nombre, uint16_t c) {
+  int n = (int)strlen(nombre);
+  int x = X_TUILE[i] - (n * 4 - 1) / 2;
+  for (int k = 0; k < n; k++, x += 4) {
+    if (nombre[k] < '0' || nombre[k] > '9') continue;
+    for (int ly = 0; ly < 5; ly++)
+      for (int lx = 0; lx < 3; lx++)
+        if (CHIFFRE_COMPACT[nombre[k] - '0'][ly] & (4 >> lx)) display.drawPixel(x + lx, 25 + ly, c);
+  }
+}
+
 void dessinerPageEtat() {
   static const uint16_t GRIS = rgb565(110, 110, 125), ORANGE = rgb565(255, 120, 0);
   // --- en-tête : heure et date (heure NTP) ---
@@ -4839,18 +4874,21 @@ void dessinerPageEtat() {
 
   // --- tuile 2 : envoi au serveur (mot = mesures en attente d'envoi, s'il y en a) ---
   char att[8];
+  bool petitNombre = false;
   if (!cleOK() || cleInvalide)  { c = COL_ERREUR; mot = "CLE"; }  // clé absente ou refusée (401)
   else if (etatEnvoi == 3)      { c = COL_ERREUR; mot = "ERR"; }  // mesure refusée / adresse du serveur
   else if (nbLignesAttente > 0) {                                  // mesures gardées en flash, renvoi en cours
     c = ORANGE;
-    snprintf(att, sizeof(att), "%u", (unsigned)min((uint32_t)nbLignesAttente, (uint32_t)999));
+    snprintf(att, sizeof(att), "%u", (unsigned)min((uint32_t)nbLignesAttente, (uint32_t)99999));
     mot = att;
+    petitNombre = strlen(att) > 3;   // 4 ou 5 chiffres : police compacte
   }
   else if (etatEnvoi == 2)      { c = ORANGE; mot = "..."; }      // réessai
   else if (etatEnvoi == 1)      { c = colNiv[0]; mot = "OK"; }
   else                          { c = GRIS; mot = "--"; }         // rien envoyé depuis le démarrage
   dessinerNuage(X_TUILE[1], 10, c);
-  dessinerTuile(1, mot, c);
+  if (petitNombre) dessinerTuileCompacte(1, mot, c);
+  else dessinerTuile(1, mot, c);
 
   // --- tuile 3 : capteurs (NextPM et MH-Z19C) ---
   bool errCO2 = (mCO2.etat == CAPTEUR_ERREUR), errPM = (mPM25.etat == CAPTEUR_ERREUR);
