@@ -1809,7 +1809,13 @@ void gererWiFi(unsigned long now) {
       if (n == WIFI_SCAN_RUNNING && now - tEtatWifi < WIFI_SCAN_MAX_MS) return;
       // Scan raté ou bloqué (la bibliothèque abandonne au bout de 6 s, le pilote peut encore scanner) : on l'arrête
       // vraiment, sinon la connexion qui suit tombe en plein scan et échoue.
-      if (n < 0) { esp_wifi_scan_stop(); WiFi.scanDelete(); n = -1; }
+      if (n < 0) {
+        if (wifiInteractif || verbose)
+          Console.printf("Wi-Fi : le scan n'a donné AUCUNE liste (%s ; mémoire libre %u o, plus grand bloc %u o). Seuls les Wi-Fi à mot de passe sont "
+                         "essayés : un réseau entreprise (eduroam) ne l'est jamais sans scan.\n",
+                         n == WIFI_SCAN_RUNNING ? "délai de 12 s dépassé" : "échec", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+        esp_wifi_scan_stop(); WiFi.scanDelete(); n = -1;
+      }
       preparerCandidats(n);
       if (nbCandidats == 0) { finTentatives(now); return; }
       lancerConnexion(candidats[0].reseau);
