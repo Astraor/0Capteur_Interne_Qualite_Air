@@ -6709,6 +6709,10 @@ void loop() {
   // À chaque tour : commandes tapées (USB), reçues (Bluetooth, relais), coupure de courant, bouton.
   traiterSerie();
   traiterCommandesAttente();
+  // Une commande vient peut-être de poser des horloges (tPage de « page ... ») : l'heure lue en début de tour est
+  // alors en retard sur elles, et « now - tPage » (non signé) vaudrait ~4 milliards : la rotation avançait aussitôt
+  // d'une page, décalant ou annulant la page demandée.
+  now = millis();
 #if BLUETOOTH_ACTIF
   btEnvoyer(now);
 #endif
@@ -6755,7 +6759,7 @@ void loop() {
   // sans fondu ni redessin toutes les 5 s, et la rotation reprend où elle en était).
   if (ecranWifiActif() || ecranSpecialActif()) tPage = now;
   maintenirPageFigee(now);   // « page fixe » : la rotation ne repart pas (les alertes passent quand même)
-  if (now - tPage >= dureePage()) {
+  if ((long)(now - tPage) >= (long)dureePage()) {   // signé : un tPage posé après « now » ne déclenche rien
     tPage = now;
     pageSuivante();
   }
