@@ -1563,6 +1563,42 @@ bool essayableSansScan(uint8_t i) {
 
 bool eapEnPause(uint8_t i);   // (plus bas : réseau entreprise en pause après des refus)
 
+// Liste de secours : si la recherche de la bibliothèque Arduino ne se termine jamais (n == WIFI_SCAN_RUNNING au bout de
+// 12 s : constaté avec eduroam, qui compte des dizaines de bornes), on lit la liste directement dans le pilote
+// (esp_wifi_scan_get_ap_records), au besoin après un scan bloquant lancé par nos soins. Les 64 premières bornes suffisent.
+static wifi_ap_record_t* fichesSecours = nullptr;
+static uint16_t nbFichesSecours = 0;
+static const wifi_ap_record_t* ficheScan(int j) {
+  if (fichesSecours != nullptr) return (j >= 0 && j < (int)nbFichesSecours) ? &fichesSecours[j] : nullptr;
+  return (const wifi_ap_record_t*)WiFi.getScanInfoByIndex(j);
+}
+static void libererFichesSecours() { if (fichesSecours) { free(fichesSecours); fichesSecours = nullptr; } nbFichesSecours = 0; }
+// Renvoie le nombre de bornes lues (0 : rien), remplit fichesSecours.
+static int scanDeSecours() {
+  libererFichesSecours();
+  uint16_t num = 0;
+  bool deja = (esp_wifi_scan_get_ap_num(&num) == ESP_OK && num > 0);   // scan terminé dont l'événement s'est perdu ?
+  if (!deja) {
+    esp_wifi_scan_stop();
+    wifi_scan_config_t cfg = {};
+    cfg.scan_type = WIFI_SCAN_TYPE_ACTIVE;
+    cfg.scan_time.active.min = 100;
+    cfg.scan_time.active.max = 300;
+    esp_err_t e = esp_wifi_scan_start(&cfg, true);   // bloquant, quelques secondes au plus
+    if (e != ESP_OK || esp_wifi_scan_get_ap_num(&num) != ESP_OK || num == 0) {
+      if (wifiInteractif || verbose) Console.printf("Wi-Fi : scan de secours sans résultat (code %d).\n", (int)e);
+      return 0;
+    }
+  }
+  uint16_t cap = num < 64 ? num : 64;
+  fichesSecours = (wifi_ap_record_t*)calloc(cap, sizeof(wifi_ap_record_t));
+  if (fichesSecours == nullptr) { uint16_t vide = 0; esp_wifi_scan_get_ap_records(&vide, nullptr); return 0; }
+  if (esp_wifi_scan_get_ap_records(&cap, fichesSecours) != ESP_OK) { libererFichesSecours(); return 0; }
+  nbFichesSecours = cap;
+  if (wifiInteractif || verbose) Console.printf("Wi-Fi : scan de secours : %u bornes lues (sur %u vues).\n", (unsigned)cap, (unsigned)num);
+  return cap;
+}
+
 // Nom lisible de la sécurité vue au scan (pour expliquer pourquoi un réseau enregistré est ignoré).
 static const char* nomSecuriteScan(wifi_auth_mode_t m) {
   switch (m) {
@@ -1604,7 +1640,7 @@ void preparerCandidats(int n) {
     // renvoient WiFi.SSID(j), RSSI(j)...) : sans fabriquer une String pour chaque nom vu, à chaque réseau connu.
     const wifi_ap_record_t* meilleurAp = nullptr;
     for (int j = 0; j < n; j++) {
-      const wifi_ap_record_t* ap = (const wifi_ap_record_t*)WiFi.getScanInfoByIndex(j);
+      const wifi_ap_record_t* ap = ficheScan(j);
       if (ap != nullptr && reseaux[i].ssid == (const char*)ap->ssid && securiteCompatible(i, ap->authmode) &&
           (meilleurAp == nullptr || ap->rssi > meilleurAp->rssi))
         meilleurAp = ap;
@@ -1614,7 +1650,7 @@ void preparerCandidats(int n) {
         // Vu sous le même nom mais avec une autre sécurité (faux point d'accès ?) ou pas vu du tout ?
         const wifi_ap_record_t* autre = nullptr;
         for (int j = 0; j < n && autre == nullptr; j++) {
-          const wifi_ap_record_t* ap = (const wifi_ap_record_t*)WiFi.getScanInfoByIndex(j);
+          const wifi_ap_record_t* ap = ficheScan(j);
           if (ap != nullptr && reseaux[i].ssid == (const char*)ap->ssid) autre = ap;
         }
         if (autre != nullptr)
@@ -1660,6 +1696,7 @@ void preparerCandidats(int n) {
     if (!deja) { candidats[nbCandidats].reseau = i; candidats[nbCandidats].bssidOk = false; nbCandidats++; }
   }
   WiFi.scanDelete();
+  libererFichesSecours();
 }
 
 void montrerResultatWifi(bool ok) {
@@ -1811,10 +1848,13 @@ void gererWiFi(unsigned long now) {
       // vraiment, sinon la connexion qui suit tombe en plein scan et échoue.
       if (n < 0) {
         if (wifiInteractif || verbose)
-          Console.printf("Wi-Fi : le scan n'a donné AUCUNE liste (%s ; mémoire libre %u o, plus grand bloc %u o). Seuls les Wi-Fi à mot de passe sont "
-                         "essayés : un réseau entreprise (eduroam) ne l'est jamais sans scan.\n",
+          Console.printf("Wi-Fi : le scan de la bibliothèque n'a donné aucune liste (%s ; mémoire libre %u o, plus grand bloc %u o) : "
+                         "lecture de secours dans le pilote. Sans liste, un réseau entreprise (eduroam) n'est jamais essayé.\n",
                          n == WIFI_SCAN_RUNNING ? "délai de 12 s dépassé" : "échec", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
-        esp_wifi_scan_stop(); WiFi.scanDelete(); n = -1;
+        int lues = scanDeSecours();   // liste lue directement dans le pilote
+        if (lues <= 0) { esp_wifi_scan_stop(); n = -1; }
+        else n = lues;
+        WiFi.scanDelete();
       }
       preparerCandidats(n);
       if (nbCandidats == 0) { finTentatives(now); return; }
