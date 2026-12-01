@@ -90,7 +90,8 @@
  *
  * RYTHME D'ENVOI : le serveur n'accepte qu'UN envoi toutes les 10 s, mais un envoi peut porter un LOT de mesures
  * (16 Ko au plus). Les mesures stockées repartent donc par lots d'environ 45 (13 Ko), avec la mesure fraîche en
- * dernier : 4 jours de coupure sont renvoyés en ~1 h, sans ralentir les mesures. Détails :
+ * dernier : 4 jours de coupure sont renvoyés en ~1 h, sans ralentir les mesures. Le lot est fabriqué PENDANT
+ * l'envoi, une fois la connexion HTTPS établie (FluxLot) : il n'occupe jamais la mémoire en entier. Détails :
  *   - l'écart est compté entre les DÉBUTS de deux envois (10 s + une petite marge auto-ajustée sur les 429) ;
  *   - une ligne écartée sans envoi (illisible, heure inconnue) ne consomme pas de créneau ;
  *   - en direct, une mesure toutes les 10 s : elle est bouclée au moment précis où le serveur accepte l'envoi
@@ -98,7 +99,7 @@
  *     arrive un peu plus vite que le serveur ne les accepte : elles s'empileraient ;
  *   - des mesures en retard : par lots (envoyerLot), une mesure toutes les 10 s comme en direct. Un lot n'est
  *     retiré de la flash qu'une fois accepté ; refusé (une mesure invalide), ses mesures repartent une par une et
- *     seule la fautive est écartée ; trop gros pour la mémoire ou envoi raté : le lot suivant fait moitié moins ;
+ *     seule la fautive est écartée ; mémoire insuffisante pour HTTPS ou envoi raté : le lot suivant fait moitié moins ;
  *   - sans lots (pas d'heure NTP, ancien fichier texte, lots refusés par le serveur) : renvoi une par une, une
  *     mesure fraîche toutes les 30 s (2 créneaux sur 3 pour le retard), toutes les 60 s au-delà de 10 en retard.
  *     "status" donne le temps de rattrapage estimé.
@@ -1020,6 +1021,7 @@ char messageRefus[128] = "";         // explication du serveur pour le dernier r
 // Envoi par lots (voir envoyerLot)
 size_t lotOctets = LOT_OCTETS_MAX;   // taille visée du prochain lot (réduite après un manque de mémoire ou un échec)
 uint8_t lotsReussisDeSuite = 0;
+uint8_t lotsFluxRates = 0;           // envois de lots ratés de suite sur le corps de la requête (flux) : trois, et lots arrêtés
 uint8_t lotsRefusesDeSuite = 0;
 volatile bool lotsArretes = false;   // le serveur refuse les lots : renvoi une par une (comme avant) jusqu'au redémarrage
 volatile uint32_t unParUnRestant = 0;  // après un lot refusé : ses mesures repartent une par une (la fautive est écartée)
@@ -2896,7 +2898,9 @@ void reglerHeureDepuisServeur(JsonVariant v) {
 }
 
 // Un POST ; la réponse du serveur décide de la suite
-ResultatPush posterAuServeur(const String &payload) {
+// payload : le JSON complet (un envoi seul). flux / tailleFlux : un lot fabriqué PENDANT l'envoi (FluxLot) : HTTPClient
+// établit d'abord la connexion HTTPS, puis lit le flux ; payload est alors ignoré.
+ResultatPush posterAuServeur(const String &payload, Stream *flux = nullptr, size_t tailleFlux = 0) {
   // Le serveur compte 10 s entre le début de deux requêtes : on note l'heure AVANT l'envoi
   // (avant, elle était notée après la réponse : la durée du POST s'ajoutait à chaque créneau).
   tDernierPush = millis();
@@ -2938,13 +2942,14 @@ ResultatPush posterAuServeur(const String &payload) {
     http.addHeader("Content-Type", "application/json");
     http.addHeader("X-Group-Key", lireCle());
 
-    if (payload.length() > 600) LOG("Envoi d'un lot : %.300s... (%u octets)\n", payload.c_str(), (unsigned)payload.length());
+    if (flux) LOG("Envoi d'un lot : %u octets (fabriqués pendant l'envoi)\n", (unsigned)tailleFlux);
+    else if (payload.length() > 600) LOG("Envoi d'un lot : %.300s... (%u octets)\n", payload.c_str(), (unsigned)payload.length());
     else LOG("Envoi : %s\n", payload.c_str());
     // Envoie la requête. code = code HTTP du serveur (200 = OK, 401 = clé refusée...) ou valeur négative si le réseau a échoué.
 #if AIRCARTO_HTTPS
     clientAircarto.tOuverture = 0;
 #endif
-    code = http.POST(payload);
+    code = flux ? http.sendRequest("POST", flux, tailleFlux) : http.POST(payload);
 #if AIRCARTO_HTTPS
     // Le serveur compte ses 10 s à l'ARRIVÉE de la requête, c.-à-d. à la fin de la poignée de main HTTPS, dont la
     // durée varie (0,5 à 3 s). Comptées depuis le début, deux requêtes pouvaient arriver à moins de 10 s d'écart
@@ -2964,6 +2969,15 @@ ResultatPush posterAuServeur(const String &payload) {
     char err[96] = "";
     clientAircarto.lastError(err, sizeof(err));
     LOG("Échec de l'envoi : %s%s%s\n", HTTPClient::errorToString(code).c_str(), err[0] ? " | dernière erreur TLS : " : "", err);
+    // Poignée de main HTTPS sans assez de mémoire (« BIGNUM - Memory allocation failed », « Allocation of memory
+    // failed »…) : ni le Wi-Fi ni le serveur ne sont en cause. Traité comme un report faute de mémoire : pas de compte
+    // d'échecs (qui finirait par relancer le Wi-Fi pour rien), et un lot trop gros apprend son plafond (envoyerLot).
+    if (strstr(err, "lloc") != nullptr) {
+      nbReportsMemoire++;
+      reportMemoire = true;
+      etatEnvoi = 2;
+      return PUSH_REPORTE;
+    }
     echecsPush++; etatEnvoi = 2;
     // Le Wi-Fi se dit connecté mais rien ne passe (bail DHCP perdu, borne qui a changé de clé…) : gererWiFi ne le
     // voit pas (WiFi.status() reste « connecté »). Après quelques échecs de suite, on refait la connexion.
@@ -3287,74 +3301,164 @@ static void reduireLot() {
   lotsReussisDeSuite = 0;
 }
 
+// Plan d'un lot, rempli par envoyerLot avant l'envoi et relu pendant l'envoi : pour chaque mesure lue en flash, son âge au
+// moment de la planification, ou LOT_ECARTEE si elle est écartée (abîmée, impossible à dater). Les âges sont figés : le
+// JSON fabriqué pendant l'envoi a ainsi exactement la taille annoncée (Content-Length), à l'octet près.
+static const uint32_t LOT_ECARTEE = 0xFFFFFFFFUL;
+static uint32_t planLot[LOT_LECTURES_MAX];
+static char tamponLot[520];   // le point en cours de fabrication (~300 octets), pas le lot entier
+
+// Début du JSON d'un lot (avant la liste des points)
+static String enteteLot() {
+  String e = "{\"device_id\":\"";
+  e += deviceId;
+  e += "\",\"points\":[";
+  return e;
+}
+
+// Un lot est fabriqué AU FUR ET À MESURE de son envoi : HTTPClient établit d'abord la connexion HTTPS (la poignée de
+// main demande beaucoup de mémoire, rendue ensuite), puis lit ce flux par morceaux de ~1,4 Ko. Le lot (jusqu'à 13 Ko)
+// n'est donc jamais en mémoire en entier : seul le point en cours l'est (tamponLot). Les mesures sont relues en flash
+// dans le même ordre qu'à la planification (planLot).
+class FluxLot : public Stream {
+ public:
+  FluxLot(const String &e, uint32_t maintenant, uint16_t nPlan, const Releve *fraiche, uint32_t ageFraiche, size_t total)
+      : entete(e), maintenant(maintenant), nPlan(nPlan), fraiche(fraiche), ageFraiche(ageFraiche), total(total) {}
+  void fermer() { lect.fermer(); }                       // avant toute suppression de segment (validerLot)
+  bool incoherent() const { return erreur || emis != total; }   // vrai : le JSON n'avait pas la taille annoncée
+  size_t write(uint8_t) override { return 0; }
+  size_t write(const uint8_t*, size_t) override { return 0; }
+  int available() override { return erreur ? -1 : (int)(total - emis); }
+  int read() override {
+    if (!remplir()) return -1;
+    emis++;
+    return (uint8_t)tamponLot[pos++];
+  }
+  int peek() override { return remplir() ? (uint8_t)tamponLot[pos] : -1; }
+
+ private:
+  enum Phase : uint8_t { ENTETE, POINTS, FRAICHE, QUEUE, FIN };
+  String entete;
+  uint32_t maintenant;
+  uint16_t nPlan;
+  const Releve *fraiche;
+  uint32_t ageFraiche;
+  size_t total, emis = 0, pos = 0, len = 0;
+  uint16_t indexPlan = 0;
+  Phase phase = ENTETE;
+  bool dejaUnPoint = false, erreur = false;
+  LecteurLot lect;
+  JsonDocument point;
+
+  // Un point dans tamponLot (précédé d'une virgule s'il n'est pas le premier)
+  void ecrirePoint(const Releve &m, uint32_t age) {
+    pointDuLot(point, m, maintenant - age, age);
+    size_t n = serializeJson(point, tamponLot + 1, sizeof(tamponLot) - 1);
+    point.clear();
+    if (n == 0 || n >= sizeof(tamponLot) - 1) { erreur = true; return; }
+    if (dejaUnPoint) {
+      tamponLot[0] = ',';
+      len = n + 1;
+    } else {
+      memmove(tamponLot, tamponLot + 1, n);
+      len = n;
+    }
+    dejaUnPoint = true;
+  }
+  // Prépare le morceau suivant (false : tout est parti, ou erreur)
+  bool remplir() {
+    while (pos >= len) {
+      if (erreur || phase == FIN) return false;
+      pos = len = 0;
+      switch (phase) {
+        case ENTETE:
+          len = snprintf(tamponLot, sizeof(tamponLot), "%s", entete.c_str());
+          phase = POINTS;
+          break;
+        case POINTS: {
+          if (indexPlan >= nPlan) { phase = FRAICHE; break; }
+          Releve m;
+          bool valide = false;
+          if (!lect.suivante(m, valide)) { erreur = true; break; }
+          uint32_t age = planLot[indexPlan++];
+          if (age == LOT_ECARTEE) break;                  // écartée à la planification : rien à envoyer
+          if (!valide) { erreur = true; break; }          // (n'arrive pas : elle était valide à la planification)
+          ecrirePoint(m, age);
+          esp_task_wdt_reset();
+          break;
+        }
+        case FRAICHE:
+          if (fraiche) ecrirePoint(*fraiche, ageFraiche);
+          phase = QUEUE;
+          break;
+        case QUEUE:
+          len = snprintf(tamponLot, sizeof(tamponLot), "]}");
+          phase = FIN;
+          break;
+        default:
+          break;
+      }
+    }
+    return true;
+  }
+};
+
 // Envoie un LOT : les plus anciennes mesures stockées (binaire), puis la mesure fraîche s'il y en a une, en un seul
 // POST : {"device_id":"…","points":[{"ts":…,…},…]}. Les mesures stockées ne sont retirées de la flash qu'une fois le
 // lot accepté. Le serveur refuse tout le lot si une seule mesure est invalide (400, « Mesure n°k ») : les mesures de
 // ce lot repartent alors une par une (comme avant), la fautive est écartée, puis les lots reprennent.
+// Le lot est PLANIFIÉ d'abord (quelles mesures, quelle taille exacte : rien n'est gardé en mémoire que leurs âges), puis
+// fabriqué pendant l'envoi (FluxLot), une fois la connexion HTTPS établie.
 // Résultat : celui du POST, ou PUSH_INVALIDE si rien n'est parti (aucune mesure stockée envoyable : la fraîche part
 // alors seule, par le chemin habituel).
 ResultatPush envoyerLot(const Releve *fraiche) {
   uint32_t maintenant = (uint32_t)time(nullptr);
-  // Taille du lot : celle visée, réduite (par quarts) tant que la connexion HTTPS n'aurait plus assez de mémoire à côté
   size_t budget = lotOctets;
-#if AIRCARTO_HTTPS
-  while (budget > LOT_OCTETS_MIN && !memoireTlsOK((uint32_t)budget + 256)) budget = max(LOT_OCTETS_MIN, budget * 3 / 4);
-#endif
-  String payload;
-  if (!payload.reserve(budget + 64)) {   // pas de bloc de mémoire assez grand : traité comme un report faute de mémoire
-    tDernierPush = millis();
-    dejaPoste = true;
-    nbReportsMemoire++;
-    reportMemoire = true;
-    reduireLot();
-    return PUSH_REPORTE;
-  }
-  payload = "{\"device_id\":\"";
-  payload += deviceId;
-  payload += "\",\"points\":[";
-
-  JsonDocument point;
-  String morceau;   // un point en JSON (avec ArduinoJson 7, serializeJson REMPLACE le texte : on ajoute ensuite au lot)
-  morceau.reserve(400);
-  // La mesure fraîche part en dernier (ordre chronologique) : sa place est gardée dès le début.
+  const String entete = enteteLot();
+  size_t octets = entete.length() + 2;   // + « ]} »
   uint32_t ageFraiche = 0;
   size_t placeFraiche = 0;
-  if (fraiche) {
-    long a = ageReleve(*fraiche);
-    ageFraiche = (a > 0) ? (uint32_t)a : 0;
-    pointDuLot(point, *fraiche, maintenant - ageFraiche, ageFraiche);
-    placeFraiche = measureJson(point) + 1;
-  }
-
-  // Les plus anciennes mesures stockées, tant qu'elles tiennent dans le lot
-  LecteurLot lect;
-  uint32_t segFin = lect.seg;   // fin du lot en flash : tout ce qui précède est envoyé ou écarté
-  size_t posFin = lect.pos;
   uint32_t lues = 0, dansLot = 0, abimees = 0, sansHeure = 0;
-  while (lues < LOT_LECTURES_MAX && lues < nbAttenteBin) {
-    Releve m;
-    bool valide = false;
-    if (!lect.suivante(m, valide)) break;
-    lues++;
-    long age = valide ? ageReleve(m) : -1;
-    if (!valide || age < 0) {   // abîmée, ou impossible à dater : écartée (sans prendre de place dans le lot)
-      if (!valide) abimees++; else sansHeure++;
+  uint16_t nPlan = 0;
+  uint32_t segFin, posFin;
+  {
+    JsonDocument point;   // libéré avant la connexion HTTPS
+    // La mesure fraîche part en dernier (ordre chronologique) : sa place est gardée dès le début.
+    if (fraiche) {
+      long a = ageReleve(*fraiche);
+      ageFraiche = (a > 0) ? (uint32_t)a : 0;
+      pointDuLot(point, *fraiche, maintenant - ageFraiche, ageFraiche);
+      placeFraiche = measureJson(point) + 1;
+    }
+    // Les plus anciennes mesures stockées, tant qu'elles tiennent dans le lot
+    LecteurLot lect;
+    segFin = lect.seg;   // fin du lot en flash : tout ce qui précède est envoyé ou écarté
+    posFin = lect.pos;
+    while (lues < LOT_LECTURES_MAX && lues < nbAttenteBin) {
+      Releve m;
+      bool valide = false;
+      if (!lect.suivante(m, valide)) break;
+      lues++;
+      long age = valide ? ageReleve(m) : -1;
+      if (!valide || age < 0) {   // abîmée, ou impossible à dater : écartée (sans prendre de place dans le lot)
+        if (!valide) abimees++; else sansHeure++;
+        planLot[nPlan++] = LOT_ECARTEE;
+        segFin = lect.seg;
+        posFin = lect.pos;
+        continue;
+      }
+      pointDuLot(point, m, maintenant - (uint32_t)age, (uint32_t)age);
+      size_t n = measureJson(point) + (dansLot > 0 ? 1 : 0);
+      if (octets + n + placeFraiche > budget) break;   // lot plein : celle-ci partira dans le suivant
+      octets += n;
+      planLot[nPlan++] = (uint32_t)age;
+      dansLot++;
       segFin = lect.seg;
       posFin = lect.pos;
-      continue;
+      esp_task_wdt_reset();
     }
-    pointDuLot(point, m, maintenant - (uint32_t)age, (uint32_t)age);
-    size_t n = measureJson(point) + (dansLot > 0 ? 1 : 0);
-    if (payload.length() + n + placeFraiche + 2 > budget) break;   // lot plein : celle-ci partira dans le suivant
-    serializeJson(point, morceau);
-    if (dansLot > 0) payload += ',';
-    payload += morceau;
-    dansLot++;
-    segFin = lect.seg;
-    posFin = lect.pos;
-    esp_task_wdt_reset();
+    lect.fermer();
   }
-  lect.fermer();
   uint32_t ecartees = abimees + sansHeure;
   // Mesures écartées : comptées (et signalées la première fois) quand elles quittent vraiment la flash
   auto compterEcartees = [abimees, sansHeure]() {
@@ -3375,21 +3479,15 @@ ResultatPush envoyerLot(const Releve *fraiche) {
     }
     return PUSH_INVALIDE;
   }
-  if (fraiche) {
-    pointDuLot(point, *fraiche, maintenant - ageFraiche, ageFraiche);   // mêmes valeurs : même taille que réservée
-    serializeJson(point, morceau);
-    payload += ',';
-    payload += morceau;
-  }
-  payload += "]}";
-  point.clear();
-  morceau = String();
+  if (fraiche) octets += placeFraiche;
 
   LOG("Lot : %u mesures stockées%s, %u octets (%u en attente)\n", (unsigned)dansLot, fraiche ? " + la fraîche" : "",
-      (unsigned)payload.length(), (unsigned)nbLignesAttente);
-  ResultatPush r = posterAuServeur(payload);
-  size_t octets = payload.length();
-  payload = String();   // mémoire rendue tout de suite
+      (unsigned)octets, (unsigned)nbLignesAttente);
+  FluxLot flux(entete, maintenant, nPlan, fraiche, ageFraiche, octets);
+  ResultatPush r = posterAuServeur(String(), &flux, octets);
+  flux.fermer();   // la lecture en flash est finie : les segments peuvent être supprimés (validerLot)
+  if (flux.incoherent() && r != PUSH_REESSAYER && r != PUSH_REPORTE)
+    Console.printf("Lot : le JSON fabriqué n'avait pas la taille annoncée (%u octets) : envoi à surveiller.\n", (unsigned)octets);
   switch (r) {
     case PUSH_OK:
       compterEcartees();
@@ -3399,6 +3497,7 @@ ResultatPush envoyerLot(const Releve *fraiche) {
       dernierLot = (uint16_t)dansLot;
       dernierLotOctets = octets;
       lotsRefusesDeSuite = 0;
+      lotsFluxRates = 0;
       if (++lotsReussisDeSuite >= LOT_SUCCES_AVANT_HAUSSE && lotOctets < LOT_OCTETS_MAX) {
         lotOctets = min(LOT_OCTETS_MAX, lotOctets * 2);
         lotsReussisDeSuite = 0;
@@ -3427,6 +3526,15 @@ ResultatPush envoyerLot(const Releve *fraiche) {
       // Deux échecs de suite (ou plus) : le lot est peut-être trop long à faire passer (Wi-Fi faible), plus petit au
       // prochain essai. Un échec isolé (coupure passagère) ne change rien.
       if (echecsPush >= 2) reduireLot();
+      // Le corps de la requête lui-même n'est pas passé (flux plus court que prévu, écriture ou lecture du corps en
+      // échec : -3 / -10 / -11 de HTTPClient) : trois fois de suite, l'envoi en flux ne marche pas sur cette carte.
+      // Retour au renvoi une mesure à la fois (comme avant les lots) jusqu'au redémarrage : rien n'est perdu.
+      if (flux.incoherent() || dernierCodeHttp == -3 || dernierCodeHttp == -10 || dernierCodeHttp == -11) {
+        if (++lotsFluxRates >= 3) {
+          lotsArretes = true;
+          Console.printf("Envoi d'un lot impossible (code %d) : renvoi une par une jusqu'au prochain démarrage.\n", dernierCodeHttp);
+        }
+      }
       break;
     default:
       break;
@@ -6256,15 +6364,22 @@ void afficherStatus() {
   if (nbAttenteTexte > 0) Console.printf(" | ancien format : %u", (unsigned)nbAttenteTexte);
   if (nbLignesAttente > 0 && reseauOK()) {
     float parS;
+    float parLot = 0;
     if (lotsUtilisables()) {
-      // par lots : ~dernierLot mesures stockées par envoi (avant le premier lot : estimé, ~290 octets par mesure)
-      float parLot = dernierLot > 0 ? (float)dernierLot : (float)lotOctets / 290.0f - 1.0f;
+      // Par lots : mesures stockées par envoi. Mesuré sur le dernier lot ; avant le premier : la taille visée divisée par
+      // la taille d'un point (~280 octets), moins la place de la mesure fraîche du même envoi.
+      parLot = dernierLot > 0 ? (float)dernierLot : max(1.0f, ((float)lotOctets - 100.0f) / 280.0f - 1.0f);
       parS = parLot * 1000.0f / ecartCourantMs();
     } else {
       // une par une : créneaux libres pour le retard = 1 envoi / écart, moins les mesures fraîches (1 / période)
       parS = 1000.0f / ecartCourantMs() - 1000.0f / periodeMesureMs();
     }
-    if (parS > 0) Console.printf(" | rattrapé dans ~%u min", (unsigned)(nbLignesAttente / parS / 60.0f + 0.99f));
+    if (parS > 0) {
+      unsigned minutes = (unsigned)(nbLignesAttente / parS / 60.0f + 0.99f);
+      if (parLot > 0) Console.printf(" | rattrapé dans ~%u min (~%u envois de ~%u mesures, estimation)", minutes,
+                                     (unsigned)(nbLignesAttente / parLot + 0.99f), (unsigned)(parLot + 0.5f));
+      else Console.printf(" | rattrapé dans ~%u min (une mesure par envoi, estimation)", minutes);
+    }
   }
   Console.println();
   // Envoi par lots : état, et ce que les lots ont déjà renvoyé depuis le démarrage
