@@ -1563,6 +1563,21 @@ bool essayableSansScan(uint8_t i) {
 
 bool eapEnPause(uint8_t i);   // (plus bas : réseau entreprise en pause après des refus)
 
+// Nom lisible de la sécurité vue au scan (pour expliquer pourquoi un réseau enregistré est ignoré).
+static const char* nomSecuriteScan(wifi_auth_mode_t m) {
+  switch (m) {
+    case WIFI_AUTH_OPEN:            return "ouvert";
+    case WIFI_AUTH_WEP:             return "WEP";
+    case WIFI_AUTH_WPA_PSK:         return "WPA";
+    case WIFI_AUTH_WPA2_PSK:        return "WPA2 mot de passe";
+    case WIFI_AUTH_WPA_WPA2_PSK:    return "WPA/WPA2 mot de passe";
+    case WIFI_AUTH_WPA2_ENTERPRISE: return "WPA2 Entreprise";
+    case WIFI_AUTH_WPA3_PSK:        return "WPA3 mot de passe";
+    case WIFI_AUTH_WPA2_WPA3_PSK:   return "WPA2/WPA3 mot de passe";
+    default:                        return "autre";
+  }
+}
+
 // Range les réseaux connus visibles du plus fort au plus faible. n < 0 : le scan a échoué.
 void preparerCandidats(int n) {
   nbCandidats = 0;
@@ -1578,7 +1593,12 @@ void preparerCandidats(int n) {
   }
   int32_t force[NB_WIFI_MAX];
   for (uint8_t i = 0; i < nbReseaux; i++) {
-    if (estEntreprise(i) && eapEnPause(i)) continue;   // refusé récemment : on n'insiste pas
+    const bool parler = wifiInteractif || verbose;   // pourquoi un réseau enregistré n'est pas essayé
+    if (estEntreprise(i) && eapEnPause(i)) {   // refusé récemment : on n'insiste pas
+      if (parler) Console.printf("Wi-Fi : « %s » mis de côté : refusé il y a moins de %lu min (« wifi connect » réessaie tout de suite).\n",
+                                 nomAffichable(reseaux[i].ssid).c_str(), WIFI_BLOCAGE_EAP_MS / 60000UL);
+      continue;
+    }
     if (essaiSansCert && !estEntreprise(i)) continue;   // test du certificat : seulement les réseaux entreprise
     // Point d'accès le plus fort de ce nom, avec la bonne sécurité. Les fiches du scan sont lues sur place (ce que
     // renvoient WiFi.SSID(j), RSSI(j)...) : sans fabriquer une String pour chaque nom vu, à chaque réseau connu.
@@ -1589,7 +1609,23 @@ void preparerCandidats(int n) {
           (meilleurAp == nullptr || ap->rssi > meilleurAp->rssi))
         meilleurAp = ap;
     }
-    if (meilleurAp == nullptr) continue;
+    if (meilleurAp == nullptr) {
+      if (parler) {
+        // Vu sous le même nom mais avec une autre sécurité (faux point d'accès ?) ou pas vu du tout ?
+        const wifi_ap_record_t* autre = nullptr;
+        for (int j = 0; j < n && autre == nullptr; j++) {
+          const wifi_ap_record_t* ap = (const wifi_ap_record_t*)WiFi.getScanInfoByIndex(j);
+          if (ap != nullptr && reseaux[i].ssid == (const char*)ap->ssid) autre = ap;
+        }
+        if (autre != nullptr)
+          Console.printf("Wi-Fi : « %s » vu mais en « %s » au lieu de « %s » : ignoré par sécurité.\n", nomAffichable(reseaux[i].ssid).c_str(),
+                         nomSecuriteScan(autre->authmode), estEntreprise(i) ? "WPA2 Entreprise" : reseaux[i].mdp.length() ? "mot de passe" : "ouvert");
+        else if (estEntreprise(i))
+          Console.printf("Wi-Fi : « %s » non vu au scan (trop loin d'une borne ?) : un réseau entreprise n'est jamais essayé sans l'avoir vu.\n",
+                         nomAffichable(reseaux[i].ssid).c_str());
+      }
+      continue;
+    }
     int32_t meilleur = meilleurAp->rssi;
     if ((int8_t)i == dernierReseau) meilleur += 5;  // petit bonus : à force égale, on garde ses habitudes
     // insertion triée (du plus fort au plus faible)
