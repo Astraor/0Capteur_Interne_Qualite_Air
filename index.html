@@ -681,6 +681,8 @@
   .ref-etat a { color: inherit; }
   .ref-etat.erreur { color: var(--encre); }
   .lg-val i.ref { background: transparent !important; border: 2px dashed var(--c); }
+  .lg-val i.exp { background: transparent !important; border: 2px dotted var(--c); border-radius: 2px; }   /* modèle expérimental */
+  .exp-apprentissage { display: block; margin-top: 2px; }
 
   /* Calendrier « Dates précises » : blanc = des mesures existent ce jour-là, noir = aucune mesure (jour non sélectionnable) */
   .cal {
@@ -1762,8 +1764,15 @@
             <span class="interrupteur" aria-hidden="true"></span>
             <span data-i18n="pic.interrupteur">Masquer les pics locaux</span>
           </label>
+          <!-- Modèle de calibrage expérimental (classes de taille du NextPM) : voir « Modèle expérimental » dans le script -->
+          <label class="option" id="option-exp" hidden>
+            <input type="checkbox" id="modele-exp">
+            <span class="interrupteur" aria-hidden="true"></span>
+            <span data-i18n="exp.interrupteur">Modèle expérimental</span>
+          </label>
           <p class="ref-etat" id="ref-etat" aria-live="polite"></p>
           <p class="ref-etat" id="cal-etat"></p>
+          <p class="ref-etat" id="exp-etat" hidden></p>
         </div>
       </div>
       <div class="zone-graphe">
@@ -1987,9 +1996,9 @@
 <!-- Traductions : un fichier par langue, puis le moteur. L'ordre compte (voir js/i18n.js).
      ?v=… : à changer à chaque modification de ces fichiers, sinon le navigateur peut garder l'ancienne version en cache
      (la page affichait alors les noms des clés, « pied.devise »…). -->
-<script src="lang/fr.js?v=20261202d"></script>
-<script src="lang/en.js?v=20261202d"></script>
-<script src="lang/ja.js?v=20261202d"></script>
+<script src="lang/fr.js?v=20261202e"></script>
+<script src="lang/en.js?v=20261202e"></script>
+<script src="lang/ja.js?v=20261202e"></script>
 <script src="js/i18n.js?v=20261124b"></script>
 <!-- Logo LED de la carte : onglet animé, écran d'entrée, introduction, chargement, pied de page (initLogosLed) -->
 <script src="js/logo-led.js?v=20261129a"></script>
@@ -2589,11 +2598,13 @@ function lirePoints(points, periode, maintenant, freq) {
     const v = {};
     let utile = false;
     noms.forEach(k => { if (plausible(k, p[k])) { v[k] = corrigerMesure(k, p[k], p); utile = true; } });
-    if (utile) lus.push({ t, v, d: p.device_id || "", r: h.age !== null && h.age > SEUIL_REJOUE_S });
+    if (utile) lus.push(Object.assign({ t, v, d: p.device_id || "", r: h.age !== null && h.age > SEUIL_REJOUE_S }, donneesBrutes(p)));
   });
   if (lus.length === 0) return null;
   lus.sort((a, b) => a.t - b.t);
   const uniques = sansDoublons(lus);
+  completerClasses(uniques);
+  appliquerEnrichi(uniques);
   return { lus: uniques, rejouees: dureeRejouee(uniques), sansAge };
 }
 
@@ -3087,8 +3098,8 @@ function ecrireLecture(chart, idx) {
   affiches.forEach(d => {
     const v = d.data[idx];
     const item = el("div", "lg-val");
-    const pastille = el("i", d.ref ? "ref" : "");
-    if (d.ref) pastille.style.setProperty("--c", d.borderColor);
+    const pastille = el("i", d.ref ? "ref" : d.exp ? "exp" : "");
+    if (d.ref || d.exp) pastille.style.setProperty("--c", d.borderColor);
     else pastille.style.background = d.borderColor;
     item.append(pastille, el("span", "lg-nom", d.label));
     if (v == null) {
@@ -3805,7 +3816,149 @@ function corrigerMesure(champ, x, p) {
   return Math.max(0, m.a + m.b * xs + (m.c || 0) * (h - h0));
 }
 const correctionAppliquee = () => !!(correctionVoulue && calibrage && calibrage.mesures
-  && Object.values(calibrage.mesures).some(m => m && m.applique));
+  && Object.values(calibrage.mesures).some(m => m && (m.applique || (m.experimental && m.experimental.applique))));
+
+// ---------- Modèle expérimental (calibrage enrichi par les classes de taille du NextPM) ----------
+// Le script de calibrage (calibrage-calcul.mjs, « 8. ») ajuste aussi, à chaque recalcul, un modèle qui tient compte de
+// la taille des particules : y = a + b·x + c·(h − h0) + d·x·(f − f0) + e·(T − T0), f = part des particules < 1 µm
+// (classes x_n… de la carte, une mesure par minute : chaque mesure prend la part de la plus proche, à 2 min au plus),
+// T = température du NextPM. Interrupteur « Modèle expérimental » : un trait pointillé par mesure montre ce que donnerait
+// ce modèle si on lui faisait confiance. Sur la colocalisation, chaque tranche (jour, ou 4 h au début) est prédite avec
+// les coefficients ajustés SANS elle : une vraie prédiction, qui montre les progrès du modèle jour après jour. Ailleurs :
+// les coefficients complets. Quand le modèle a fait ses preuves (« applique »), il devient la correction des mesures
+// qui ont des classes (les autres gardent la correction simple). La carte garde la correction simple.
+let modeleExpVoulu = lireMemoire("modele-exp") === true;
+const CHAMPS_CLASSES = ["x_n03_05", "x_n05_1", "x_n1_25", "x_n25_5", "x_n5_10"];
+const CLASSES_PROCHE_MS = 2 * 60000;
+const nombreOuNaN = v => (v === null || v === undefined || v === "" ? NaN : Number(v));
+// Part des particules de moins de 1 µm (en nombre), d'après les 5 classes de taille du point ; NaN sans classes.
+function partFines(p) {
+  const c = CHAMPS_CLASSES.map(k => nombreOuNaN(p[k]));
+  if (!c.every(v => Number.isFinite(v) && v >= 0)) return NaN;
+  const total = c.reduce((s, v) => s + v, 0);
+  return total > 0 ? (c[0] + c[1]) / total : NaN;
+}
+// Ce que le modèle enrichi utilise : particules BRUTES (avant correction), humidité et température du NextPM, part de fines.
+function donneesBrutes(p) {
+  const b = {};
+  CHAMPS_PIC.forEach(k => { if (plausible(k, p[k])) b[k] = Number(p[k]); });
+  return { b, h: nombreOuNaN(p.x_hum_pm), T: nombreOuNaN(p.x_temp_pm), f: partFines(p) };
+}
+// Une mesure sur six porte les classes : les autres prennent la part de fines de la plus proche (2 min au plus).
+function completerClasses(lus) {
+  const avec = [];
+  lus.forEach((l, i) => { if (Number.isFinite(l.f)) avec.push(i); });
+  if (!avec.length) return;
+  let j = 0;
+  lus.forEach(l => {
+    if (Number.isFinite(l.f)) return;
+    while (j + 1 < avec.length && lus[avec[j + 1]].t <= l.t) j++;
+    let meilleur = null;
+    [avec[j], avec[j + 1]].forEach(k => {
+      if (k === undefined) return;
+      const ecart = Math.abs(lus[k].t - l.t);
+      if (ecart <= CLASSES_PROCHE_MS && (!meilleur || ecart < meilleur.ecart)) meilleur = { ecart, f: lus[k].f };
+    });
+    if (meilleur) l.f = meilleur.f;
+  });
+}
+// Même formule que le script de calibrage (predireEnrichi) : une variable absente prend sa valeur de référence.
+function corrigerEnrichi(c, x, h, f, T) {
+  const hh = Number.isFinite(h) ? h : c.h0, ff = Number.isFinite(f) ? f : c.f0, TT = Number.isFinite(T) ? T : c.T0;
+  return Math.max(0, c.a + c.b * x + c.c * (hh - c.h0) + c.d * x * (ff - c.f0) + c.e * (TT - c.T0));
+}
+const coefsEnrichiOk = c => !!c && ["a", "b", "c", "d", "e", "h0", "f0", "T0"].every(k => estNombre(c[k]));
+function experimentalDe(champ, p) {
+  if (!calibrage || !calibrage.mesures) return null;
+  const m = calibrage.mesures[champ];
+  if (!m || !m.experimental || !coefsEnrichiOk(m.experimental.coef)) return null;
+  if (calibrage.capteur && p && p.d && String(p.d).replace(/[^0-9a-f]/gi, "").toUpperCase() !== calibrage.capteur) return null;
+  return m.experimental;
+}
+// Modèle enrichi APPLIQUÉ (il a fait ses preuves) : il remplace la correction simple des mesures qui ont des classes.
+function appliquerEnrichi(lus) {
+  if (!correctionVoulue) return;
+  CHAMPS_PIC.forEach(k => {
+    for (const l of lus) {
+      if (l.b[k] === undefined || !Number.isFinite(l.f)) continue;
+      const x = experimentalDe(k, l);
+      if (!x || !x.applique || !coefsEnrichiOk(x.applique_coef)) return;
+      l.v[k] = corrigerEnrichi(x.applique_coef, l.b[k], l.h, l.f, l.T);
+    }
+  });
+}
+// Coefficients du trait expérimental à l'instant t : ceux ajustés sans la tranche qui contient t, sinon les complets.
+function coefExperimental(x, t) {
+  if (!x._tranches) {
+    Object.defineProperty(x, "_tranches", { value: (x.par_tranche || [])
+      .map(c => ({ debut: Date.parse(c.debut), fin: Date.parse(c.fin), c }))
+      .filter(c => Number.isFinite(c.debut) && Number.isFinite(c.fin) && coefsEnrichiOk(c.c)) });
+  }
+  const tr = x._tranches.find(c => t >= c.debut && t < c.fin);
+  return tr ? tr.c : x.coef;
+}
+// Prédictions du trait expérimental (l.e), seulement pour les mesures qui ont des classes (sinon rien n'est montré)
+function predireExperimental(lus) {
+  for (const l of lus) {
+    l.e = {};
+    if (!Number.isFinite(l.f)) continue;
+    CHAMPS_PIC.forEach(k => {
+      const x = l.b[k] !== undefined ? experimentalDe(k, l) : null;
+      if (x) l.e[k] = corrigerEnrichi(coefExperimental(x, l.t), l.b[k], l.h, l.f, l.T);
+    });
+  }
+}
+const experimentalDisponible = () => !!(calibrage && calibrage.mesures && CHAMPS_PIC.some(k => experimentalDe(k, null)));
+function majOptionExp() {
+  const option = document.getElementById("option-exp");
+  const caseE = document.getElementById("modele-exp");
+  if (!option || !caseE) return;
+  option.hidden = !experimentalDisponible();
+  caseE.checked = modeleExpVoulu;
+}
+// Ligne d'état du modèle expérimental (PM2.5, ou la première taille disponible) et sa courbe d'apprentissage
+function texteExperimental() {
+  const champ = ["pm25", "pm10", "pm1"].find(k => experimentalDe(k, null));
+  if (!champ) return null;
+  const x = experimentalDe(champ, null), nom = nomChamp(champ);
+  const morceaux = [trad("exp.etat", { nom, j: x.jours, h: x.heures })];
+  if (estNombre(x.gain_brut_pct)) {
+    morceaux.push(trad(x.gain_brut_pct >= 0 ? "exp.gain_brut" : "exp.perte_brut", { g: Math.abs(x.gain_brut_pct) }));
+    if (estNombre(x.gain_actuel_pct)) morceaux.push(trad(x.gain_actuel_pct >= 0 ? "exp.gain_actuel" : "exp.perte_actuel", { g: Math.abs(x.gain_actuel_pct) }));
+  }
+  morceaux.push(x.applique ? trad("exp.applique") : trad("exp.non_applique", { raison: x.raison || "" }));
+  const sep = I18N.langue() === "ja" ? "" : " ";
+  const apprentissage = (x.apprentissage || []).slice(-6)
+    .filter(a => estNombre(a.gain_brut_pct))
+    .map(a => trad("exp.jour", { date: I18N.date(Date.parse(a.jour + "T12:00:00Z"), { day: "numeric", month: "short" }),
+                                  g: (a.gain_brut_pct >= 0 ? "−" : "+") + Math.abs(a.gain_brut_pct) }));
+  const liste = apprentissage.join(I18N.langue() === "ja" ? "、" : ", ");
+  return { texte: morceaux.join(sep), apprentissage: apprentissage.length ? trad("exp.apprentissage", { nom, liste }) : "" };
+}
+
+// Écart moyen relatif entre le capteur (valeur de chaque mesure, l => nombre) et la station, sur la période affichée :
+// Σ|capteur − station| / Σ station, par intervalle de la station (quart d'heure ou heure), pics locaux exclus.
+function ecartStation(lus, d, champ, valeur) {
+  const pts = d && d.series && d.series[champ];
+  if (!pts || !pts.length) return null;
+  const cases = new Map();
+  for (const l of lus) {
+    if (estPic(l, champ)) continue;
+    const v = valeur(l);
+    if (!estNombre(v)) continue;
+    const k = Math.floor(l.t / d.res) * d.res;
+    const c = cases.get(k) || { s: 0, n: 0 };
+    c.s += v; c.n++;
+    cases.set(k, c);
+  }
+  let ecart = 0, somme = 0, n = 0;
+  for (const p of pts) {
+    const c = cases.get(p.t);
+    if (!c || c.n < 3) continue;
+    ecart += Math.abs(c.s / c.n - p.v); somme += p.v; n++;
+  }
+  return n >= 4 && somme > 0 ? 100 * ecart / somme : null;
+}
 
 // Relit les mesures déjà reçues (sans requête) : après un changement de calibrage ou de l'interrupteur.
 function relireMesures() {
@@ -3827,6 +3980,7 @@ async function chargerCalibrage() {
   const avant = JSON.stringify(calibrage && calibrage.mesures);
   calibrage = (lu && lu.format === 1) ? lu : null;
   majOptionCorrection();
+  majOptionExp();
   if (JSON.stringify(calibrage && calibrage.mesures) !== avant) relireMesures();
   else ecrireEtatRef();
 }
@@ -3947,12 +4101,35 @@ function ecrireEtatRef() {
           ligneRef.append(sep + trad("ref.derniere", { heure: I18N.date(fin, { hour: "2-digit", minute: "2-digit" }) }));
         }
         if (cache && !refsAffichees) ligneRef.append(sep + trad("ref.vide"));
+        // Écart moyen capteur / station sur la période (valeurs affichées), et celui du modèle expérimental
+        if (cache && refsAffichees) {
+          const ordre = CHAMPS_PIC.slice().sort((a, b) => ["pm25", "pm10", "pm1"].indexOf(a) - ["pm25", "pm10", "pm1"].indexOf(b));
+          const liste = valeur => ordre.map(k => ({ k, e: ecartStation(cache.lus, refDonnees, k, l => valeur(l, k)) }))
+            .filter(x => x.e !== null).map(x => nomChamp(x.k) + " " + nb(x.e, 0) + (I18N.langue() === "fr" ? "\u00a0%" : "%"))
+            .join(I18N.langue() === "ja" ? "、" : ", ");
+          const capteur = liste((l, k) => l.v[k]);
+          if (capteur) ligneRef.append(sep + trad("ref.ecart", { liste: capteur }));
+          if (modeleExpVoulu && experimentalDisponible() && cache.expLus === cache.lus) {
+            const exp = liste((l, k) => (l.e ? l.e[k] : undefined));
+            if (exp) ligneRef.append(sep + trad("ref.ecart_exp", { liste: exp }));
+          }
+        }
       }
     }
   }
   const ligneCal = document.getElementById("cal-etat");
   if (!ligneCal) return;
   ligneCal.textContent = texteCalibrage();
+  const ligneExp = document.getElementById("exp-etat");
+  if (ligneExp) {
+    const t = modeleExpVoulu ? texteExperimental() : null;
+    ligneExp.hidden = !t;
+    ligneExp.replaceChildren();
+    if (t) {
+      ligneExp.append(t.texte);
+      if (t.apprentissage) ligneExp.append(el("span", "exp-apprentissage", t.apprentissage));
+    }
+  }
 }
 
 function texteCalibrage() {
@@ -4009,12 +4186,23 @@ function initStationRef() {
       if (cache) afficherTout();
     });
   }
+  const caseExp = document.getElementById("modele-exp");
+  if (caseExp) {
+    caseExp.checked = modeleExpVoulu;
+    caseExp.addEventListener("change", () => {
+      modeleExpVoulu = caseExp.checked;
+      ecrireMemoire("modele-exp", modeleExpVoulu);
+      if (cache) afficherTout(); else ecrireEtatRef();
+    });
+  }
   majOptionCorrection();
+  majOptionExp();
   chargerCalibrage();
 }
 
 // refs (facultatif) : courbes de la station de référence, alignées sur serie : { pm25: [valeur ou null…] } (serieRef)
-function dessiner(idCanvas, serie, champs, animer, refs) {
+// exps (facultatif) : courbes du modèle expérimental, même format
+function dessiner(idCanvas, serie, champs, animer, refs, exps) {
   if (typeof Chart === "undefined") { detruireGraphe(idCanvas); viderPuces(idCanvas); return 0; }
   // seulement les champs réellement mesurés
   const utiles = champs.filter(c => serie.some(r => r.p && estNombre(r.p[c])));
@@ -4087,11 +4275,38 @@ function dessiner(idCanvas, serie, champs, animer, refs) {
     });
   });
 
+  // Modèle expérimental : même couleur que la mesure, en pointillés fins (points), sans remplissage
+  utiles.filter(c => exps && exps[c]).forEach(c => {
+    const couleur = CHAMPS[c].couleur;
+    jeux.push({
+      label: trad("exp.courbe", { nom: nomChamp(c) }),
+      champ: c,
+      exp: true,
+      unite: CHAMPS[c].unite,
+      decimales: CHAMPS[c].decimales,
+      data: exps[c],
+      borderColor: couleur,
+      backgroundColor: couleur,
+      borderDash: [2, 4],
+      borderCapStyle: "round",
+      fill: false,
+      borderWidth: 2,
+      tension: 0.25,
+      pointRadius: pointIsole,
+      pointHoverRadius: 4,
+      pointHoverBorderColor: "#ffffff",
+      pointHoverBorderWidth: 2,
+      pointHoverBackgroundColor: couleur,
+      yAxisID: CHAMPS[c].axe,
+      hidden: !serieVisible(c),
+    });
+  });
+
   // Mise à jour automatique (toutes les minutes) : on remplace seulement les données du graphe existant.
   // Avant, les 3 graphes étaient détruits puis reconstruits entièrement, ce qui figeait la page un instant,
   // y compris en plein défilement.
   const signature = utiles.join(",") + "|" + etroit + "|" + document.getElementById("afficher-seuils").checked + "|" + I18N.langue()
-    + "|ref:" + jeux.filter(d => d.ref).map(d => d.champ).join(",");
+    + "|ref:" + jeux.filter(d => d.ref).map(d => d.champ).join(",") + "|exp:" + jeux.filter(d => d.exp).map(d => d.champ).join(",");
   const ancien = graphes[idCanvas];
   if (ancien && !animer && ancien.__signature === signature) {
     ancien.__courtes = courtes;
@@ -4843,13 +5058,26 @@ function afficherTout() {
   sectionsDonnees().forEach(s => { s.hidden = false; });
   const refs = refActive ? serieRef(serie, enMs(moyenne), periode) : null;   // station de référence (pointillés)
   refsAffichees = refs;
+  // Modèle expérimental : prédictions de chaque mesure (une fois par lot de mesures et par calibrage), puis moyennes
+  // sur les mêmes cases que le graphe
+  let exps = null;
+  if (modeleExpVoulu && experimentalDisponible()) {
+    if (cache.expLus !== lus || cache.expCal !== calibrage) { predireExperimental(lus); cache.expLus = lus; cache.expCal = calibrage; }
+    const cases = regrouper(lus.map(l => ({ t: l.t, v: l.e || {}, pic: l.pic })), enMs(moyenne), masquerPics);
+    exps = {};
+    CHAMPS_PIC.forEach(k => {
+      const valeurs = cases.map(c => (c.p && estNombre(c.p[k]) ? c.p[k] : null));
+      if (valeurs.some(v => v !== null) && valeurs.length === serie.length) exps[k] = valeurs;
+    });
+    if (!Object.keys(exps).length) exps = null;
+  }
   [["graphe-air", ["pm1", "pm25", "pm10", "co2"]],
    ["graphe-meteo", ["temp", "hum"]]].forEach(([id, champs]) => {
     const canvas = document.getElementById(id);
     if (!canvas) return;                      // chapitre absent de la page (mis en commentaire)
     const bloc = canvas.closest(".bloc");
     bloc.hidden = false;                      // visible pendant le dessin, pour que Chart.js mesure la place
-    const n = dessiner(id, serie, champs, animer, id === "graphe-air" ? refs : null);
+    const n = dessiner(id, serie, champs, animer, id === "graphe-air" ? refs : null, id === "graphe-air" ? exps : null);
     bloc.hidden = (n === 0);                  // pas de mesure : on cache la section
   });
 
@@ -6943,10 +7171,13 @@ function versMesures(points, freq, debut, fin, maintenant) {
     const v = {};
     let utile = false;
     noms.forEach(k => { if (plausible(k, p[k])) { v[k] = corrigerMesure(k, p[k], p); utile = true; } });
-    if (utile) lus.push({ t, v, d: p.device_id || "" });
+    if (utile) lus.push(Object.assign({ t, v, d: p.device_id || "" }, donneesBrutes(p)));
   });
   lus.sort((a, b) => a.t - b.t);
-  return sansDoublons(lus);
+  const uniques = sansDoublons(lus);
+  completerClasses(uniques);
+  appliquerEnrichi(uniques);
+  return uniques;
 }
 
 // Mesures de [debut, fin] pour l'export, au pas demandé ("" = mesures brutes).

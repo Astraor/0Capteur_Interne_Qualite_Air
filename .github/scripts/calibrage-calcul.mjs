@@ -27,6 +27,14 @@
 //     (sinon elle ferait plus de mal que de bien), avec des coefficients dans des bornes physiques.
 //  7. Indicateurs : R², RMSE, biais, droite orthogonale corrigé/station et incertitude élargie relative au seuil
 //     (formule du guide européen d'équivalence GDE, reprise par la CEN/TS 17660), avant et après correction.
+//  8. MODÈLE EXPÉRIMENTAL « enrichi » (PM), calculé à chaque recalcul sur les heures où la carte envoyait les classes de
+//     taille du NextPM : y = a + b·x + c·(h − h0) + d·x·(f − f0) + e·(T − T0), f = part des particules de moins de 1 µm
+//     (en nombre), T = température interne du NextPM. Le terme x·f traduit l'erreur d'un capteur optique qui dépend de
+//     la taille des particules (fumée fine, poussière grosse). Publié pour être VU sur le site (trait « expérimental »)
+//     avec, pour chaque tranche de validation (jour, ou 4 h au début), les coefficients ajustés SANS cette tranche : la
+//     courbe affichée sur la colocalisation est donc une vraie prédiction. Courbe d'apprentissage : erreur sur le jour
+//     suivant d'un modèle appris sur les jours précédents. Appliqué seulement s'il bat le calibrage retenu (même
+//     validation, mêmes heures) d'au moins GAIN_COMPLEXITE, avec au moins JOURS_ENRICHI jours de classes.
 
 export const MINUTES_MIN = 10;        // minutes couvertes sur 15 pour qu'un quart d'heure du capteur compte
 export const QUARTS_MIN = 3;          // quarts d'heure appariés sur 4 pour qu'une heure compte
@@ -39,6 +47,8 @@ export const GAIN_MIN = 0.10;         // la correction doit réduire l'erreur va
 export const GAIN_COMPLEXITE = 0.03;  // un modèle à paramètre en plus doit faire gagner au moins 3 %
 export const W_HYGRO = 0.98;          // modèle hygroscopique seulement à pleine confiance (il ne se « replie » pas)
 export const UPTIME_MIN_S = 300;      // 5 min après un démarrage : capteurs pas encore stabilisés
+export const JOURS_ENRICHI = 3;       // jours de classes de taille avant que le modèle enrichi puisse être appliqué
+export const CLASSES = ["x_n03_05", "x_n05_1", "x_n1_25", "x_n25_5", "x_n5_10"];   // champs envoyés par la carte
 const HUBER_C = 1.345;                // réglage classique (95 % d'efficacité si les erreurs sont normales)
 const GRILLE_K = Array.from({ length: 50 }, (_, i) => +(0.02 * (i + 1)).toFixed(2));   // 0,02 … 1,00
 const H_MAX = 95;                     // humidité plafonnée (aw → 1 ferait exploser la correction)
@@ -49,6 +59,7 @@ export const SEUILS_INCERTITUDE = { pm1: 25, pm25: 25, pm10: 50, co2: 1000 };
 // Bornes physiques des coefficients (les mêmes sont vérifiées par le relais et par la carte)
 export const BORNES = {
   pm: { a: [-30, 30], b: [0.2, 5], c: [-2, 2], k: [0, 2], h0: [0, 100] },
+  enrichi: { a: [-30, 30], b: [0.2, 5], c: [-2, 2], d: [-10, 10], e: [-2, 2], h0: [0, 100], f0: [0, 1], T0: [-30, 70] },
   co2: { a: [-300, 300], b: [0.5, 2] },
 };
 
@@ -141,14 +152,30 @@ export function sec(x, h, k) {
   const aw = Math.min(Math.max(h, 0), H_MAX) / 100;
   return x / (1 + k * aw / (1 - aw));
 }
-export function predire(coef, x, h) {
+export function predire(coef, x, h, f, T) {
   if (coef.modele === "decalage") return coef.a + (coef.b ?? 1) * x;
+  if (coef.modele === "enrichi") return predireEnrichi(coef, x, h, f, T);
   const hh = Number.isFinite(h) ? h : coef.h0;
   const y = coef.a + coef.b * sec(x, hh, coef.k || 0) + (coef.c || 0) * (hh - coef.h0);
   return Math.max(0, y);
 }
 
+// Modèle enrichi (voir 8.) : une variable manquante prend sa valeur de référence (son terme vaut alors 0).
+// La même formule est codée dans le site (corrigerEnrichi, index.html) : à garder identique.
+export function predireEnrichi(coef, x, h, f, T) {
+  const hh = Number.isFinite(h) ? h : coef.h0, ff = Number.isFinite(f) ? f : coef.f0, TT = Number.isFinite(T) ? T : coef.T0;
+  return Math.max(0, coef.a + coef.b * x + coef.c * (hh - coef.h0) + coef.d * x * (ff - coef.f0) + coef.e * (TT - coef.T0));
+}
+function ajusterEnrichi(d) {
+  const h0 = moyenne(d.h), f0 = moyenne(d.f), T0 = moyenne(d.T);
+  const r = huber(d.x.map((x, i) => [1, x, d.h[i] - h0, x * (d.f[i] - f0), d.T[i] - T0]), d.y);
+  if (!r || !r.beta.every(Number.isFinite)) return null;
+  const [a, b, c, dd, e] = r.beta;
+  return { modele: "enrichi", a, b, c, d: dd, e, h0, f0, T0 };
+}
+
 function ajusterModele(modele, d) {
+  if (modele === "enrichi") return ajusterEnrichi(d);
   const h0 = moyenne(d.h);
   if (modele === "decalage") {
     const r = huber(d.x.map(() => [1]), d.y.map((v, i) => v - d.x[i]));
@@ -219,24 +246,35 @@ function tranches(d) {
 }
 
 // Validation croisée : chaque tranche est prédite par le modèle ajusté sur les autres tranches.
-function validationCroisee(modele, d, blocs) {
+// parTranche (facultatif) reçoit, pour chaque tranche, ses coefficients ajustés SANS elle (modèle enrichi).
+const champsDonnees = d => ["x", "y", "h", "f", "T"].filter(k => d[k]);
+function validationCroisee(modele, d, blocs, parTranche) {
   const pred = new Array(d.y.length).fill(NaN);
+  const cles = champsDonnees(d);
   for (const j of new Set(blocs)) {
-    const app = { x: [], y: [], h: [] }, test = [];
+    const app = Object.fromEntries(cles.map(k => [k, []])), test = [];
     blocs.forEach((dj, i) => {
       if (dj === j) test.push(i);
-      else { app.x.push(d.x[i]); app.y.push(d.y[i]); app.h.push(d.h[i]); }
+      else cles.forEach(k => app[k].push(d[k][i]));
     });
     if (app.x.length < 8) return null;
     const coef = ajusterModele(modele, app);
     if (!coef) return null;
-    test.forEach(i => { pred[i] = predire(coef, d.x[i], d.h[i]); });
+    test.forEach(i => { pred[i] = predire(coef, d.x[i], d.h[i], d.f && d.f[i], d.T && d.T[i]); });
+    if (parTranche) parTranche.push({ ...bornesTranche(j), coef });
   }
   return pred;
+}
+// Début et fin (ms) d'une tranche de validation : un jour UTC (« 2026-12-03 ») ou un bloc de BLOC_COURT_H heures.
+function bornesTranche(j) {
+  if (typeof j === "string") { const debut = Date.parse(j + "T00:00:00Z"); return { debut, fin: debut + 86400000 }; }
+  const duree = BLOC_COURT_H * 3600000;
+  return { debut: j * duree, fin: (j + 1) * duree };
 }
 
 function coefficientsPlausibles(coef) {
   if (coef.modele === "decalage") return dansBornes(coef.a, BORNES.co2.a) && dansBornes(coef.b, BORNES.co2.b);
+  if (coef.modele === "enrichi") return Object.entries(BORNES.enrichi).every(([k, b]) => dansBornes(coef[k], b));
   const B = BORNES.pm;
   return dansBornes(coef.a, B.a) && dansBornes(coef.b, B.b) && dansBornes(coef.c, B.c) && dansBornes(coef.k, B.k)
     && dansBornes(coef.h0, B.h0);
@@ -254,11 +292,19 @@ const melanger = (x, p, w) => x.map((xi, i) => xi + w * (p[i] - xi));
 // Coefficients « repliés » : y = x + w·(f(x) − x) écrit avec la même formule que f (modèles linéaires et décalage).
 function replier(coef, w) {
   if (coef.modele === "decalage") return { ...coef, a: w * coef.a, b: 1 - w + w * coef.b };
+  if (coef.modele === "enrichi") return { ...coef, a: w * coef.a, b: 1 - w + w * coef.b, c: w * coef.c, d: w * coef.d, e: w * coef.e };
   return { ...coef, a: w * coef.a, b: 1 - w + w * coef.b, c: w * (coef.c || 0) };
 }
 
-// Calibre une grandeur. d = { x: [], y: [], h: [], jour: [], t: [] } (heures appariées). Renvoie le bilan complet.
+// Calibre une grandeur. d = { x: [], y: [], h: [], f: [], T: [], jour: [], t: [] } (heures appariées). Renvoie le bilan
+// complet ; pour les particules, avec le modèle expérimental enrichi (bilan.experimental).
 export function calibrerGrandeur(champ, d) {
+  const bilan = calibrerStandard(champ, d);
+  if (champ !== "co2") bilan.experimental = calibrerEnrichi(champ, d, bilan);
+  return bilan;
+}
+
+function calibrerStandard(champ, d) {
   const co2 = champ === "co2";
   const seuil = SEUILS_INCERTITUDE[champ];
   const heures = d.y.length;
@@ -298,6 +344,8 @@ export function calibrerGrandeur(champ, d) {
   const complet = ajusterModele(choix, d);
   if (!complet) { bilan.raison = "ajustement impossible"; return bilan; }
   const w = choix === "hygroscopique" ? 1 : Number(evals[choix].w.toFixed(2));
+  // prédictions validées du modèle retenu, telles qu'appliquées (part w) : comparaison avec le modèle enrichi
+  Object.defineProperty(bilan, "_vc", { value: { pred: melanger(d.x, evals[choix].pred, w), choix }, enumerable: false });
   const coef = choix === "hygroscopique" ? complet : replier(complet, w);
   Object.assign(bilan, {
     modele: choix,
@@ -318,8 +366,89 @@ export function calibrerGrandeur(champ, d) {
   return bilan;
 }
 
+// ---------- modèle expérimental enrichi (voir 8.) ----------
+const rmse = (p, r) => (p.length ? Math.sqrt(p.reduce((s, v, i) => s + (v - r[i]) ** 2, 0) / p.length) : NaN);
+const sousEnsemble = (d, idx) => Object.fromEntries(Object.entries(d).filter(([, v]) => Array.isArray(v)).map(([k, v]) => [k, idx.map(i => v[i])]));
+const arrondiCoef = c => ({ a: arrondi(c.a, 3), b: arrondi(c.b, 4), c: arrondi(c.c, 4), d: arrondi(c.d, 4), e: arrondi(c.e, 4),
+  h0: arrondi(c.h0, 1), f0: arrondi(c.f0, 4), T0: arrondi(c.T0, 1) });
+
+function calibrerEnrichi(champ, d, standard) {
+  const idx = d.y.map((_, i) => i).filter(i => Number.isFinite(d.f && d.f[i]));
+  const s = sousEnsemble(d, idx);
+  const heures = idx.length, jours = new Set(s.jour).size;
+  const exp = { modele: "enrichi", etat: "collecte", applique: false, heures, jours, jours_min: JOURS_ENRICHI };
+  if (heures < HEURES_MIN) {
+    exp.raison = `${heures} h de mesures avec les classes de taille (il en faut ${HEURES_MIN} pour un premier essai)`;
+    return exp;
+  }
+  const blocs = tranches(s);
+  if (new Set(blocs).size < BLOCS_MIN) { exp.raison = "pas encore assez de tranches de validation"; return exp; }
+  const parTranche = [];
+  const pred = validationCroisee("enrichi", s, blocs, parTranche);
+  const complet = ajusterEnrichi(s);
+  if (!pred || !complet) { exp.raison = "ajustement impossible pour l'instant"; return exp; }
+  const seuil = SEUILS_INCERTITUDE[champ];
+  const w = poidsCorrection(s.x, s.y, pred);
+  const vc = melanger(s.x, pred, w);
+  const rmseBrut = rmse(s.x, s.y), rmseExp = rmse(vc, s.y), rmseExpComplet = rmse(pred, s.y);
+  // calibrage retenu, sur les MÊMES heures et avec la même validation (s'il existe)
+  const actuel = standard._vc ? rmse(idx.map(i => standard._vc.pred[i]), s.y) : null;
+  Object.assign(exp, {
+    etat: "apprentissage",
+    tranche: typeof blocs[0] === "string" ? "jour" : `${BLOC_COURT_H} h`,
+    coef: arrondiCoef(complet),   // confiance complète (trait expérimental hors des tranches validées)
+    par_tranche: parTranche.map(p => ({ debut: new Date(p.debut).toISOString(), fin: new Date(p.fin).toISOString(), ...arrondiCoef(p.coef) })),
+    poids: arrondi(w, 2),
+    rmse_brut: arrondi(rmseBrut, 2),
+    rmse_actuel: actuel === null ? null : arrondi(actuel, 2),
+    rmse_experimental: arrondi(rmseExpComplet, 2),          // confiance complète (ce que montre le trait)
+    rmse_experimental_pondere: arrondi(rmseExp, 2),         // part w (ce qui serait appliqué)
+    gain_brut_pct: arrondi(100 * (1 - rmseExpComplet / rmseBrut), 0),
+    gain_actuel_pct: actuel ? arrondi(100 * (1 - rmseExpComplet / actuel), 0) : null,
+    vc: indicateurs(pred, s.y, seuil),
+    apprentissage: courbeApprentissage(s, standard._vc ? standard._vc.choix : "lineaire"),
+  });
+  // Application : assez de jours, meilleur que le calibrage retenu (ou que la mesure brute s'il n'y en a pas)
+  const reference = Number.isFinite(actuel) && standard.applique ? actuel : rmseBrut;
+  const coefApplique = replier(complet, Number(w.toFixed(2)));
+  if (jours < JOURS_ENRICHI) exp.raison = `${jours} jour(s) de classes sur ${JOURS_ENRICHI} avant de pouvoir l'appliquer`;
+  else if (!coefficientsPlausibles(complet)) exp.raison = "coefficients hors des bornes physiques";
+  else if (!(w > 0) || rmseBrut <= 0 || 1 - rmseExp / rmseBrut < GAIN_MIN) exp.raison = "pas assez meilleur que la mesure brute";
+  else if (rmseExp > reference * (1 - GAIN_COMPLEXITE)) exp.raison = "pas encore meilleur que le calibrage actuel";
+  else { exp.applique = true; exp.etat = "applique"; exp.applique_coef = arrondiCoef(coefApplique); }
+  return exp;
+}
+
+// Courbe d'apprentissage : pour chaque jour (sauf le premier), erreur sur CE jour d'un modèle appris sur les jours
+// précédents seulement (comme le jour suivant de la vraie vie). Comparé à la mesure brute et au modèle du calibrage.
+function courbeApprentissage(s, modeleActuel) {
+  const jours = [...new Set(s.jour)].sort();
+  const sortie = [];
+  for (let k = 1; k < jours.length; k++) {
+    const avant = s.jour.map((j, i) => (j < jours[k] ? i : -1)).filter(i => i >= 0);
+    const ce = s.jour.map((j, i) => (j === jours[k] ? i : -1)).filter(i => i >= 0);
+    if (avant.length < HEURES_MIN || ce.length < 6) continue;
+    const app = sousEnsemble(s, avant), test = sousEnsemble(s, ce);
+    const exp = ajusterEnrichi(app), std = ajusterModele(modeleActuel, app);
+    if (!exp) continue;
+    const pe = test.x.map((x, i) => predireEnrichi(exp, x, test.h[i], test.f[i], test.T[i]));
+    const ps = std ? test.x.map((x, i) => predire(std, x, test.h[i])) : null;
+    const rb = rmse(test.x, test.y), re = rmse(pe, test.y), rs = ps ? rmse(ps, test.y) : null;
+    sortie.push({ jour: jours[k], jours_appris: k, heures: ce.length, rmse_brut: arrondi(rb, 2), rmse_actuel: rs === null ? null : arrondi(rs, 2),
+      rmse_experimental: arrondi(re, 2), gain_brut_pct: rb > 0 ? arrondi(100 * (1 - re / rb), 0) : null });
+  }
+  return sortie;
+}
+
 // ---------- appariement ----------
-// pointsCapteur : [{ t (ms, heure réelle), pm1, pm25, pm10, co2, hum, statut, uptime }]
+// Part des particules de moins de 1 µm (en nombre) d'après les 5 classes de taille ; NaN sans classes valables.
+export function partFines(classes) {
+  if (!Array.isArray(classes) || classes.length !== 5 || !classes.every(v => Number.isFinite(v) && v >= 0)) return NaN;
+  const total = classes.reduce((s, v) => s + v, 0);
+  return total > 0 ? (classes[0] + classes[1]) / total : NaN;
+}
+
+// pointsCapteur : [{ t (ms, heure réelle), pm1, pm25, pm10, co2, hum, temp, classes: [5] ou undefined, statut, uptime }]
 // ref : [{ t (début du quart d'heure, ms), champ, valeur }] ; periodes : [{ debut, fin }] (ms, fin = Infinity si ouverte)
 // Renvoie { quarts, heures } : heures[champ] = { x, y, h, jour, t }.
 export function apparier(pointsCapteur, ref, periodes) {
@@ -330,7 +459,7 @@ export function apparier(pointsCapteur, ref, periodes) {
     if (Number.isFinite(p.uptime) && p.uptime < UPTIME_MIN_S) continue;
     const q = Math.floor(p.t / QUART_MS) * QUART_MS;
     let c = cases.get(q);
-    if (!c) cases.set(q, c = { pm: { pm1: 0, pm25: 0, pm10: 0, n: 0, min: new Set() }, co2: { s: 0, n: 0, min: new Set() }, h: [] });
+    if (!c) cases.set(q, c = { pm: { pm1: 0, pm25: 0, pm10: 0, n: 0, min: new Set() }, co2: { s: 0, n: 0, min: new Set() }, h: [], T: [], fines: [] });
     const minute = Math.floor(p.t / 60000);
     const pmOk = (p.statut === undefined || p.statut === 0)
       && CHAMPS_PM.every(k => Number.isFinite(p[k]) && p[k] >= 0 && p[k] < 1000);
@@ -338,6 +467,9 @@ export function apparier(pointsCapteur, ref, periodes) {
       CHAMPS_PM.forEach(k => { c.pm[k] += p[k]; });
       c.pm.n++; c.pm.min.add(minute);
       if (Number.isFinite(p.hum) && p.hum >= 0 && p.hum <= 100) c.h.push(p.hum);
+      if (Number.isFinite(p.temp) && p.temp > -40 && p.temp < 80) c.T.push(p.temp);
+      const f = partFines(p.classes);
+      if (Number.isFinite(f)) c.fines.push(f);
     }
     if (Number.isFinite(p.co2) && p.co2 >= 300 && p.co2 <= 5000) { c.co2.s += p.co2; c.co2.n++; c.co2.min.add(minute); }
   }
@@ -352,7 +484,8 @@ export function apparier(pointsCapteur, ref, periodes) {
   for (const [t, c] of cases) {
     const r = refs.get(t);
     if (!r) continue;
-    const q = { t, x: {}, y: {}, h: c.h.length ? moyenne(c.h) : NaN };
+    const q = { t, x: {}, y: {}, h: c.h.length ? moyenne(c.h) : NaN, T: c.T.length ? moyenne(c.T) : NaN,
+                f: c.fines.length ? moyenne(c.fines) : NaN };
     if (c.pm.min.size >= MINUTES_MIN) CHAMPS_PM.forEach(k => { if (Number.isFinite(r[k])) { q.x[k] = c.pm[k] / c.pm.n; q.y[k] = r[k]; } });
     if (c.co2.min.size >= MINUTES_MIN && Number.isFinite(r.co2)) { q.x.co2 = c.co2.s / c.co2.n; q.y.co2 = r.co2; }
     if (Object.keys(q.x).length) quarts.push(q);
@@ -366,7 +499,7 @@ export function apparier(pointsCapteur, ref, periodes) {
     parHeure.get(hT).push(q);
   }
   const heures = {};
-  for (const champ of [...CHAMPS_PM, "co2"]) heures[champ] = { x: [], y: [], h: [], jour: [], t: [] };
+  for (const champ of [...CHAMPS_PM, "co2"]) heures[champ] = { x: [], y: [], h: [], f: [], T: [], jour: [], t: [] };
   for (const [hT, qs] of [...parHeure].sort((a, b) => a[0] - b[0])) {
     for (const champ of Object.keys(heures)) {
       const ok = qs.filter(q => q.x[champ] !== undefined);
@@ -376,14 +509,19 @@ export function apparier(pointsCapteur, ref, periodes) {
       H.x.push(moyenne(ok.map(q => q.x[champ])));
       H.y.push(moyenne(ok.map(q => q.y[champ])));
       H.h.push(hs.length ? moyenne(hs) : NaN);
+      const fs = ok.map(q => q.f).filter(Number.isFinite), Ts = ok.map(q => q.T).filter(Number.isFinite);
+      H.f.push(fs.length ? moyenne(fs) : NaN);   // pas de classes sur cette heure : le modèle enrichi l'ignore
+      H.T.push(Ts.length ? moyenne(Ts) : NaN);
       H.jour.push(new Date(hT).toISOString().slice(0, 10));
       H.t.push(hT);
     }
   }
-  // humidité manquante sur une heure : moyenne de la grandeur (les modèles en ont besoin)
+  // humidité (et température) manquante sur une heure : moyenne de la grandeur (les modèles en ont besoin)
   for (const H of Object.values(heures)) {
     const hs = H.h.filter(Number.isFinite), hm = hs.length ? moyenne(hs) : 50;
     H.h = H.h.map(v => (Number.isFinite(v) ? v : hm));
+    const Ts = H.T.filter(Number.isFinite), Tm = Ts.length ? moyenne(Ts) : 20;
+    H.T = H.T.map(v => (Number.isFinite(v) ? v : Tm));
   }
   return { quarts, heures };
 }
