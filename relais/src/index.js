@@ -28,6 +28,7 @@ export const COMMANDES_AUTORISEES = [
   "aide", "help", "status", "verbose on", "verbose off", "calib", "reboot",
   "wifi scan", "wifi connect", "maj", "maj installer", "diag tls",
   "correction", "correction on", "correction off",   // calibrage de l'écran (station de référence) : sans effet sur les envois
+  "bt off", "bt on",   // Bluetooth coupé / rallumé au prochain démarrage (mémoire) ; revient seul si le relais se tait 30 min
   "page", ...["suivante", "+", "precedente", "précédente", "-", "fixe", "auto", ...NOMS_PAGES].map((m) => "page " + m),
   ...SUJETS_AIDE.flatMap((s) => ["aide " + s, "help " + s]),
 ];
