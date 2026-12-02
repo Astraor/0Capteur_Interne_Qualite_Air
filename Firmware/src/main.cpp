@@ -17,6 +17,8 @@
  *   set relais <url> | set jeton <jeton>   (console à distance)
  *   correction | correction on | correction off   (calibrage de l'ÉCRAN contre une station de référence, reçu par
  *   le relais : l'écran montre les valeurs corrigées, les mesures envoyées restent brutes ; aussi à distance)
+ *   bt off | bt on   (Bluetooth coupé / rallumé au prochain démarrage : sa mémoire va aux connexions HTTPS ; aussi à
+ *   distance ; revient seul au démarrage suivant si le relais ne répond plus pendant 30 min)
  *
  * CONSOLE SANS FIL (le moniteur série, sans câble) :
  *   - À DISTANCE, par Internet (CONSOLE_DISTANTE) : la carte envoie son journal au relais Cloudflare (HTTPS) et
@@ -27,7 +29,7 @@
  *     téléphone ne peut s'appairer que dans les 2 min qui suivent « bt appairer » tapé au câble USB (ou une mise sous
  *     tension, si « bt demarrage on ») ; les téléphones déjà appairés se reconnectent à tout moment.
  *   Par Bluetooth et à distance, SEULES les commandes sans secret, sans effacement et sans effet durable sont
- *   acceptées (aide, status, verbose, calib, correction, reboot, wifi scan, wifi connect, maj, diag tls, page ; Bluetooth : lum
+ *   acceptées (aide, status, verbose, calib, correction, bt off, bt on, reboot, wifi scan, wifi connect, maj, diag tls, page ; Bluetooth : lum
  *   et nuit aussi), une par seconde au plus, sauf page et aide, exécutées dès réception (wifi scan / wifi connect /
  *   maj : une fois par 30 s ; reboot et diag tls : une fois par 5 min). Une commande refusée ou mal tapée affiche
  *   pourquoi, puis l'aide de cette commande (ou celle de la source : « aide » n'y montre que ce qui est possible) :
@@ -237,6 +239,7 @@
 #endif
 #if BLUETOOTH_ACTIF
 #include <NimBLEDevice.h>    // pile Bluetooth basse consommation, plus légère que celle d'origine (lib_deps)
+#include <esp_bt.h>           // esp_bt_controller_mem_release : mémoire du Bluetooth rendue quand il est coupé (« bt off »)
 #include <nimble/nimble/host/include/host/ble_hs.h>   // ble_hs_cfg : réglages de sécurité de la pile (sm_sc_only)
 #include <nvs.h>                                          // status : place libre dans la mémoire des réglages (NVS)
 #endif
@@ -1016,6 +1019,13 @@ String cfgCle;
 String cfgRelais;     // adresse du relais Cloudflare (https://....workers.dev) : « set relais », câble USB
 String cfgJeton;      // jeton SECRET de la carte auprès du relais : « set jeton », câble USB
 bool btAppairageDemarrage = false;   // « bt demarrage on » (câble USB) : nouveau téléphone accepté 2 min après la mise sous tension
+// « bt off » (aussi à distance) : Bluetooth non démarré à partir du démarrage suivant, et sa mémoire réservée (pile
+// NimBLE + contrôleur radio, plusieurs dizaines de Ko) rendue au reste de la carte, donc aux connexions HTTPS. Pris
+// en compte au démarrage seulement : couper la pile en marche la laisserait à moitié libérée. « bt on » : l'inverse.
+// Filet de sécurité : sans échange avec le relais pendant BT_RETOUR_SANS_RELAIS_MS, le Bluetooth (seule console
+// sans câble quand le Wi-Fi ne marche plus) revient au démarrage suivant (surveillerBluetoothCoupe).
+bool btCoupe = false;     // réglage mémorisé (s'applique au prochain démarrage)
+bool btDemarre = false;   // pile Bluetooth réellement démarrée pendant CE démarrage
 String deviceId;      // adresse MAC, lue une fois au démarrage
 uint32_t bootId = 0;  // identifiant aléatoire de ce démarrage
 
@@ -1397,6 +1407,7 @@ void chargerConfig() {
   offsetRejeu = prefs.getULong("off", 0);
   verbose    = prefs.getBool("verbose", false);
   btAppairageDemarrage = prefs.getBool("bt_dem", false);
+  btCoupe = prefs.getBool("bt_off", false);
   niveauJour     = prefs.getUChar("lum_j", NIVEAU_JOUR_DEFAUT);
   niveauNuit     = prefs.getUChar("lum_n", NIVEAU_NUIT_DEFAUT);
   heureNuitDebut = prefs.getUChar("nuit_d", HEURE_NUIT_DEBUT_DEFAUT);
@@ -3764,6 +3775,7 @@ volatile uint8_t demandeMaj = 0;         // 1 = vérifier | 2 = vérifier et ins
 unsigned long tDernierSyncOK = 0;        // dernier échange réussi avec le relais (0 = jamais)
 int dernierCodeRelais = 0;
 uint32_t nbSyncOK = 0, nbSyncEchecs = 0;
+uint32_t nbSyncRattrapes = 0;   // échecs de connexion rattrapés par le 2e essai (2 s plus tard), sans message
 Preferences prefsOta;                    // espace « ota » : suivi d'une mise à jour en cours d'essai
 bool otaEnEssai = false;                 // ce démarrage est celui d'une nouvelle version pas encore validée
 String otaAncienne;                      // emplacement (app0 / app1) de la version précédente
@@ -4215,6 +4227,7 @@ void tacheRelais(void* param) {
   clientRelais.setHandshakeTimeout(15);
   unsigned long tSync = 0, attente = 5000;   // premier échange ~5 s après le démarrage
   uint8_t echecs = 0;
+  bool secondEssai = false;   // la connexion vient d'échouer une fois : nouvel essai 2 s plus tard, sans message
   for (;;) {
     vTaskDelay(pdMS_TO_TICKS(100));
     unsigned long now = millis();
@@ -4252,16 +4265,29 @@ void tacheRelais(void* param) {
       continue;
     }
     changerEtatRelais(RELAIS_ECHANGE);
+    // mémoire juste avant l'échange : affichée en cas d'échec (les échecs de certificat viennent d'un manque de mémoire
+    // pendant le calcul des signatures, verif_bundle.h ; ce chiffre le confirme ou l'infirme)
+    const uint32_t memAvant = heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+    const uint32_t blocAvant = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
     bool syncOK = synchroniserRelais();
     clientRelais.stop();    // une connexion par échange : on libère tout de suite la mémoire de la connexion chiffrée
     rendreVerrouTls();
     tSync = millis();       // l'attente suivante part de la FIN de l'échange : AirCarto a sa place entre deux
     if (syncOK) {
+      if (secondEssai) nbSyncRattrapes++;
+      secondEssai = false;
       echecs = 0;
       nbSyncOK++;
       tDernierSyncOK = millis();
       attente = consoleVite ? SYNC_RAPIDE_MS : consoleLive ? SYNC_LIVE_MS : SYNC_REPOS_MS;
+    } else if (dernierCodeRelais < 0 && !secondEssai) {
+      // Connexion pas ouverte (le plus souvent : vérification du certificat à court de mémoire, une fois sur 50
+      // environ) : un seul nouvel essai 2 s plus tard, sans message ; seul un 2e échec de suite compte et s'affiche.
+      secondEssai = true;
+      attente = 2000;
     } else {
+      const bool apresDeuxEssais = secondEssai;
+      secondEssai = false;
       nbSyncEchecs++;
       consoleLive = consoleVite = false;
       if (echecs < 10) echecs++;
@@ -4270,9 +4296,10 @@ void tacheRelais(void* param) {
       // injoignable ressemblait à une console qui ignore les commandes.
       char err[96] = "";
       if (dernierCodeRelais < 0) clientRelais.lastError(err, sizeof(err));
-      Console.printf("Relais : échange échoué (%d : %s%s%s), nouvel essai dans %lu s.\n", dernierCodeRelais,
+      Console.printf("Relais : échange échoué%s (%d : %s%s%s | mémoire avant : %u, plus grand bloc %u), nouvel essai dans %lu s.\n",
+                     apresDeuxEssais ? " deux fois de suite" : "", dernierCodeRelais,
                      dernierCodeRelais < 0 ? HTTPClient::errorToString(dernierCodeRelais).c_str() : "réponse HTTP",
-                     err[0] ? " | TLS : " : "", err, attente / 1000UL);
+                     err[0] ? " | TLS : " : "", err, (unsigned)memAvant, (unsigned)blocAvant, attente / 1000UL);
     }
   }
 }
@@ -4346,7 +4373,15 @@ bool appairageOuvert() {
 }
 
 // Commande « bt appairer » (câble USB) : un nouveau téléphone peut s'appairer pendant FENETRE_APPAIRAGE_MS.
+// Bluetooth coupé (« bt off ») : les commandes qui touchent à la pile répondent ceci au lieu de l'appeler.
+static bool btIndisponible() {
+  if (btDemarre) return false;
+  Console.println("Bluetooth coupé : 'bt on' puis 'reboot' pour le rallumer.");
+  return true;
+}
+
 void ouvrirAppairage() {
+  if (btIndisponible()) return;
   tFenetreAppairage = millis() | 1UL;
   Console.printf("Bluetooth : appairage ouvert pendant %lu s. Connectez-vous à %s et saisissez le code affiché sur l'écran.\n",
                  FENETRE_APPAIRAGE_MS / 1000UL, btNom.c_str());
@@ -4375,6 +4410,7 @@ void btEcrire(const uint8_t* b, size_t n) {
 
 // Appelée à chaque tour de loop() : envoie un paquet du tampon (taille négociée, 180 octets au plus).
 void btEnvoyer(unsigned long now) {
+  if (!btDemarre) return;   // « bt off » : pile jamais démarrée
   static unsigned long tPaquet = 0, tSurveillance = 0;
   static uint8_t incoherences = 0;
   // Messages notés par les rappels de NimBLE (autre tâche) : écrits ici, pour ne pas bloquer la pile Bluetooth.
@@ -4568,6 +4604,7 @@ void initialiserBluetooth() {
   if (l >= 5) snprintf(nom, sizeof(nom), "MAir-%.2s%s", deviceId.c_str() + l - 5, deviceId.c_str() + l - 2);
   btNom = nom;
   NimBLEDevice::init(btNom.c_str());
+  btDemarre = true;
   NimBLEDevice::setPower(9);   // +9 dBm (3 par défaut) : la carte est sur secteur, la liaison gagne en portée et en marge
   NimBLEDevice::setDeviceCallbacks(new BtStockage());
   NimBLEDevice::setSecurityAuth(true, true, true);           // mémoriser le téléphone, code obligatoire, chiffrement moderne
@@ -4598,6 +4635,7 @@ void initialiserBluetooth() {
 
 // Commande « bt liste » (câble USB) : téléphones appairés, numérotés pour « bt oublier <n> ».
 void listerTelephones() {
+  if (btIndisponible()) return;
   int n = NimBLEDevice::getNumBonds();
   if (n <= 0) { Console.println("Aucun téléphone Bluetooth appairé."); return; }
   Console.printf("Téléphones Bluetooth appairés (%d) :\n", n);
@@ -4606,6 +4644,7 @@ void listerTelephones() {
 
 // Commande « bt oublier <n> » (câble USB) : retire UN téléphone (numéro de « bt liste »).
 void oublierTelephone(int numero) {
+  if (btIndisponible()) return;
   int n = NimBLEDevice::getNumBonds();
   if (numero < 1 || numero > n) { Console.println("Numéro invalide : voir 'bt liste'."); return; }
   NimBLEAddress a = NimBLEDevice::getBondedAddress(numero - 1);
@@ -4620,6 +4659,7 @@ void oublierTelephone(int numero) {
 
 // Commande « bt oublier » (câble USB) : efface les téléphones mémorisés.
 void oublierTelephones() {
+  if (btIndisponible()) return;
   NimBLEDevice::deleteAllBonds();
   if (btConnecte) NimBLEDevice::getServer()->disconnect(btConnexion);
   Console.println("Téléphones Bluetooth oubliés : un nouvel appairage (code à l'écran) sera demandé.");
@@ -6339,6 +6379,7 @@ void afficherAideDistante(uint8_t source) {
   if (bt) Console.println("           lum | lum + | lum - | lum jour|nuit <1..10> | lum defaut | nuit <début> <fin> | nuit off");
   Console.println("  Carte    status | verbose on | verbose off | reboot | calib (explications)");
   Console.println("  Calibrage (station de référence)   correction | correction on | correction off");
+  Console.println("  Mémoire  bt off | bt on   (Bluetooth coupé / rallumé au prochain démarrage, puis reboot)");
   Console.println("  Réseau   wifi scan | wifi connect | diag tls");
   Console.println("  Mise à jour   maj | maj installer");
   Console.printf("Câble USB seulement : ajout / suppression de Wi-Fi, clé, relais, jeton, calib oui, Bluetooth, effacements%s.\n",
@@ -6361,6 +6402,7 @@ void afficherAide(uint8_t source) {
     "  reboot                redémarre la carte",
     "  calib | calib oui     calibrage du zéro CO2 : explications | le lance (après 20 min à l'air libre)",
     "  correction [on|off]   calibrage de l'écran (station de référence, reçu par le relais) : état | active | coupe",
+    "  bt off | bt on        Bluetooth coupé (mémoire rendue) / rallumé, au prochain démarrage ; aussi à distance",
     " Réseau",
     "  wifi list | wifi scan | wifi connect   réseaux en mémoire | visibles | relance la connexion",
     "  wifi add <nom> [mdp] | wifi ent <nom> <identifiant> <mdp> | wifi del <n|nom>   ('aide wifi')",
@@ -6536,7 +6578,8 @@ void afficherStatus() {
     Console.printf("console à distance : %s | jeton présent | ", cfgRelais.c_str());
     if (tDernierSyncOK == 0) Console.printf("jamais joint (dernier code %d)", dernierCodeRelais);
     else Console.printf("dernier échange il y a %lu s%s", (millis() - tDernierSyncOK) / 1000UL, consoleLive ? " | console ouverte" : "");
-    Console.printf(" | %u ok / %u échecs\n", (unsigned)nbSyncOK, (unsigned)nbSyncEchecs);
+    Console.printf(" | %u ok / %u échecs (+ %u rattrapés au 2e essai)\n", (unsigned)nbSyncOK, (unsigned)nbSyncEchecs,
+                   (unsigned)nbSyncRattrapes);
     static const char* const ETATS[] = {"démarrage", "attend le Wi-Fi", "attend l'échange suivant", "attend le verrou HTTPS",
                                         "attend de la mémoire", "échange en cours", "mise à jour en cours"};
     unsigned long depuis = (millis() - tEtatRelais) / 1000UL;
@@ -6548,6 +6591,12 @@ void afficherStatus() {
   Console.println();
 #endif
 #if BLUETOOTH_ACTIF
+  if (!btDemarre) {
+    Console.printf("Bluetooth : COUPÉ ('bt off'), sa mémoire est rendue à la carte%s\n",
+                   btCoupe ? " ; 'bt on' puis 'reboot' pour le rallumer" : " ; rallumé au prochain démarrage ('reboot')");
+    return;
+  }
+  if (btCoupe) Console.println("Bluetooth : sera COUPÉ au prochain démarrage ('reboot'), 'bt on' pour annuler");
   Console.printf("Bluetooth : %s | %s | %d téléphone(s) appairé(s) ('bt liste')\n", btNom.c_str(),
                  btAutorise ? "téléphone appairé connecté" : btConnecte ? "connexion en cours" : "en attente",
                  NimBLEDevice::getNumBonds());
@@ -6747,6 +6796,27 @@ void commandeWifi(const String &s) {
   }
 }
 
+#if BLUETOOTH_ACTIF
+// Filet de sécurité de « bt off » : sans Bluetooth, la console à distance est la seule sans câble. Si le relais ne
+// répond plus depuis BT_RETOUR_SANS_RELAIS_MS (Wi-Fi perdu, relais en panne), le réglage est annulé : le Bluetooth
+// revient au démarrage suivant (débrancher / rebrancher). Rien ne change pendant ce démarrage-ci.
+static const unsigned long BT_RETOUR_SANS_RELAIS_MS = 30UL * 60000UL;
+void surveillerBluetoothCoupe(unsigned long now) {
+  static unsigned long tVerif = 0;
+  if (!btCoupe || now - tVerif < 60000UL) return;
+  tVerif = now;
+#if CONSOLE_DISTANTE
+  bool relaisMuet = !relaisConfigure || now - tDernierSyncOK >= BT_RETOUR_SANS_RELAIS_MS;   // 0 = jamais joint
+#else
+  bool relaisMuet = true;
+#endif
+  if (!relaisMuet) return;
+  btCoupe = false;
+  prefs.putBool("bt_off", false);
+  Console.println("Relais muet depuis 30 min : le Bluetooth reviendra au prochain démarrage (débranchez / rebranchez la carte).");
+}
+#endif
+
 // Calibrage reçu par la tâche du relais : appliqué ici (tâche loop, entre deux dessins) et gardé en mémoire.
 void appliquerCalibrageRecu() {
   if (!calRecuPret) return;
@@ -6881,6 +6951,18 @@ void executerCommande(const String &cmd) {
 #if CONSOLE_DISTANTE
     prefsOta.remove("refusee");
     Console.println("Mise à jour : plus aucune version refusée, 'maj installer' peut réinstaller la dernière publiée.");
+#endif
+  } else if (bas == "bt off" || bas == "bt on") {
+#if BLUETOOTH_ACTIF
+    btCoupe = (bas == "bt off");
+    prefs.putBool("bt_off", btCoupe);
+    if (btCoupe == !btDemarre) Console.printf("Bluetooth : déjà %s.\n", btCoupe ? "coupé" : "allumé");
+    else if (btCoupe) Console.println("Bluetooth : coupé à partir du prochain démarrage ('reboot') ; sa mémoire sera rendue "
+                                      "à la carte. 'bt on' pour annuler. Sécurité : si le relais ne répond plus pendant "
+                                      "30 min, le Bluetooth revient au démarrage suivant.");
+    else Console.println("Bluetooth : rallumé au prochain démarrage ('reboot').");
+#else
+    Console.println("Bluetooth désactivé (BLUETOOTH_ACTIF 0).");
 #endif
   } else if (bas == "bt appairer") {
 #if BLUETOOTH_ACTIF
@@ -7035,7 +7117,8 @@ bool commandeAutoriseeADistance(const String &bas) {
   static const char* const AUTORISEES[] = {
     "aide", "help", "status", "verbose on", "verbose off", "calib", "reboot",
     "wifi scan", "wifi connect", "maj", "maj installer", "diag tls",
-    "correction", "correction on", "correction off"   // calibrage de l'ÉCRAN : sans effet sur les mesures envoyées
+    "correction", "correction on", "correction off",  // calibrage de l'ÉCRAN : sans effet sur les mesures envoyées
+    "bt off", "bt on"   // Bluetooth coupé / rallumé au prochain démarrage (mémoire) ; il revient seul si le relais se tait
   };
   for (const char* a : AUTORISEES) if (bas == a) return true;
   if (bas.startsWith("aide ") || bas.startsWith("help ")) return bas.length() <= 30;   // aide d'un sujet (lecture seule)
@@ -7050,7 +7133,8 @@ bool commandeAutoriseeBluetooth(const String &bas) {
 
 // Commande dont la sortie ne doit pas quitter le câble USB (noms de réseaux, identifiant ENT, longueurs...).
 bool commandeSensible(const String &bas) {
-  return bas == "wifi" || bas.startsWith("wifi ") || bas.startsWith("set ") || bas == "oublier" || bas.startsWith("bt ");
+  return bas == "wifi" || bas.startsWith("wifi ") || bas.startsWith("set ") || bas == "oublier" ||
+         (bas.startsWith("bt ") && bas != "bt off" && bas != "bt on");   // bt off / on : rien de sensible à afficher
 }
 
 // Limites des commandes à distance (Bluetooth, relais) : rien ne doit pouvoir tourner en boucle.
@@ -7343,7 +7427,17 @@ void setup() {
 #if BLUETOOTH_ACTIF
   // Bluetooth AVANT le Wi-Fi : la radio est partagée. Démarré pendant le scan ou la connexion (comme avant), il
   // coupait la radio au mauvais moment et le 1er essai Wi-Fi du démarrage échouait.
-  initialiserBluetooth();
+  // Coupé (« bt off ») : jamais démarré, et la mémoire réservée au contrôleur Bluetooth est rendue au tas (possible
+  // seulement avant tout démarrage du Bluetooth, et définitif jusqu'au redémarrage suivant).
+  if (btCoupe) {
+    uint32_t avant = heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+    esp_err_t e = esp_bt_controller_mem_release(ESP_BT_MODE_BTDM);
+    Console.printf("Bluetooth coupé ('bt on' pour le rallumer) : %s, mémoire utilisable %u -> %u octets.\n",
+                   e == ESP_OK ? "mémoire rendue" : "mémoire non rendue",
+                   (unsigned)avant, (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
+  } else {
+    initialiserBluetooth();
+  }
 #endif
 
   // Lance la connexion Wi-Fi en arrière-plan (scan puis meilleur réseau connu) : le programme n'attend pas,
@@ -7391,6 +7485,7 @@ void loop() {
   now = millis();
 #if BLUETOOTH_ACTIF
   btEnvoyer(now);
+  surveillerBluetoothCoupe(now);
 #endif
   surveillerSecteur(now);
 #if PIN_BOUTON >= 0
