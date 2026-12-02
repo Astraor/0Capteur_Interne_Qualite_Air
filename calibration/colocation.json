@@ -4,6 +4,6 @@
   "nom_station": "Marseille-Longchamp",
   "carte": "5C013BF153BC",
   "periodes": [
-    { "debut": "2026-12-01T14:30:00Z", "fin": null }
+    { "debut": "2026-12-01T14:30:00Z", "fin": "2026-12-14T11:00:00Z" }
   ]
 }
