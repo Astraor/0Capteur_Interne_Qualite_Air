@@ -24,20 +24,23 @@ html.rc-cache body > :not(.rc) { visibility: hidden; }   /* rien à repeindre de
 }
 .rc.visible { opacity: 1; }
 .rc *, .rc *::before, .rc *::after { box-sizing: border-box; }
-/* halo de la couleur de l'écran autour du cadre (ordinateur) */
+/* halo de la couleur de l'écran autour du cadre (ordinateur seulement ; dégradé simple, sans flou coûteux) */
 .rc::before {
-  content: ""; position: absolute; left: 50%; top: 50%; width: 70vmin; height: 70vmin; margin: -35vmin 0 0 -35vmin;
-  border-radius: 50%; background: var(--rc-f, #0e1b24); opacity: 0; filter: blur(90px);
-  transition: background-color .9s ease; pointer-events: none;
+  content: ""; position: absolute; inset: 0; display: none; pointer-events: none; opacity: .5;
+  background: radial-gradient(closest-side, var(--rc-f, #0e1b24), transparent);
 }
 .rc-cadre {
   position: relative; flex: none; width: 100%; height: 100%; overflow: hidden; isolation: isolate;
   background: var(--rc-f, #0e1b24); color: var(--rc-e, #f2f4f0);
   container-type: size; outline: none;
-  transition: background-color .6s ease, color .4s ease;
+}
+/* grain, comme le bandeau du site : une seule couche fixe pour tout le cadre (peinte une fois) */
+.rc-cadre::after {
+  content: ""; position: absolute; inset: 0; z-index: 5; pointer-events: none; opacity: .13;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .9 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 @media (min-width: 700px) and (min-aspect-ratio: 4 / 5) {
-  .rc::before { opacity: .45; }
+  .rc::before { display: block; }
   .rc-cadre {
     width: auto; height: min(calc(100vh - 48px), 940px); aspect-ratio: 9 / 16;
     border-radius: 22px; box-shadow: 0 40px 120px -30px rgba(0, 0, 0, .85), 0 0 0 1px rgba(255, 255, 255, .07);
@@ -96,11 +99,11 @@ html.rc-cache body > :not(.rc) { visibility: hidden; }   /* rien à repeindre de
   background: var(--f); color: var(--e);
 }
 .rc-ecran[hidden] { display: none; }
-/* grain, comme le bandeau du site */
-.rc-ecran::after {
-  content: ""; position: absolute; inset: 0; z-index: 3; pointer-events: none; opacity: .14;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .9 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-}
+/* voile de transition (js : transition) : animé en transform seulement */
+.rc-voile { position: absolute; z-index: 4; pointer-events: none; will-change: transform, opacity; }
+.rc-voile-cercle { width: 120px; height: 120px; border-radius: 50%; transform: scale(0); }
+.rc-voile-volet { top: 0; bottom: 0; left: -25%; right: -25%; }
+.rc-voile-rideau { inset: 0; transform-origin: center; }
 .rc-corps { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
 .rc-corps.rc-haut-gauche { margin-bottom: auto; }
 .rc-corps.rc-bas { margin-top: auto; }
@@ -128,7 +131,6 @@ html.rc-cache body > :not(.rc) { visibility: hidden; }   /* rien à repeindre de
 :lang(ja) .rc-ecran { word-break: auto-phrase; }
 .rc-geant.rc-sans-maj { text-transform: none; }
 .rc-geant.rc-logo { font-size: 23cqw; color: #50f0e6; }
-.rc-geant.rc-contour { color: transparent; -webkit-text-stroke: max(2px, .02em) var(--e); }
 .rc-chiffre {
   margin: 0; width: 100%; white-space: nowrap;
   font-family: var(--titre); font-weight: 900; font-stretch: 62%; font-size: 36cqw;
@@ -167,10 +169,6 @@ html.rc-cache body > :not(.rc) { visibility: hidden; }   /* rien à repeindre de
   animation: rc-lettre .9s var(--courbe-rc) both;
   animation-delay: calc(var(--d, 0) * 120ms + var(--i) * 45ms + 220ms);
 }
-.rc-ecran.joue .rc-contour .rc-l {
-  animation: rc-lettre .9s var(--courbe-rc) both, rc-remplit .6s ease forwards;
-  animation-delay: calc(var(--d, 0) * 120ms + var(--i) * 45ms + 220ms), calc(1.5s + var(--i) * 90ms);
-}
 @keyframes rc-monte { from { opacity: 0; transform: translateY(34px); } }
 @keyframes rc-zoom { from { opacity: 0; transform: scale(.35); } }
 @keyframes rc-pop { 0% { opacity: 0; transform: scale(.5) rotate(-6deg); } 70% { opacity: 1; transform: scale(1.06) rotate(1deg); } }
@@ -180,7 +178,6 @@ html.rc-cache body > :not(.rc) { visibility: hidden; }   /* rien à repeindre de
 @keyframes rc-pousse-x { from { transform: scaleX(0); } }
 @keyframes rc-pousse-y { from { transform: scaleY(0); } }
 @keyframes rc-lettre { from { opacity: 0; transform: translateY(.45em) rotate(10deg) scale(.7); } }
-@keyframes rc-remplit { to { color: var(--x); -webkit-text-stroke-color: var(--x); } }
 @keyframes rc-apparait { from { opacity: 0; } }
 @keyframes rc-pulse { from { transform: scale(.6); opacity: .6; } to { transform: scale(2.6); opacity: 0; } }
 
@@ -224,16 +221,12 @@ html.rc-cache body > :not(.rc) { visibility: hidden; }   /* rien à repeindre de
   position: absolute; left: 46%; top: 40%; width: 10px; height: 10px; margin: -5px 0 0 -5px;
   border-radius: 50%; background: var(--c); opacity: 0;
 }
-.rc-ecran.joue .rc-eclats span {
-  animation: rc-eclat 2.2s cubic-bezier(.1, .8, .2, 1) both, rc-scintille 2.4s ease-in-out infinite alternate;
-  animation-delay: calc(.55s + var(--r)), calc(2.9s + var(--r));
-}
+.rc-ecran.joue .rc-eclats span { animation: rc-eclat 2.2s cubic-bezier(.1, .8, .2, 1) both; animation-delay: calc(.55s + var(--r)); }
 @keyframes rc-eclat {
   0% { opacity: 0; transform: translate(0, 0) scale(.2); }
   12% { opacity: .9; }
   100% { opacity: .55; transform: translate(var(--dx), var(--dy)) scale(var(--t)); }
 }
-@keyframes rc-scintille { from { opacity: .55; } to { opacity: .18; } }
 
 /* bulles (CO₂) */
 .rc-bulles span {
@@ -275,7 +268,7 @@ html.rc-cache body > :not(.rc) { visibility: hidden; }   /* rien à repeindre de
 .rc-halo span {
   position: absolute; width: 105cqw; height: 105cqw; border-radius: 50%;
   background: radial-gradient(circle, var(--c) 0%, transparent 66%);
-  mix-blend-mode: screen; opacity: .9;
+  opacity: .72;
   animation: rc-aura-a 11s ease-in-out infinite alternate;
 }
 .rc-halo span:nth-child(1) { left: -34cqw; top: -8cqh; }
@@ -287,12 +280,10 @@ html.rc-cache body > :not(.rc) { visibility: hidden; }   /* rien à repeindre de
 @keyframes rc-aura-c { to { transform: translate(12cqw, -14cqh) scale(1.2); } }
 
 /* ---------- Verdict : 100 cases, une par pour cent du temps (ou des jours) ---------- */
-.rc-gaufre {
-  display: grid; grid-template-columns: repeat(20, 1fr); gap: 3px; width: 100%; margin: 2.6cqh 0 2cqh;
-  padding: 9px; border-radius: 14px; background: #0e1b24;
-}
+.rc-gaufre { display: grid; gap: 3px; width: 100%; margin: 2.6cqh 0 2cqh; padding: 9px; border-radius: 14px; background: #0e1b24; }
+.rc-gaufre-ligne { display: grid; grid-template-columns: repeat(20, 1fr); gap: 3px; transform-origin: left; }
 .rc-gaufre i { aspect-ratio: 1; border-radius: 3px; background: var(--c); }
-.rc-ecran.joue .rc-gaufre i { animation: rc-case .45s var(--rebond) both; animation-delay: calc(var(--r) * 11ms + 900ms); }
+.rc-ecran.joue .rc-gaufre-ligne { animation: rc-pousse-x .7s var(--courbe-rc) both; animation-delay: calc(var(--k) * 110ms + 900ms); }
 .rc-legende { list-style: none; width: 100%; margin: 0 0 1.6cqh; padding: 0; display: grid; gap: 6px; }
 .rc-legende li { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; font-weight: 650; font-size: 3.9cqw; }
 .rc-legende i { width: 14px; height: 14px; border-radius: 4px; background: var(--c); box-shadow: 0 0 0 2px var(--e); }
@@ -338,11 +329,10 @@ html.rc-cache body > :not(.rc) { visibility: hidden; }   /* rien à repeindre de
 .rc-mini-cases i.vide { background: transparent; box-shadow: inset 0 0 0 1px rgba(14, 27, 36, .22); }
 .rc-mini-cases i.futur { background: rgba(14, 27, 36, .06); }
 .rc-mini-cases i.blanc { visibility: hidden; }
-.rc-ecran.joue .rc-mini-cases i:not(.blanc), .rc-ecran.joue .rc-sem-cases i {
-  animation: rc-case .5s var(--rebond) both; animation-delay: calc(var(--r) * 4ms + 550ms);
-}
-.rc-ecran.joue .rc-sem-cases i { animation-delay: calc(var(--r) * 7ms + 550ms); }
-@keyframes rc-case { from { transform: scale(0); opacity: 0; } }
+/* animés par mois et par jour (12 ou 7 animations, pas une par case) */
+.rc-ecran.joue .rc-mini { animation: rc-pop .6s var(--courbe-rc) both; animation-delay: calc(var(--m) * 75ms + 550ms); }
+.rc-ecran.joue .rc-sem-cases { animation: rc-pousse-x .7s var(--courbe-rc) both; animation-delay: calc(var(--k) * 90ms + 550ms); }
+.rc-sem-cases { transform-origin: left; }
 .rc-semaine { display: grid; gap: 4px; width: 100%; margin: 2cqh 0 2.6cqh; }
 .rc-sem-ligne { display: grid; grid-template-columns: 11cqw 1fr; align-items: center; gap: 6px; }
 .rc-sem-jour { font: 600 3cqw/1 var(--mono); text-transform: uppercase; }
@@ -447,14 +437,14 @@ html.rc-cache body > :not(.rc) { visibility: hidden; }   /* rien à repeindre de
 }
 .rc-lancer-jauge { position: absolute; inset: 0; z-index: -1; background: #50f0e6; transform: scaleX(0); transform-origin: left; transition: transform .5s var(--courbe-rc); }
 .rc-lancer[data-etat="pret"] { color: #0e1b24; animation: rc-appel 1.9s ease-in-out infinite; }
+.rc-lancer:disabled { cursor: progress; }
 .rc-lancer[data-etat="pret"] .rc-lancer-texte::after { content: "  →"; white-space: pre; }
 .rc-lancer[data-etat="charge"] { cursor: progress; }
 .rc-lancer[data-etat="vide"] { cursor: default; opacity: .75; }
 .rc-lancer[data-etat="erreur"] { color: #0e1b24; }
 .rc-lancer[data-etat="erreur"] .rc-lancer-jauge { background: #ff5050; transform: scaleX(1); }
-@keyframes rc-appel { 50% { transform: scale(1.025); box-shadow: 0 0 0 9px rgba(80, 240, 230, .22); } }
+@keyframes rc-appel { 50% { transform: scale(1.03); } }
 .rc-accueil .rc-source { opacity: .6; }
 
 /* ---------- Animations réduites (bouton du pied de page) : tout est affiché directement ---------- */
 html.mouvement-reduit .rc *, html.mouvement-reduit .rc *::before, html.mouvement-reduit .rc *::after { animation: none !important; }
-html.mouvement-reduit .rc-geant.rc-contour { color: var(--x); }

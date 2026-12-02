@@ -27,7 +27,6 @@
   const LITRES_PAR_HEURE = 11000 / 24;       // un adulte au repos respire environ 11 000 L d'air par jour
   const SEUIL_JOUR_ANNEE = 12;               // année : un jour compte dans les statistiques s'il a au moins 12 h de mesures
   const SEUIL_JOUR_SEMAINE = 6;              // semaine : 6 h
-  const TRANSITION_MS = 760;
   const COULEURS = {
     encre: "#0e1b24", papier: "#f2f4f0", cobalt: "#2347a8", orange: "#e2530f", violet: "#7a4fd6",
     cyan: "#50f0e6", vert: "#50ccaa", jaune: "#f0e641", rouge: "#ff5050", lilas: "#c9b8ff",
@@ -151,33 +150,72 @@
   const etiquettePeriode = p => (p.type === "annee" ? String(p.annee) : t("periode.semaine"));
 
   // ---------- Chargement des mesures ----------
+  // Le relais accepte 60 requêtes par minute et par adresse IP, pour TOUT le site (sur eduroam, des centaines d'appareils
+  // partagent la même adresse) : le récap en fait le moins possible pour ne jamais priver la page de ses mesures.
+  //   - année : une requête par mois (moyennes horaires), du plus récent au plus ancien ; on s'arrête après
+  //     MOIS_VIDES_MAX mois sans aucune mesure (avant la mise en service du capteur, inutile de tout parcourir) ;
+  //   - semaine : une seule requête (moyennes de 5 min sur 14 jours).
+  // Les mesures rejouées après une coupure ne sont PAS redemandées en brut (remplacerRejeus) : sur une année, cela
+  // ajoutait une requête par coupure (des dizaines) pour déplacer quelques mesures de moins d'une heure.
+  // Chaque requête a un délai maximal (le serveur AirCarto peut ne jamais répondre) et une seconde chance.
+  const MOIS_VIDES_MAX = 3;
+  const DELAI_REQUETE_MS = 30000;
   const memoire = new Map();   // cle -> { quand, promesse }
-  function charger(periode, progres) {
-    const connu = memoire.get(periode.cle);
-    if (connu && Date.now() - connu.quand < MEMOIRE_MS) return connu.promesse;
-    const promesse = (periode.type === "annee" ? chargerAnnee(periode, progres) : chargerSemaine(progres))
-      .then(d => Object.assign(d, { periode, stats: calculer(Object.assign(d, { periode })) }));
-    memoire.set(periode.cle, { quand: Date.now(), promesse });
-    promesse.catch(() => memoire.delete(periode.cle));
-    return promesse;
+  const attendre = ms => new Promise(ok => setTimeout(ok, ms));
+  function erreurRecap(type, cause) { const e = new Error(type); e.type = type; e.cause = cause; return e; }
+  async function demander(debut, fin, freq, continuer) {
+    for (let essai = 0; ; essai++) {
+      if (!continuer()) throw erreurRecap("annule");
+      try {
+        return await Promise.race([appelerApiPlage(debut, fin, freq), attendre(DELAI_REQUETE_MS).then(() => { throw erreurRecap("delai"); })]);
+      } catch (e) {
+        if (/requ[eê]tes/i.test((e && e.message) || "")) throw erreurRecap("trop", e);   // limite du relais : inutile d'insister
+        if (essai >= 1) throw e.type ? e : erreurRecap("reseau", e);
+        await attendre(1500);
+      }
+    }
   }
-  async function chargerAnnee(periode, progres) {
+  function charger(periode, progres, continuer) {
+    const connu = memoire.get(periode.cle);
+    if (connu && Date.now() - connu.quand < MEMOIRE_MS) { connu.progres = progres; return connu.promesse; }
+    const entree = { quand: Date.now(), progres };
+    const suivre = (texte, part) => entree.progres(texte, part);   // l'avancement va au dernier qui a demandé cette période
+    entree.promesse = (periode.type === "annee" ? chargerAnnee(periode, suivre, continuer) : chargerSemaine(suivre, continuer))
+      .then(d => Object.assign(d, { periode, stats: calculer(Object.assign(d, { periode })) }));
+    memoire.set(periode.cle, entree);
+    entree.promesse.catch(() => { if (memoire.get(periode.cle) === entree) memoire.delete(periode.cle); });
+    return entree.promesse;
+  }
+  async function chargerAnnee(periode, progres, continuer) {
     const maintenant = Date.now();
     const debut = new Date(periode.annee, 0, 1).getTime();
     const fin = Math.min(new Date(periode.annee + 1, 0, 1).getTime(), maintenant);
     if (debut >= fin) return { lus: [], debut, fin };
-    const freq = "1h";
-    let points = await chargerPlage(debut, fin, freq, progres);
-    try { points = (await remplacerRejeus(points, freq)).points; } catch (e) { /* les moyennes du serveur suffisent */ }
+    const freq = "1h", points = [], vus = new Set();
+    let b = fin, vides = 0;
+    while (b > debut) {
+      const m = new Date(b - 1);
+      const a = Math.max(debut, new Date(m.getFullYear(), m.getMonth(), 1).getTime());   // début du mois (≤ 31 jours)
+      progres(t("acc.chargement_mois", { mois: nomMois(m.getFullYear(), m.getMonth()) }), (fin - a) / (fin - debut));
+      const recus = await demander(a, b, freq, continuer);
+      recus.forEach(p => { const cle = p.time + "|" + (p.device_id || ""); if (!vus.has(cle)) { vus.add(cle); points.push(p); } });
+      if (recus.length) vides = 0;
+      else if (++vides >= MOIS_VIDES_MAX) break;
+      b = a;
+    }
+    progres(t("acc.calcul"), 1);
+    await attendre(30);   // laisse le navigateur afficher le message avant le calcul
     return { lus: versMesures(points, freq, debut, fin, maintenant), debut, fin };
   }
-  async function chargerSemaine(progres) {
+  async function chargerSemaine(progres, continuer) {
     const maintenant = Date.now();
     const debut = jourDecale(minuit(maintenant), -6);   // aujourd'hui et les 6 jours d'avant : 7 lignes de calendrier
     const debutAvant = jourDecale(debut, -7);
     const freq = "5m";
-    let points = await chargerPlage(debutAvant, maintenant, freq, progres);
-    try { points = (await remplacerRejeus(points, freq)).points; } catch (e) { /* idem */ }
+    progres(t("acc.chargement"), 0.3);
+    const points = await demander(debutAvant, maintenant, freq, continuer);
+    progres(t("acc.calcul"), 1);
+    await attendre(30);
     const tous = versMesures(points, freq, debutAvant, maintenant, maintenant);
     marquerPics(tous, null);
     return { lus: tous.filter(l => l.t >= debut), avant: tous.filter(l => l.t < debut), debut, fin: maintenant };
@@ -382,9 +420,11 @@
   // Rangées de texte qui défilent en fond (mot répété, en contour)
   function defile(mot, n) {
     const d = h("div", "rc-deco rc-defile", null, { "aria-hidden": "true" });
+    // juste assez de répétitions pour dépasser la largeur de l'écran (chaque ligne est une image en mémoire graphique)
+    const fois = Math.max(2, Math.ceil(18 / (Array.from(mot).length + 3)));
     for (let k = 0; k < (n || 4); k++) {
       const r = h("div", "rc-defile-ligne" + (k % 2 ? " inverse" : ""));
-      const txt = (mot + " · ").repeat(8);
+      const txt = (mot + " · ").repeat(fois);
       r.append(h("span", null, txt), h("span", null, txt));
       d.append(r);
     }
@@ -397,12 +437,12 @@
       si: () => true,
       faire(S) {
         const e = ecran("intro", { fond: COULEURS.encre, encre: COULEURS.papier, accent: COULEURS.cyan, transition: "cercle", duree: 6500 });
-        e.el.append(defile(t("intro.defile"), 5));
+        e.el.append(defile(t("intro.defile"), 4));
         const bandes = h("div", "rc-deco rc-bandes", null, { "aria-hidden": "true" });
         NIVEAUX.forEach((n, k) => { const b = h("span"); b.style.setProperty("--c", n.ciel); b.style.setProperty("--k", k); b.style.setProperty("--hb", (16 + ((k * 23) % 30)) + "%"); bandes.append(b); });
         e.el.append(bandes);
         const c = corps(e, "rc-haut-gauche");
-        c.append(motGeant(S.annee ? String(S.periode.annee) : t("intro.geant_semaine"), "rc-contour rc-tres-grand", 1));
+        c.append(motGeant(S.annee ? String(S.periode.annee) : t("intro.geant_semaine"), "rc-accent rc-tres-grand", 1));
         c.append(a(h("p", "rc-titre", t(S.annee ? "intro.titre_annee" : "intro.titre_semaine")), "monte", 4));
         const fin = S.annee ? Math.min(S.fin, Date.now()) : S.fin;
         c.append(a(h("p", "rc-sous", t("intro.plage", { debut: dateSimple(S.annee ? S.debut : S.debut), fin: dateSimple(fin) })), "monte", 5));
@@ -439,7 +479,7 @@
       faire(S) {
         const R = S.repartition, N = NIVEAUX[R.dominant];
         const e = ecran("verdict", { fond: N.ciel, encre: N.texte, transition: "cercle", duree: 8500 });
-        e.el.append(defile(N.mot.toUpperCase(), 6));
+        e.el.append(defile(N.mot.toUpperCase(), 4));
         const c = corps(e);
         c.append(a(h("p", "rc-titre", t("verdict.sur")), "monte", 0));
         c.append(motGeant(N.mot.toUpperCase(), "", 2));
@@ -450,13 +490,14 @@
         parts.map((x, k) => [x - Math.floor(x), k]).sort((x, y) => y[0] - x[0]).forEach(([, k]) => { if (reste > 0 && R.rep[k]) { cases[k]++; reste--; } });
         R.rep.forEach((n, k) => { if (n && !cases[k]) { cases[k] = 1; cases[R.dominant]--; } });
         const gaufre = a(h("div", "rc-gaufre", null, { "aria-hidden": "true" }), "monte", 5);
-        let rang = 0;
+        let rang = 0, ligne = null;
         cases.forEach((n, k) => {
           for (let j = 0; j < n; j++) {
+            if (rang % 20 === 0) { ligne = h("div", "rc-gaufre-ligne"); ligne.style.setProperty("--k", rang / 20); gaufre.append(ligne); }
             const i = h("i");
             i.style.setProperty("--c", NIVEAUX[k].ciel);
-            i.style.setProperty("--r", rang++);
-            gaufre.append(i);
+            ligne.append(i);
+            rang++;
           }
         });
         c.append(gaufre);
@@ -514,7 +555,7 @@
         const P = S.pic, N = NIVEAUX[P.i];
         const e = ecran("pic", { fond: COULEURS.encre, encre: COULEURS.papier, accent: VIFS[P.i], transition: "zoom", duree: 9000 });
         const eclats = h("div", "rc-deco rc-eclats", null, { "aria-hidden": "true" });
-        for (let k = 0; k < 42; k++) {
+        for (let k = 0; k < 24; k++) {
           const g = h("span");
           const ang = hasard(0, Math.PI * 2), dist = hasard(30, 75);
           g.style.setProperty("--dx", (Math.cos(ang) * dist).toFixed(1) + "cqmin");
@@ -554,7 +595,7 @@
         const C = S.co2;
         const e = ecran("co2", { fond: COULEURS.violet, encre: COULEURS.papier, accent: COULEURS.cyan, transition: "volet", duree: 8000 });
         const bulles = h("div", "rc-deco rc-bulles", null, { "aria-hidden": "true" });
-        for (let k = 0; k < 16; k++) {
+        for (let k = 0; k < 10; k++) {
           const b = h("span");
           b.style.setProperty("--x", hasard(2, 94).toFixed(1) + "%");
           b.style.setProperty("--s", hasard(10, 46).toFixed(0) + "px");
@@ -847,9 +888,9 @@
     const an = S.periode.annee, maintenant = Date.now();
     const parJour = new Map(S.jours.map(j => [j.t, j]));
     const g = h("div", "rc-annee", null, { "aria-hidden": "true" });
-    let rang = 0;
     for (let m = 0; m < 12; m++) {
       const bloc = h("div", "rc-mini");
+      bloc.style.setProperty("--m", m);
       bloc.append(h("span", "rc-mini-nom", nomMois(an, m, "short")));
       const cases = h("div", "rc-mini-cases");
       const premier = new Date(an, m, 1);
@@ -862,7 +903,6 @@
         if (tj > maintenant) c.className = "futur";
         else if (j && j.i >= 0) c.style.setProperty("--c", NIVEAUX[j.i].ciel);
         else c.className = "vide";
-        c.style.setProperty("--r", rang++);
         cases.append(c);
       }
       bloc.append(cases);
@@ -880,12 +920,12 @@
     for (let hh = 0; hh < 24; hh++) heuresTete.append(h("b", null, hh % 6 === 0 ? String(hh) : ""));
     tete.append(heuresTete);
     g.append(tete);
-    let rang = 0;
     for (let k = 0; k < 7; k++) {
       const tj = jourDecale(S.debut, k);
       const ligne = h("div", "rc-sem-ligne");
       ligne.append(h("span", "rc-sem-jour", I18N.date(tj, { weekday: "short" })));
       const cases = h("div", "rc-sem-cases");
+      cases.style.setProperty("--k", k);
       for (let hh = 0; hh < 24; hh++) {
         const th = new Date(tj); th.setHours(hh, 0, 0, 0);
         const c = parHeure.get(th.getTime());
@@ -893,7 +933,6 @@
         if (th.getTime() > S.fin) i.className = "futur";
         else if (c && c.i >= 0) i.style.setProperty("--c", NIVEAUX[c.i].ciel);
         else i.className = "vide";
-        i.style.setProperty("--r", rang++);
         cases.append(i);
       }
       ligne.append(cases);
@@ -907,7 +946,7 @@
   // =====================================================================================================================
   const etat = {
     ouvert: false, racine: null, cadre: null, accueil: null, scene: null, barres: null, annonce: null,
-    ecrans: [], i: -1, enLecture: false, pause: false, tenu: false, animProg: null, transitions: [],
+    ecrans: [], i: -1, enLecture: false, pause: false, tenu: false, animProg: null, transition: null,
     periode: null, donnees: null, jeton: 0, led: null, focusAvant: null, geste: null, minuterieTenu: 0,
     historique: false, ecouteurs: [],
   };
@@ -1032,34 +1071,35 @@
     etat.accTexte.textContent = p.type === "annee" ? t("acc.texte_annee", { annee: p.annee }) : t("acc.texte_semaine");
     etat.racine.querySelector(".rc-marque").textContent = t("nom") + " · " + etiquettePeriode(p);
     const jeton = ++etat.jeton;
+    const actuel = () => jeton === etat.jeton && etat.ouvert;   // autre période choisie, ou récap fermé : on arrête
     majLancer("charge", t("acc.chargement"), 0.04);
-    charger(p, (i, n) => { if (jeton === etat.jeton) majLancer("charge", t("acc.chargement_n", { i: i + 1, n }), Math.max(0.04, i / n)); })
+    // le chargement continue même si une autre période est choisie entre-temps (résultat gardé en mémoire) ;
+    // il ne s'arrête qu'à la fermeture du récap
+    charger(p, (texte, part) => { if (actuel()) majLancer("charge", texte, Math.max(0.04, part)); }, () => etat.ouvert)
       .then(d => {
-        if (jeton !== etat.jeton) return;
+        if (!actuel()) return;
         etat.donnees = d;
         if (!d.stats) majLancer("vide", t("acc.vide"), 0);
         else majLancer("pret", t("acc.lancer"), 1);
       })
       .catch(err => {
-        if (jeton !== etat.jeton) return;
+        if (!actuel()) return;
         console.warn("[Récap'air]", err);
-        majLancer("erreur", t("acc.erreur"), 0);
+        majLancer("erreur", t(err && err.type === "trop" ? "acc.trop" : "acc.erreur"), 0);
       });
   }
 
   function revenirAccueil() {
     arreterProgression();
     etat.enLecture = false;
-    etat.racine.classList.remove("rc-lecture");
+    etat.racine.classList.remove("rc-lecture", "rc-fin");
     const courant = etat.ecrans[etat.i];
     etat.i = -1;
     etat.accueil.hidden = false;
     etat.accueil.classList.remove("joue");
-    void etat.accueil.offsetWidth;
-    etat.accueil.classList.add("joue");
+    ajuster(etat.accueil);
     colorer(COULEURS.encre, COULEURS.papier);
-    const anim = transition(etat.accueil, courant ? courant.el : null, "glisse", -1);
-    if (anim) anim.finished.then(() => { if (courant) courant.el.hidden = true; }).catch(() => {});
+    transition(etat.accueil, courant ? courant.el : null, "glisse", -1, null, COULEURS.encre, () => etat.accueil.classList.add("joue"));
     if (etat.led) etat.led.demarrer();
     if (etat.lancer) etat.lancer.focus({ preventScroll: true });
   }
@@ -1095,9 +1135,7 @@
 
   function aller(i, sens, origine) {
     if (!etat.enLecture || i < 0 || i >= etat.ecrans.length) return;
-    // une transition en cours se termine tout de suite (touchers rapides)
-    etat.transitions.forEach(x => { try { x.finish(); } catch (e) { /* déjà finie */ } });
-    etat.transitions = [];
+    terminerTransition();   // touchers rapides : la transition en cours se termine tout de suite
     const ancien = etat.i >= 0 ? etat.ecrans[etat.i] : null;
     const ancienEl = ancien ? ancien.el : etat.accueil;
     const nouveau = etat.ecrans[i];
@@ -1106,21 +1144,11 @@
     etat.i = i;
     nouveau.el.hidden = false;
     nouveau.el.classList.remove("joue");
-    void nouveau.el.offsetWidth;   // les animations repartent de zéro
-    nouveau.el.classList.add("joue");
+    ajuster(nouveau.el);   // mesures faites AVANT les animations (tailles finales, une seule mise en page)
     colorer(nouveau.fond, nouveau.encre);
-    const type = sens < 0 ? "glisse" : nouveau.transition;
-    const anim = transition(nouveau.el, ancienEl, type, sens, origine);
-    const cacher = () => {
-      if (ancienEl && ancienEl !== nouveau.el) {
-        ancienEl.hidden = true;
-        ancienEl.classList.remove("joue");
-        ancienEl.getAnimations().forEach(x => x.cancel());
-      }
-    };
-    if (anim) anim.finished.then(cacher).catch(() => {}); else cacher();
-    requestAnimationFrame(() => {
-      ajuster(nouveau.el);
+    // les animations de l'écran ne démarrent qu'une fois l'écran découvert
+    transition(nouveau.el, ancienEl, sens < 0 ? "glisse" : nouveau.transition, sens, origine, nouveau.fond, () => {
+      nouveau.el.classList.add("joue");
       lancerCompteurs(nouveau.el);
       if (nouveau.entrer) nouveau.entrer();
     });
@@ -1133,32 +1161,81 @@
   function suivant(origine) { if (etat.enLecture && etat.i < etat.ecrans.length - 1) aller(etat.i + 1, 1, origine); }
   function precedent() { if (etat.enLecture && etat.i > 0) aller(etat.i - 1, -1); }
 
-  // Transition d'un écran à l'autre. Animations réduites : simple fondu.
-  function transition(entrant, sortant, type, sens, origine) {
-    if (!entrant.animate) return null;
-    const o = origine || { x: 50, y: 60 };
-    let images, options = { duration: TRANSITION_MS, easing: "cubic-bezier(.65, 0, .35, 1)" };
-    if (reduit()) { type = "fondu"; options = { duration: 260, easing: "ease-out" }; }
-    switch (type) {
-      case "cercle": images = [{ clipPath: "circle(0% at " + o.x + "% " + o.y + "%)" }, { clipPath: "circle(150% at " + o.x + "% " + o.y + "%)" }]; break;
-      case "volet": images = [{ clipPath: "polygon(100% 0, 100% 0, 100% 100%, 135% 100%)" }, { clipPath: "polygon(-35% 0, 100% 0, 100% 100%, 0 100%)" }]; break;
-      case "rideau": images = [{ clipPath: "inset(50% 0 50% 0)" }, { clipPath: "inset(0% 0 0% 0)" }]; break;
-      case "zoom": images = [{ transform: "scale(1.4)", opacity: 0 }, { transform: "scale(1)", opacity: 1 }]; options.easing = "cubic-bezier(.2, .75, .15, 1)"; break;
-      case "glisse": images = [{ transform: "translateX(" + (sens < 0 ? -100 : 100) + "%)" }, { transform: "translateX(0)" }]; options.easing = "cubic-bezier(.2, .75, .15, 1)"; options.duration = 560; break;
-      default: images = [{ opacity: 0 }, { opacity: 1 }];
-    }
+  // ---------- Transitions ----------
+  // Uniquement des animations de transform et d'opacité, calculées par la carte graphique : fluides sur téléphone
+  // (les découpes animées « clip-path » repeignaient tout l'écran à chaque image). Pour « cercle », « volet » et
+  // « rideau », un voile de la couleur du nouvel écran (disque qui grandit depuis le doigt, panneau en biais, rideau)
+  // recouvre l'ancien, puis s'efface en découvrant le contenu. Animations réduites : simple fondu.
+  // montrer() est appelé quand le nouvel écran devient visible (ses propres animations démarrent alors).
+  function terminerTransition() { if (etat.transition) etat.transition.finir(); }
+  function transition(entrant, sortant, type, sens, origine, fond, montrer) {
+    terminerTransition();
+    const anims = [];
+    let fini = false, montre = false, voile = null;
+    const devoiler = () => { if (!montre) { montre = true; montrer(); } };
+    const ranger = el => {
+      if (!el || el === entrant) return;
+      el.hidden = true;
+      el.classList.remove("joue");
+      el.style.opacity = ""; el.style.transform = ""; el.style.zIndex = "";
+    };
+    const ctl = {
+      finir() {
+        if (fini) return;
+        fini = true;
+        anims.forEach(x => { x.onfinish = null; try { x.cancel(); } catch (e) { /* déjà finie */ } });
+        if (voile) voile.remove();
+        ranger(sortant);
+        entrant.style.opacity = ""; entrant.style.transform = ""; entrant.style.zIndex = "";
+        devoiler();
+        if (etat.transition === ctl) etat.transition = null;
+      },
+    };
+    etat.transition = ctl;
+    const jouer = (el, images, options) => { const x = el.animate(images, options); anims.push(x); return x; };
+    if (reduit() || !entrant.animate) type = "fondu";
     entrant.style.zIndex = 2;
-    if (sortant && sortant !== entrant) {
-      sortant.style.zIndex = 1;
-      if (type !== "fondu") {
-        const fin = type === "glisse" ? { transform: "translateX(" + (sens < 0 ? 30 : -30) + "%)", opacity: 0.4 } : { transform: "scale(.9)", opacity: 0.35 };
-        etat.transitions.push(sortant.animate([{ transform: "none", opacity: 1 }, fin], Object.assign({}, options, { fill: "forwards" })));
+    if (sortant && sortant !== entrant) sortant.style.zIndex = 1;
+
+    if (type === "cercle" || type === "volet" || type === "rideau") {
+      voile = h("div", "rc-voile rc-voile-" + type, null, { "aria-hidden": "true" });
+      voile.style.background = fond;
+      let images;
+      if (type === "cercle") {
+        // petit disque agrandi (une grande surface coûterait trop de mémoire graphique au téléphone)
+        const r = etat.cadre.getBoundingClientRect(), o = origine || { x: 50, y: 62 };
+        const ox = o.x / 100 * r.width, oy = o.y / 100 * r.height;
+        const rayon = Math.hypot(Math.max(ox, r.width - ox), Math.max(oy, r.height - oy));
+        voile.style.left = (ox - 60) + "px";
+        voile.style.top = (oy - 60) + "px";
+        images = [{ transform: "scale(0)" }, { transform: "scale(" + (rayon / 60 * 1.05).toFixed(2) + ")" }];
+      } else if (type === "volet") {
+        images = [{ transform: "translateX(118%) skewX(-12deg)" }, { transform: "translateX(0) skewX(-12deg)" }];
+      } else {
+        images = [{ transform: "scaleY(0)" }, { transform: "scaleY(1)" }];
       }
+      entrant.style.opacity = 0;
+      etat.scene.append(voile);
+      jouer(voile, images, { duration: 460, easing: "cubic-bezier(.65, 0, .35, 1)", fill: "forwards" }).onfinish = () => {
+        if (fini) return;
+        ranger(sortant);
+        entrant.style.opacity = "";
+        devoiler();
+        jouer(voile, [{ opacity: 1 }, { opacity: 0 }], { duration: 300, easing: "ease-out", fill: "forwards" }).onfinish = () => ctl.finir();
+      };
+      return;
     }
-    const anim = entrant.animate(images, options);
-    etat.transitions.push(anim);
-    anim.finished.then(() => { entrant.style.zIndex = ""; }).catch(() => {});
-    return anim;
+
+    devoiler();
+    let images, options = { duration: 600, easing: "cubic-bezier(.2, .75, .15, 1)" };
+    if (type === "zoom") images = [{ transform: "scale(1.3)", opacity: 0 }, { transform: "none", opacity: 1 }];
+    else if (type === "glisse") { images = [{ transform: "translateX(" + (sens < 0 ? -100 : 100) + "%)" }, { transform: "none" }]; options.duration = 500; }
+    else { images = [{ opacity: 0 }, { opacity: 1 }]; options = { duration: 260, easing: "ease-out" }; }
+    if (sortant && sortant !== entrant && type !== "fondu") {
+      const fin = type === "glisse" ? { transform: "translateX(" + (sens < 0 ? 30 : -30) + "%)", opacity: 0.4 } : { transform: "scale(.92)", opacity: 0 };
+      jouer(sortant, [{ transform: "none", opacity: 1 }, fin], Object.assign({ fill: "forwards" }, options));
+    }
+    jouer(entrant, images, options).onfinish = () => ctl.finir();
   }
 
   // ---------- Progression et pause ----------
@@ -1285,6 +1362,7 @@
     etat.cadre.tabIndex = -1;
     colorer(COULEURS.encre, COULEURS.papier);
     construireAccueil(opts.type === "semaine" ? "semaine" : "annee");
+    if (typeof pauseAnimationsPage === "function") pauseAnimationsPage(true);   // particules du bandeau, étoiles… (index.html)
     html.classList.add("rc-ouvert");
     void etat.racine.offsetWidth;
     etat.racine.classList.add("visible");
@@ -1330,6 +1408,7 @@
     const racine = etat.racine;
     clearTimeout(etat.minuterieCache);
     html.classList.remove("rc-cache");
+    if (typeof pauseAnimationsPage === "function") pauseAnimationsPage(false);
     const finir = () => { racine.remove(); if (!etat.ouvert) html.classList.remove("rc-ouvert"); };
     racine.classList.remove("visible");
     if (racine.animate && !reduit()) {
@@ -1339,6 +1418,7 @@
     else if (/^#recap/.test(location.hash)) { try { history.replaceState(null, "", location.pathname + location.search); } catch (e) { /* tant pis */ } }
     const f = etat.focusAvant;
     if (f && f.focus && document.contains(f)) f.focus({ preventScroll: true });
+    etat.transition = null;
     Object.assign(etat, { racine: null, cadre: null, accueil: null, scene: null, ecrans: [], i: -1, enLecture: false, donnees: null });
   }
 

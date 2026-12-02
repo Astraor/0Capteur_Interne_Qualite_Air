@@ -1408,6 +1408,9 @@
   @media (max-width: 560px) { .barre-int > .bouton-recap { display: none; } }   /* téléphone : barre compacte, le bouton du bandeau suffit */
   @keyframes recap-reflet { 0%, 55% { transform: translateX(-120%); } 85%, 100% { transform: translateX(120%); } }
   @keyframes recap-etoile { to { transform: rotate(360deg); } }
+  .recap-lancer[aria-busy="true"], .bouton-recap[aria-busy="true"] { cursor: progress; opacity: .85; }
+  .recap-lancer[aria-busy="true"] .recap-etoile, .bouton-recap[aria-busy="true"] .recap-etoile { animation: recap-etoile .7s linear infinite; }
+  .bouton-recap .recap-etoile { animation: none; }
   html.mouvement-reduit .recap-lancer::after, html.mouvement-reduit .recap-etoile { animation: none; }
   @media print { .recap-lancer, .bouton-recap { display: none; } }
 
@@ -2037,9 +2040,9 @@
 <!-- Traductions : un fichier par langue, puis le moteur. L'ordre compte (voir js/i18n.js).
      ?v=… : à changer à chaque modification de ces fichiers, sinon le navigateur peut garder l'ancienne version en cache
      (la page affichait alors les noms des clés, « pied.devise »…). -->
-<script src="lang/fr.js?v=20261202f"></script>
-<script src="lang/en.js?v=20261202f"></script>
-<script src="lang/ja.js?v=20261202f"></script>
+<script src="lang/fr.js?v=20261202g"></script>
+<script src="lang/en.js?v=20261202g"></script>
+<script src="lang/ja.js?v=20261202g"></script>
 <script src="js/i18n.js?v=20261124b"></script>
 <!-- Logo LED de la carte : onglet animé, écran d'entrée, introduction, chargement, pied de page (initLogosLed) -->
 <script src="js/logo-led.js?v=20261129a"></script>
@@ -2226,6 +2229,16 @@ function reglerChart() {
 // (prefers-reduced-motion) n'est volontairement pas suivi : les animations font partie de la présentation du site.
 function reduit() {
   return document.documentElement.classList.contains("mouvement-reduit");
+}
+
+// Animations continues de la page (particules du bandeau, figure des particules, étoiles de l'ouverture) : suspendues
+// quand un écran plein les recouvre entièrement (Récap'air, js/recap.js). Chaque boucle inscrit ici sa fonction
+// « actualiser », qui relit cet état et arrête ou relance son requestAnimationFrame.
+let animationsSuspendues = false;
+const relanceursAnimations = [];
+function pauseAnimationsPage(oui) {
+  animationsSuspendues = !!oui;
+  relanceursAnimations.forEach(f => securise(f));
 }
 
 // Bouton « Animations » : bascule, mémorise le choix et recharge la page (les scènes sont construites au démarrage).
@@ -5676,7 +5689,7 @@ function creerNuage() {
   }
 
   function actualiser() {
-    const doitTourner = visible && !document.hidden && !reduit();
+    const doitTourner = visible && !document.hidden && !reduit() && !animationsSuspendues;
     if (doitTourner && !tourne) {
       tourne = true;
       precedent = 0;
@@ -5806,6 +5819,7 @@ function creerNuage() {
         new IntersectionObserver(e => { visible = e[0].isIntersecting; actualiser(); }).observe(hero);
       }
       document.addEventListener("visibilitychange", actualiser);
+      relanceursAnimations.push(actualiser);
       const suivre = e => { pointeur = { x: e.clientX, y: e.clientY, ech: e.pointerType === "mouse" ? 1 : 1.5 }; };
       const oublier = () => { pointeur = null; curseur = null; };
       const surControle = e => !!(e.target.closest && e.target.closest("a, button"));
@@ -6846,7 +6860,7 @@ function initFigureParticules() {
     image = requestAnimationFrame(boucle);
   }
   function actualiser() {
-    const doitTourner = visible && !document.hidden && !reduit();
+    const doitTourner = visible && !document.hidden && !reduit() && !animationsSuspendues;
     if (doitTourner && !tourne) {
       tourne = true; precedent = 0; reste = 0;
       image = requestAnimationFrame(boucle);
@@ -6866,6 +6880,7 @@ function initFigureParticules() {
     new IntersectionObserver(entrees => { visible = entrees[entrees.length - 1].isIntersecting; actualiser(); }).observe(figure);
   }
   document.addEventListener("visibilitychange", actualiser);
+  relanceursAnimations.push(actualiser);
   actualiser();
 }
 
@@ -6948,7 +6963,7 @@ function initEtoilesOuverture() {
     image = requestAnimationFrame(boucle);
   }
   function actualiser() {
-    const doitTourner = visible && !document.hidden && !reduit();
+    const doitTourner = visible && !document.hidden && !reduit() && !animationsSuspendues;
     if (doitTourner && !tourne) { tourne = true; image = requestAnimationFrame(boucle); }
     else if (!doitTourner && tourne) { tourne = false; if (image) cancelAnimationFrame(image); image = 0; }
   }
@@ -6964,6 +6979,7 @@ function initEtoilesOuverture() {
     new IntersectionObserver(e => { visible = e[e.length - 1].isIntersecting; actualiser(); }).observe(document.getElementById("ouverture"));
   }
   document.addEventListener("visibilitychange", actualiser);
+  relanceursAnimations.push(actualiser);
   actualiser();
 }
 
@@ -7957,7 +7973,7 @@ function demarrer() {
 // js/recap.js et js/recap.css ne sont chargés qu'au premier clic sur un bouton [data-recap] (ou à l'arrivée sur la page
 // avec #recap / #recap-semaine dans l'adresse) : la page principale ne s'alourdit pas. Survol ou toucher du bouton :
 // préchargement, pour que la story s'ouvre sans attendre.
-const VERSION_RECAP = "20261202a";
+const VERSION_RECAP = "20261202b";
 let promesseRecap = null;
 function chargerRecap() {
   if (!promesseRecap) {
@@ -7979,8 +7995,11 @@ function chargerRecap() {
   }
   return promesseRecap;
 }
-function ouvrirRecap(type) {
-  chargerRecap().then(R => R.ouvrir({ type })).catch(() => {});
+function ouvrirRecap(type, bouton) {
+  // retour visuel immédiat pendant le chargement du module (réseau lent du téléphone) : l'étoile tourne plus vite
+  if (bouton) bouton.setAttribute("aria-busy", "true");
+  const fin = () => { if (bouton) bouton.removeAttribute("aria-busy"); };
+  chargerRecap().then(R => { fin(); R.ouvrir({ type }); }).catch(fin);
 }
 function initRecap() {
   const boutons = document.querySelectorAll("[data-recap]");
@@ -7993,7 +8012,7 @@ function initRecap() {
   ecrire();
   I18N.surChangement(ecrire);
   boutons.forEach(b => {
-    b.addEventListener("click", () => ouvrirRecap(b.dataset.recap));
+    b.addEventListener("click", () => ouvrirRecap(b.dataset.recap, b));
     ["pointerenter", "focus", "touchstart"].forEach(t => b.addEventListener(t, () => { chargerRecap().catch(() => {}); }, { once: true, passive: true }));
   });
   if (/^#recap(-semaine)?$/.test(location.hash)) ouvrirRecap(location.hash === "#recap-semaine" ? "semaine" : "annee");
