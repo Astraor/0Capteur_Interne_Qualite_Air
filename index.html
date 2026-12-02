@@ -1008,6 +1008,8 @@
   .lg-val b { font: 700 1.3rem/1.1 var(--mono); }
   .lg-unite { font: 500 .78rem/1.2 var(--mono); color: var(--doux); }
   .lg-niv { align-self: center; padding: 3px 7px; border-radius: 2px; font: 700 .68rem/1 var(--sans); font-style: normal; text-transform: uppercase; letter-spacing: .04em; }
+  .lg-niv.pic { color: #4f5755; background: #e3e6e4; }   /* mesure d'un pic local (voir « Pics locaux » dans le script) */
+  .lg-pic { margin: 6px 0 0; font: 500 .74rem/1.4 var(--mono); color: var(--doux); }
   /* Légende des seuils, sous le graphe (les seuils n'ont plus d'étiquette dans le graphe) */
   .seuils-legende { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; margin: 8px 0 0; font: 500 .74rem/1.5 var(--mono); color: var(--doux); }
   .seuils-legende[hidden] { display: none; }
@@ -1754,6 +1756,12 @@
             <span class="interrupteur" aria-hidden="true"></span>
             <span data-i18n="calib.interrupteur">Mesures corrigées (calibrage)</span>
           </label>
+          <!-- Pics locaux (fumée, spray près du capteur) : voir « Pics locaux » dans le script. Visible s'il y en a. -->
+          <label class="option" id="option-pics" hidden>
+            <input type="checkbox" id="masquer-pics">
+            <span class="interrupteur" aria-hidden="true"></span>
+            <span data-i18n="pic.interrupteur">Masquer les pics locaux</span>
+          </label>
           <p class="ref-etat" id="ref-etat" aria-live="polite"></p>
           <p class="ref-etat" id="cal-etat"></p>
         </div>
@@ -1979,9 +1987,9 @@
 <!-- Traductions : un fichier par langue, puis le moteur. L'ordre compte (voir js/i18n.js).
      ?v=… : à changer à chaque modification de ces fichiers, sinon le navigateur peut garder l'ancienne version en cache
      (la page affichait alors les noms des clés, « pied.devise »…). -->
-<script src="lang/fr.js?v=20261202c"></script>
-<script src="lang/en.js?v=20261202c"></script>
-<script src="lang/ja.js?v=20261202c"></script>
+<script src="lang/fr.js?v=20261202d"></script>
+<script src="lang/en.js?v=20261202d"></script>
+<script src="lang/ja.js?v=20261202d"></script>
 <script src="js/i18n.js?v=20261124b"></script>
 <!-- Logo LED de la carte : onglet animé, écran d'entrée, introduction, chargement, pied de page (initLogosLed) -->
 <script src="js/logo-led.js?v=20261129a"></script>
@@ -2629,38 +2637,124 @@ function memesValeurs(a, b) {
   return ka.length === Object.keys(b).length && ka.every(k => a[k] === b[k]);
 }
 
+// ---------- Pics locaux (fumée, aérosol près de l'entrée d'air) ----------
+// Le capteur est dehors, sur la station de Longchamp : une personne qui fume ou vapote à côté, un spray… font monter
+// les particules fines à plus de 100 µg/m³ pendant quelques minutes, sans que l'air du quartier change (la station
+// voisine ne voit rien). Ce sont de vraies mesures, mais pas représentatives : elles sont repérées, grisées sur le
+// graphe (ou masquées : interrupteur « Masquer les pics locaux »), et écartées des valeurs affichées (dernière valeur,
+// minimum, maximum), de l'indice ATMO et du verdict. L'export CSV les garde (colonne pic_local). Le serveur n'est pas
+// modifié : seule la page les met de côté.
+// Règle, pour PM1, PM2.5 et PM10 séparément. Niveau d'avant = médiane des mesures des PIC_FENETRE_MS qui précèdent.
+// Un épisode commence quand une mesure dépasse PIC_FACTEUR fois ce niveau et d'au moins PIC_ECART_MIN µg/m³ ; il
+// comprend toute la sortie du niveau d'avant (mesures > 1,5 × niveau + 3, montée et descente comprises, trous de
+// PIC_TROU_MS au plus). C'est un pic local s'il est revenu au niveau d'avant en PIC_DUREE_MAX_MS au plus. Une hausse qui
+// dure plus longtemps (pollution réelle, ou changement durable) est gardée. Si la station de référence a des données
+// chargées sur ce moment (interrupteur « Station Longchamp ») et qu'elle a vu une hausse d'au moins PIC_REF_ECART µg/m³,
+// l'épisode est gardé : la pollution venait du quartier. Un épisode en cours (dernières mesures) compte comme pic tant
+// qu'il ne dépasse pas PIC_DUREE_MAX_MS. Données moyennées à l'heure : aucune mesure dans les 15 min d'avant, pas de pic.
+// Les petites pointes de PM10 seul (quelques grosses particules, +10 à +25 µg/m³) restent sous PIC_ECART_MIN : gardées.
+const CHAMPS_PIC = ["pm1", "pm25", "pm10"];
+const PIC_FENETRE_MS = 15 * 60000;
+const PIC_FACTEUR = 3;
+const PIC_ECART_MIN = 30;
+const PIC_TROU_MS = 3 * 60000;
+const PIC_DUREE_MAX_MS = 10 * 60000;
+const PIC_REF_ECART = 10;
+const PIC_GRIS = "#9da5a3";
+let masquerPics = lireMemoire("masquer-pics") === true;
+const estPic = (l, k) => !!l.pic && CHAMPS_PIC.includes(k);
+
+// Médiane de lus[].v[k] sur [t - duree, t[ (les mesures qui PRÉCÈDENT) pour chaque mesure. null : aucune valeur.
+function medianesAvant(lus, k, duree) {
+  const base = new Array(lus.length).fill(null);
+  const fen = [];   // valeurs de la fenêtre, triées
+  const place = x => { let a = 0, b = fen.length; while (a < b) { const m = (a + b) >> 1; if (fen[m] < x) a = m + 1; else b = m; } return a; };
+  let g = 0, d = 0;
+  for (let i = 0; i < lus.length; i++) {
+    const t = lus[i].t;
+    for (; d < lus.length && lus[d].t < t; d++) { const x = lus[d].v[k]; if (x !== undefined) fen.splice(place(x), 0, x); }
+    for (; g < d && lus[g].t < t - duree; g++) { const x = lus[g].v[k]; if (x !== undefined) fen.splice(place(x), 1); }
+    const n = fen.length;
+    if (n) base[i] = n % 2 ? fen[n >> 1] : (fen[n / 2 - 1] + fen[n / 2]) / 2;
+  }
+  return base;
+}
+
+// Marque les mesures des pics locaux (l.pic = true) dans lus (trié dans le temps). ref : données de la station de
+// référence déjà chargées (ou null). Renvoie le nombre de pics (un nuage qui touche PM1, PM2.5 et PM10 compte une fois).
+function marquerPics(lus, ref) {
+  lus.forEach(l => { l.pic = false; });
+  if (lus.length < 3) return 0;
+  const episodes = [];
+  CHAMPS_PIC.forEach(k => {
+    const base = medianesAvant(lus, k, PIC_FENETRE_MS);
+    const x = i => lus[i].v[k];
+    let i = 0;
+    while (i < lus.length) {
+      const b0 = base[i];
+      if (x(i) === undefined || b0 === null || !(x(i) > PIC_FACTEUR * b0 && x(i) - b0 >= PIC_ECART_MIN)) { i++; continue; }
+      const sorti = n => x(n) !== undefined && x(n) > 1.5 * b0 + 3;   // encore au-dessus du niveau d'avant
+      let a = i, b = i;
+      while (a > 0 && lus[a].t - lus[a - 1].t <= PIC_TROU_MS && sorti(a - 1)) a--;
+      for (let n = i + 1; n < lus.length && lus[n].t - lus[b].t <= PIC_TROU_MS; n++) if (sorti(n)) b = n;
+      if (lus[b].t - lus[a].t <= PIC_DUREE_MAX_MS) episodes.push({ a, b, k });
+      i = b + 1;
+    }
+  });
+  // La station a-t-elle vu une hausse pendant l'épisode ? (pas de données à ce moment : la forme seule décide)
+  const vuParLaStation = e => {
+    const s = ref && ref.series && (ref.series[e.k] || ref.series.pm25);
+    if (!s || !s.length) return false;
+    const t0 = lus[e.a].t, t1 = lus[e.b].t;
+    const pendant = p => p.t <= t1 && p.t + ref.res > t0;
+    const dedans = s.filter(pendant);
+    const autour = s.filter(p => !pendant(p) && Math.abs(p.t - t0) <= 2 * 3600000).map(p => p.v).sort((x, y) => x - y);
+    if (!dedans.length || !autour.length) return false;
+    return Math.max(...dedans.map(p => p.v)) - autour[autour.length >> 1] >= PIC_REF_ECART;
+  };
+  episodes.forEach(e => { if (!vuParLaStation(e)) for (let i = e.a; i <= e.b; i++) lus[i].pic = true; });
+  let nb = 0, avant = false;
+  lus.forEach(l => { if (l.pic && !avant) nb++; avant = l.pic; });
+  return nb;
+}
+
 // Place les mesures sur une grille de temps régulière (pasMs) en faisant la moyenne de chaque case.
 // S'il manque des mesures, on obtient des cases vides (p = null) et donc un trou visible dans la courbe.
 // Les cases sont calées sur l'heure locale (un pas de 1 jour va de minuit à minuit, pas de 1 h à 1 h).
-function regrouper(lus, pasMs) {
+// sansPics : les particules des pics locaux (l.pic) n'entrent pas dans les moyennes. Sinon, une case qui en contient
+// est marquée (pic: true) pour être grisée sur le graphe et signalée dans l'export.
+function ajouterACase(c, l, sansPics) {
+  for (const k in l.v) {
+    if (sansPics && estPic(l, k)) continue;
+    c.somme[k] = (c.somme[k] || 0) + l.v[k];
+    c.nb[k] = (c.nb[k] || 0) + 1;
+  }
+  if (l.pic && !sansPics) c.pic = true;
+}
+function regrouper(lus, pasMs, sansPics) {
   if (!lus.length) return [];
   // Pas d'un jour (ou plusieurs) : cases de minuit à minuit en heure locale, y compris les jours de changement d'heure
   // (23 h ou 25 h). Un décalage fixe, pris sur la première mesure, décalerait d'une heure tous les jours suivants.
-  if (pasMs % 86400000 === 0) return regrouperParJours(lus, pasMs / 86400000);
+  if (pasMs % 86400000 === 0) return regrouperParJours(lus, pasMs / 86400000, sansPics);
   const decalage = -new Date(lus[0].t).getTimezoneOffset() * 60000;
   const t0 = Math.floor((lus[0].t + decalage) / pasMs) * pasMs - decalage;
   const n = Math.floor((lus[lus.length - 1].t - t0) / pasMs) + 1;
   const cases = new Array(n).fill(null);
   for (let j = 0; j < lus.length; j++) {
-    const { t, v } = lus[j];
-    const i = Math.floor((t - t0) / pasMs);
-    const c = cases[i] || (cases[i] = { somme: {}, nb: {} });
-    for (const k in v) { c.somme[k] = (c.somme[k] || 0) + v[k]; c.nb[k] = (c.nb[k] || 0) + 1; }
+    const i = Math.floor((lus[j].t - t0) / pasMs);
+    ajouterACase(cases[i] || (cases[i] = { somme: {}, nb: {} }), lus[j], sansPics);
   }
   return cases.map((c, i) => {
     const t = t0 + i * pasMs;
-    if (!c) return { t, p: null };
-    const moyenne = {};
-    for (const k in c.nb) moyenne[k] = c.somme[k] / c.nb[k];
-    return { t, p: moyenne };
+    return c ? moyenneCase(t, c) : { t, p: null };
   });
 }
 
-function regrouperParJours(lus, nbJours) {
+function regrouperParJours(lus, nbJours, sansPics) {
   const cases = [];
   let debut = minuit(lus[0].t), fin = jourDecale(debut, nbJours), c = null;
   for (let j = 0; j < lus.length; j++) {
-    const { t, v } = lus[j];
+    const { t } = lus[j];
     while (t >= fin) {
       cases.push(c ? moyenneCase(debut, c) : { t: debut, p: null });
       c = null;
@@ -2668,7 +2762,7 @@ function regrouperParJours(lus, nbJours) {
       fin = jourDecale(debut, nbJours);
     }
     c = c || { somme: {}, nb: {} };
-    for (const k in v) { c.somme[k] = (c.somme[k] || 0) + v[k]; c.nb[k] = (c.nb[k] || 0) + 1; }
+    ajouterACase(c, lus[j], sansPics);
   }
   cases.push(c ? moyenneCase(debut, c) : { t: debut, p: null });
   return cases;
@@ -2676,17 +2770,18 @@ function regrouperParJours(lus, nbJours) {
 function moyenneCase(t, c) {
   const moyenne = {};
   for (const k in c.nb) moyenne[k] = c.somme[k] / c.nb[k];
-  return { t, p: moyenne };
+  return c.pic ? { t, p: moyenne, pic: true } : { t, p: moyenne };
 }
 
 // Pour chaque champ : minimum et maximum sur la période (mesures non moyennées, donc indépendants du pas choisi)
 // et « dernière mesure » = moyenne des mesures des FENETRE_DERNIERE_MS dernières minutes, datée de la plus récente.
+// Les particules des pics locaux (marquerPics) n'y entrent pas : ni dans la dernière valeur, ni dans l'indice.
 function statistiques(lus) {
   const stats = {};
   Object.keys(CHAMPS).forEach(k => {
     let min = Infinity, max = -Infinity, tDer = 0;
     for (let i = 0; i < lus.length; i++) {
-      const x = lus[i].v[k];
+      const x = estPic(lus[i], k) ? undefined : lus[i].v[k];
       if (x === undefined) continue;
       if (x < min) min = x;
       if (x > max) max = x;
@@ -2695,7 +2790,7 @@ function statistiques(lus) {
     if (!tDer) return;
     let somme = 0, nb = 0;
     for (let i = lus.length - 1; i >= 0 && lus[i].t >= tDer - FENETRE_DERNIERE_MS; i--) {
-      const x = lus[i].v[k];
+      const x = estPic(lus[i], k) ? undefined : lus[i].v[k];
       if (x !== undefined) { somme += x; nb++; }
     }
     stats[k] = { min, max, derniere: { valeur: somme / nb, t: tDer } };
@@ -2988,6 +3083,7 @@ function ecrireLecture(chart, idx) {
   }
   cadre.append(el("div", "lg-titre", chart.data.labels[idx]));
   const liste = el("div", "lg-valeurs");
+  let picVu = false;
   affiches.forEach(d => {
     const v = d.data[idx];
     const item = el("div", "lg-val");
@@ -3000,7 +3096,10 @@ function ecrireLecture(chart, idx) {
     } else {
       item.append(el("b", "", nb(v, d.decimales)), el("span", "lg-unite", d.unite));
       const n = d.champ ? niveau(d.champ, v) : null;
-      if (n) {
+      if (d.pics && d.pics[idx]) {   // pic local : pas de niveau ATMO (la mesure est écartée de l'indice)
+        picVu = true;
+        item.append(el("em", "lg-niv pic", trad("pic.badge")));
+      } else if (n) {
         const badge = el("em", "lg-niv", n.nom);
         badge.style.color = n.couleur;
         badge.style.background = n.fond;
@@ -3010,6 +3109,7 @@ function ecrireLecture(chart, idx) {
     liste.append(item);
   });
   cadre.append(liste);
+  if (picVu) cadre.append(el("p", "lg-pic", trad("pic.lecture")));
   rehausserLecture(cadre);
 }
 
@@ -3046,6 +3146,9 @@ function pointIsole(contexte) {
   const i = contexte.dataIndex;
   return (d[i - 1] == null && d[i + 1] == null) ? 3 : 0;
 }
+
+// Pics locaux sur le graphe : le jeu de données porte pics[] (case par case, null s'il n'y en a pas).
+const picEn = (jeu, i) => !!(jeu.pics && jeu.pics[i]);
 
 // Dégradé sous la courbe quand le graphe n'en montre qu'une.
 function degrade(chart, couleur) {
@@ -3897,6 +4000,15 @@ function initStationRef() {
       ecrireEtatRef();
     });
   }
+  const casePics = document.getElementById("masquer-pics");
+  if (casePics) {
+    casePics.checked = masquerPics;
+    casePics.addEventListener("change", () => {
+      masquerPics = casePics.checked;
+      ecrireMemoire("masquer-pics", masquerPics);
+      if (cache) afficherTout();
+    });
+  }
   majOptionCorrection();
   chargerCalibrage();
 }
@@ -3914,20 +4026,31 @@ function dessiner(idCanvas, serie, champs, animer, refs) {
   const longues = serie.map(r => I18N.date(r.t, OPT_DATE_LONGUE));
   const courtes = serie.map(r => I18N.date(r.t, OPT_DATE_COURTE));
 
+  // Cases qui contiennent un pic local (particules seulement) : grisées, en tirets (voir « Pics locaux »)
+  const pics = serie.some(r => r.pic) ? serie.map(r => !!r.pic) : null;
   const jeux = utiles.map(c => {
     const couleur = CHAMPS[c].couleur;
-    return {
+    const avecPics = pics && CHAMPS_PIC.includes(c);
+    const jeu = {
       label: nomChamp(c),
       champ: c,
       unite: CHAMPS[c].unite,
       decimales: CHAMPS[c].decimales,
       data: serie.map(r => (r.p && estNombre(r.p[c])) ? r.p[c] : null),   // null = trou
+      pics: avecPics ? pics : null,
       borderColor: couleur,
       backgroundColor: seul ? (contexte => degrade(contexte.chart, couleur)) : couleur,
       fill: seul ? "start" : false,
       borderWidth: 2.2,
       tension: 0.25,
-      pointRadius: pointIsole,
+      // jeu.pics est relu à chaque dessin : la mise à jour automatique le remplace sur le même objet (Chart.js le garde)
+      segment: {
+        borderColor: s => (picEn(jeu, s.p0DataIndex) || picEn(jeu, s.p1DataIndex) ? PIC_GRIS : undefined),
+        borderDash: s => (picEn(jeu, s.p0DataIndex) || picEn(jeu, s.p1DataIndex) ? [4, 3] : undefined),
+      },
+      pointRadius: contexte => (picEn(jeu, contexte.dataIndex) ? 2.5 : pointIsole(contexte)),
+      pointBackgroundColor: contexte => (picEn(jeu, contexte.dataIndex) ? PIC_GRIS : couleur),
+      pointBorderColor: contexte => (picEn(jeu, contexte.dataIndex) ? PIC_GRIS : couleur),
       pointHoverRadius: 5,
       pointHoverBorderColor: "#ffffff",
       pointHoverBorderWidth: 2,
@@ -3935,6 +4058,7 @@ function dessiner(idCanvas, serie, champs, animer, refs) {
       yAxisID: CHAMPS[c].axe,
       hidden: !serieVisible(c),   // case décochée
     };
+    return jeu;
   });
   // Station de référence : même couleur que la mesure du capteur, en pointillés, sans remplissage. Elle suit la case de
   // sa mesure (décocher PM2.5 cache les deux courbes PM2.5).
@@ -3973,7 +4097,7 @@ function dessiner(idCanvas, serie, champs, animer, refs) {
     ancien.__courtes = courtes;
     ancien.__temps = serie.map(r => r.t);
     ancien.data.labels = longues;
-    ancien.data.datasets.forEach((d, i) => { d.data = jeux[i].data; });
+    ancien.data.datasets.forEach((d, i) => { d.data = jeux[i].data; d.pics = jeux[i].pics || null; });
     appliquerVue(idCanvas, ancien.__temps, ancien.options.scales, ancien.__zeros);   // le zoom (en temps) suit les nouvelles données
     ancien.update("none");
     majNav(ancien);
@@ -4690,10 +4814,19 @@ function viderTout() {
 // Les moyennes des graphes sont recalculées ici, au pas choisi : changer de pas est donc instantané.
 function afficherTout() {
   if (!cache) return;
-  const { periode, nbPoints, lus, stats, rejouees, sansAge } = cache;
+  // Pics locaux : repérés une fois par lot de mesures (et à l'arrivée des données de la station), puis statistiques
+  if (cache.picsLus !== cache.lus || cache.picsRef !== refDonnees) {
+    cache.nbPics = marquerPics(cache.lus, refDonnees);
+    cache.stats = statistiques(cache.lus);
+    cache.picsLus = cache.lus;
+    cache.picsRef = refDonnees;
+  }
+  const { periode, nbPoints, lus, stats, rejouees, sansAge, nbPics } = cache;
+  const optionPics = document.getElementById("option-pics");
+  if (optionPics) optionPics.hidden = !nbPics;
   const pasRef = enMs(reglagesPeriode(periode).moyenne);   // pas automatique : sert à juger si le capteur est en retard
   const moyenne = pasEffectif(periode);
-  const serie = regrouper(lus, enMs(moyenne));
+  const serie = regrouper(lus, enMs(moyenne), masquerPics);
   const animer = animerProchain && !reduit();
   animerProchain = false;
 
@@ -4726,6 +4859,7 @@ function afficherTout() {
     if (rejouees >= 60000) phrases.push(trad("etat.rejouees", { duree: libelleCle("-" + Math.round(rejouees / 60000) + "m") }));
     if (sansAge === nbPoints) phrases.push(trad("etat.sans_age_tous", { champ: CHAMP_AGE }));
     else if (sansAge > 0) phrases.push(tradp("etat.sans_age", sansAge, { n: sansAge, champ: CHAMP_AGE }));
+    if (nbPics > 0) phrases.push(tradp(masquerPics ? "etat.pics_masques" : "etat.pics", nbPics, { n: nbPics }));
     if (typeof Chart === "undefined") phrases.push(trad(window.__chartKO ? "etat.chart_ko" : "etat.chart_attente"));
     return phrases.join(I18N.langue() === "ja" ? "" : " ");   // le japonais s'écrit sans espace entre les phrases
   });
@@ -6838,7 +6972,8 @@ async function mesuresExport(debut, fin, pas, maintenant, progres) {
     const { points } = await remplacerRejeus(await chargerPlage(debut, fin, freq, progres), freq);
     lus = versMesures(points, freq, debut, fin, maintenant);
   }
-  return pas ? regrouper(lus, enMs(pas)).filter(c => c.p).map(c => ({ t: c.t, v: c.p })) : lus;
+  if (!enCache) marquerPics(lus, refDonnees);   // (mesures de la page : déjà marquées par afficherTout)
+  return pas ? regrouper(lus, enMs(pas)).filter(c => c.p).map(c => ({ t: c.t, v: c.p, pic: !!c.pic })) : lus;
 }
 
 // Date de la toute première mesure (ms), cherchée une seule fois : tranches de 31 jours en remontant le temps
@@ -6907,8 +7042,10 @@ function texteCsv(lignes, format, pas) {
   const correction = correctionAppliquee()
     ? "calibrage " + String(calibrage.calcule_le || "").slice(0, 10) + " " + ((calibrage.station && calibrage.station.id) || STATION_REF.id)
     : "";
+  // Pics locaux (voir « Pics locaux ») : gardés dans l'export, signalés par une colonne (1 = mesure ou moyenne concernée)
+  const avecPics = lignes.some(l => l.pic);
   const entete = ["date_locale", "horodatage_utc"].concat(champs.map(k => k + "_" + UNITES[k]), ["indice_atmo_pm", "polluant_decisif"],
-    correction ? ["correction"] : []);
+    avecPics ? ["pic_local"] : [], correction ? ["correction"] : []);
   const nombre = (k, x) => {
     let t = x.toFixed(CHAMPS[k].decimales + (pas ? 1 : 0));   // une décimale de plus pour une moyenne
     return virgule ? t.replace(".", ",") : t;
@@ -6924,7 +7061,7 @@ function texteCsv(lignes, format, pas) {
     });
     const cols = [dateLocaleCsv(l.t), new Date(l.t).toISOString()]
       .concat(champs.map(k => (l.v[k] === undefined ? "" : nombre(k, l.v[k]))))
-      .concat([pire < 0 ? "" : NIVEAUX[pire].nom, nom], correction ? [correction] : []);
+      .concat([pire < 0 ? "" : NIVEAUX[pire].nom, nom], avecPics ? [l.pic ? "1" : ""] : [], correction ? [correction] : []);
     // guillemets seulement si la cellule contient le séparateur, un guillemet ou un retour à la ligne
     sortie.push(cols.map(c => ((c.includes(sep) || /["\n]/.test(c)) ? '"' + c.replace(/"/g, '""') + '"' : c)).join(sep));
   });
