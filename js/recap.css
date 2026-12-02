@@ -436,7 +436,9 @@ html.rc-cache body > :not(.rc) { visibility: hidden; }   /* rien à repeindre de
   font-family: var(--titre); font-weight: 800; font-stretch: 90%; font-size: clamp(16px, 5cqw, 24px); line-height: 1.1; cursor: pointer;
 }
 .rc-lancer-jauge { position: absolute; inset: 0; z-index: -1; background: #50f0e6; transform: scaleX(0); transform-origin: left; transition: transform .5s var(--courbe-rc); }
-.rc-lancer[data-etat="pret"] { color: #0e1b24; animation: rc-appel 1.9s ease-in-out infinite; }
+/* la pulsation est sur le texte : sur le bouton, « animation » remplaçait la répétition de l'animation d'entrée ([data-a]) et le faisait clignoter */
+.rc-lancer[data-etat="pret"] { color: #0e1b24; }
+.rc-lancer[data-etat="pret"] .rc-lancer-texte { animation: rc-appel 1.9s ease-in-out infinite; }
 .rc-lancer:disabled { cursor: progress; }
 .rc-lancer[data-etat="pret"] .rc-lancer-texte::after { content: "  →"; white-space: pre; }
 .rc-lancer[data-etat="charge"] { cursor: progress; }
