@@ -84,7 +84,7 @@ window.I18N_DICT.en = {
   "manifeste.texte": "Sensors continuously measure CO₂, fine particles, temperature and humidity to assess the air quality of your home.",
 
   /* ---------- Ouverture « La Bonne M’air » et points forts ---------- */
-  "ouv.alt": "Notre-Dame de la Garde, Marseille’s “Bonne Mère”, drawn under a starry sky, with the title La Bonne M’air",
+  "ouv.alt": "Notre-Dame de la Garde, Marseille’s “Bonne Mère”, under the starry sky",
   "ouv.sur": "Indoor air quality monitoring",
   "ouv.sous": "The sensor that watches over the air you breathe.",
   "ouv.legende": "Just as the <em>Bonne Mère</em> watches over Marseille, <em>La Bonne M’air</em> watches over your air.",
