@@ -107,8 +107,10 @@ async function mesuresCapteur(src, carte, debut, fin) {
       const age = Number(p.x_age_s);
       const t = Number.isFinite(age) && age >= 0 && age <= AGE_MAX_S ? recu - age * 1000 : recu;
       const nb = k => (p[k] === null || p[k] === undefined || p[k] === "" ? NaN : Number(p[k]));
+      const classes = C.CLASSES.map(nb);
       sortie.push({
-        t, pm1: nb("pm1"), pm25: nb("pm25"), pm10: nb("pm10"), co2: nb("co2"), hum: nb("x_hum_pm"),
+        t, pm1: nb("pm1"), pm25: nb("pm25"), pm10: nb("pm10"), co2: nb("co2"), hum: nb("x_hum_pm"), temp: nb("x_temp_pm"),
+        classes: classes.every(Number.isFinite) ? classes : undefined,
         statut: Number.isFinite(nb("npm_status")) ? nb("npm_status") : undefined,
         uptime: nb("uptime"),
       });
@@ -153,6 +155,7 @@ async function calculer() {
       heures_min: C.HEURES_MIN, heures_valide: C.HEURES_VALIDE, gain_min_pct: 100 * C.GAIN_MIN,
       regression: "Huber (IRLS)", validation: `croisée par jour (avant 3 jours : par tranches de ${C.BLOC_COURT_H} h)`,
       correction: "progressive : y = x + w·(f(x) − x), w choisi sur les prédictions validées (coefficients publiés déjà mélangés)",
+      experimental: "enrichi : y = a + b·x + c·(h − h0) + d·x·(f − f0) + e·(T − T0), f = part des particules < 1 µm (classes de taille), T = température du NextPM",
     },
     decalage_horloge: C.diagnosticDecalage(quarts),
     mesures,
@@ -171,6 +174,8 @@ try {
   resultat = await calculer();
   for (const [k, m] of Object.entries(resultat.mesures)) {
     console.log(`${k} : ${m.etat}${m.applique ? " (appliqué à " + Math.round(100 * m.poids) + " %, " + m.modele + ", gain " + m.gain_pct + " %)" : ""} — ${m.heures} h sur ${m.jours} j${m.raison ? " — " + m.raison : ""}`);
+    const x = m.experimental;
+    if (x) console.log(`   expérimental : ${x.etat}, ${x.heures} h sur ${x.jours} j${x.gain_brut_pct !== undefined ? ", erreur −" + x.gain_brut_pct + " % / brut" + (x.gain_actuel_pct !== null ? ", " + (x.gain_actuel_pct >= 0 ? "−" : "+") + Math.abs(x.gain_actuel_pct) + " % / calibrage actuel" : "") : ""}${x.raison ? " — " + x.raison : ""}`);
   }
 } catch (e) {
   console.log("::warning::Calibrage non recalculé : " + e.message);
