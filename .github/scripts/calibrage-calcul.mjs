@@ -14,21 +14,30 @@
 //     qu'on appliquerait ensuite à 1500 ppm en intérieur.
 //  3. Ajustement ROBUSTE (M-estimateur de Huber, moindres carrés repondérés) : un panache local (fumeur, travaux)
 //     ou une valeur aberrante de l'un des deux appareils pèse moins qu'en moindres carrés ordinaires.
-//  4. Choix du modèle par VALIDATION CROISÉE PAR JOUR : chaque jour est prédit par un modèle ajusté sur les AUTRES jours.
-//     Un modèle plus complexe n'est retenu que s'il réduit l'erreur validée d'au moins GAIN_COMPLEXITE.
-//  5. La correction n'est APPLIQUÉE que si elle réduit l'erreur validée d'au moins GAIN_MIN par rapport à la mesure brute
+//  4. Choix du modèle par VALIDATION CROISÉE : chaque jour (avant 3 jours : chaque tranche de 4 h) est prédit par un
+//     modèle ajusté sur les AUTRES. Un modèle plus complexe n'est retenu que s'il réduit l'erreur validée d'au moins
+//     GAIN_COMPLEXITE.
+//  5. Correction PROGRESSIVE (recalculée toutes les heures pendant la colocalisation) : on n'applique qu'une part w de la
+//     correction, y = x + w·(f(x) − x), avec w ∈ [0, 1] choisi pour minimiser l'erreur des prédictions VALIDÉES
+//     (w = Σ(y − x)(p − x) / Σ(p − x)², p = prédiction validée). Peu de données ou correction instable : w petit, on reste
+//     près de la mesure brute ; avec les heures, w monte vers 1. Pour les modèles linéaires, le mélange reste une droite :
+//     les coefficients publiés sont déjà « repliés » (a' = w·a, b' = 1 − w + w·b, c' = w·c), le site et la carte n'ont
+//     rien à savoir de w. Le modèle hygroscopique (non repliable) n'est pris qu'à pleine confiance (w ≥ W_HYGRO).
+//  6. La correction n'est APPLIQUÉE que si elle réduit l'erreur validée d'au moins GAIN_MIN par rapport à la mesure brute
 //     (sinon elle ferait plus de mal que de bien), avec des coefficients dans des bornes physiques.
-//  6. Indicateurs : R², RMSE, biais, droite orthogonale corrigé/station et incertitude élargie relative au seuil
+//  7. Indicateurs : R², RMSE, biais, droite orthogonale corrigé/station et incertitude élargie relative au seuil
 //     (formule du guide européen d'équivalence GDE, reprise par la CEN/TS 17660), avant et après correction.
 
 export const MINUTES_MIN = 10;        // minutes couvertes sur 15 pour qu'un quart d'heure du capteur compte
 export const QUARTS_MIN = 3;          // quarts d'heure appariés sur 4 pour qu'une heure compte
-export const HEURES_MIN = 48;         // en dessous : pas de calibrage (trop peu de données)
-export const JOURS_MIN = 3;           // jours distincts (la validation croisée en a besoin)
+export const HEURES_MIN = 12;         // en dessous : pas de calibrage (trop peu de données)
+export const BLOCS_MIN = 3;           // tranches de validation croisée au minimum
+export const BLOC_COURT_H = 4;        // avant 3 jours de mesures : validation croisée par tranches de 4 h (sinon par jour)
 export const HEURES_VALIDE = 168;     // une semaine : calibrage « valide » (avant : « provisoire »)
 export const JOURS_VALIDE = 7;
 export const GAIN_MIN = 0.10;         // la correction doit réduire l'erreur validée d'au moins 10 %
 export const GAIN_COMPLEXITE = 0.03;  // un modèle à paramètre en plus doit faire gagner au moins 3 %
+export const W_HYGRO = 0.98;          // modèle hygroscopique seulement à pleine confiance (il ne se « replie » pas)
 export const UPTIME_MIN_S = 300;      // 5 min après un démarrage : capteurs pas encore stabilisés
 const HUBER_C = 1.345;                // réglage classique (95 % d'efficacité si les erreurs sont normales)
 const GRILLE_K = Array.from({ length: 50 }, (_, i) => +(0.02 * (i + 1)).toFixed(2));   // 0,02 … 1,00
@@ -203,17 +212,22 @@ export function indicateurs(p, r, seuil) {
   };
 }
 
-// Validation croisée par jour : chaque jour est prédit par le modèle ajusté sur les autres jours.
-function validationCroisee(modele, d) {
-  const jours = [...new Set(d.jour)];
+// Tranches de validation croisée : les jours dès qu'il y en a 3, sinon des tranches de BLOC_COURT_H heures.
+function tranches(d) {
+  if (new Set(d.jour).size >= 3) return d.jour;
+  return d.t.map(t => Math.floor(t / (BLOC_COURT_H * 3600000)));
+}
+
+// Validation croisée : chaque tranche est prédite par le modèle ajusté sur les autres tranches.
+function validationCroisee(modele, d, blocs) {
   const pred = new Array(d.y.length).fill(NaN);
-  for (const j of jours) {
+  for (const j of new Set(blocs)) {
     const app = { x: [], y: [], h: [] }, test = [];
-    d.jour.forEach((dj, i) => {
+    blocs.forEach((dj, i) => {
       if (dj === j) test.push(i);
       else { app.x.push(d.x[i]); app.y.push(d.y[i]); app.h.push(d.h[i]); }
     });
-    if (app.x.length < 12) return null;
+    if (app.x.length < 8) return null;
     const coef = ajusterModele(modele, app);
     if (!coef) return null;
     test.forEach(i => { pred[i] = predire(coef, d.x[i], d.h[i]); });
@@ -228,51 +242,78 @@ function coefficientsPlausibles(coef) {
     && dansBornes(coef.h0, B.h0);
 }
 
-// Calibre une grandeur. d = { x: [], y: [], h: [], jour: [] } (heures appariées). Renvoie le bilan complet.
+// Part de la correction à appliquer (0 = mesure brute, 1 = correction complète) : celle qui minimise l'erreur des
+// prédictions VALIDÉES p (jamais vues par l'ajustement) : min Σ (y − x − w·(p − x))², bornée à [0, 1].
+export function poidsCorrection(x, y, p) {
+  let num = 0, den = 0;
+  for (let i = 0; i < x.length; i++) { const e = p[i] - x[i]; num += (y[i] - x[i]) * e; den += e * e; }
+  return den > 0 ? Math.min(1, Math.max(0, num / den)) : 0;
+}
+const melanger = (x, p, w) => x.map((xi, i) => xi + w * (p[i] - xi));
+
+// Coefficients « repliés » : y = x + w·(f(x) − x) écrit avec la même formule que f (modèles linéaires et décalage).
+function replier(coef, w) {
+  if (coef.modele === "decalage") return { ...coef, a: w * coef.a, b: 1 - w + w * coef.b };
+  return { ...coef, a: w * coef.a, b: 1 - w + w * coef.b, c: w * (coef.c || 0) };
+}
+
+// Calibre une grandeur. d = { x: [], y: [], h: [], jour: [], t: [] } (heures appariées). Renvoie le bilan complet.
 export function calibrerGrandeur(champ, d) {
   const co2 = champ === "co2";
   const seuil = SEUILS_INCERTITUDE[champ];
   const heures = d.y.length;
   const jours = new Set(d.jour).size;
+  const blocs = heures ? tranches(d) : [];
+  const nbBlocs = new Set(blocs).size;
   const bilan = {
     etat: "insuffisant", applique: false, modele: null, heures, jours,
     plage_ref: heures ? [arrondi(quantile(d.y, 0.05), 1), arrondi(quantile(d.y, 0.95), 1)] : null,
     avant: indicateurs(d.x, d.y, seuil),
   };
-  if (heures < HEURES_MIN || jours < JOURS_MIN) {
-    bilan.raison = `il faut au moins ${HEURES_MIN} h de mesures communes sur ${JOURS_MIN} jours (${heures} h sur ${jours} j)`;
+  if (heures < HEURES_MIN || nbBlocs < BLOCS_MIN) {
+    bilan.raison = `il faut au moins ${HEURES_MIN} h de mesures communes (${heures} h pour l'instant)`;
     return bilan;
   }
-  const candidats = co2 ? ["decalage"] : ["lineaire", "lineaire_hr", "hygroscopique"];
+  // Avant 3 jours, droite seule : un terme d'humidité ajusté sur quelques heures capterait surtout une coïncidence
+  // (l'humidité et la pollution suivent toutes deux le rythme de la journée).
+  const candidats = co2 ? ["decalage"] : (jours >= 3 ? ["lineaire", "lineaire_hr", "hygroscopique"] : ["lineaire"]);
   const evals = {};
   for (const m of candidats) {
-    const pred = validationCroisee(m, d);
+    const pred = validationCroisee(m, d, blocs);
     if (!pred) continue;
-    evals[m] = { pred, vc: indicateurs(pred, d.y, seuil) };
+    const w = poidsCorrection(d.x, d.y, pred);
+    evals[m] = { pred, w, vc: indicateurs(melanger(d.x, pred, w), d.y, seuil) };
   }
-  bilan.candidats = Object.fromEntries(Object.entries(evals).map(([m, e]) => [m, { rmse_vc: e.vc.rmse, r2_vc: e.vc.r2 }]));
-  // choix : le plus simple, sauf si un modèle plus riche fait gagner au moins GAIN_COMPLEXITE en erreur validée
-  const base = candidats.find(m => evals[m]);
+  bilan.candidats = Object.fromEntries(Object.entries(evals).map(([m, e]) => [m, { rmse_vc: e.vc.rmse, r2_vc: e.vc.r2, poids: arrondi(e.w, 2) }]));
+  // choix : le plus simple, sauf si un modèle plus riche fait gagner au moins GAIN_COMPLEXITE en erreur validée ;
+  // le modèle hygroscopique seulement à pleine confiance (sinon on ne pourrait pas l'appliquer en partie)
+  const utilisable = m => evals[m] && (m !== "hygroscopique" || evals[m].w >= W_HYGRO);
+  const base = candidats.find(utilisable);
   if (!base) { bilan.raison = "validation croisée impossible"; return bilan; }
   let choix = base;
   for (const m of candidats) {
-    if (m === base || !evals[m]) continue;
+    if (m === base || !utilisable(m)) continue;
     if (evals[m].vc.rmse <= evals[base].vc.rmse * (1 - GAIN_COMPLEXITE) && evals[m].vc.rmse < evals[choix].vc.rmse) choix = m;
   }
-  const coef = ajusterModele(choix, d);
-  if (!coef) { bilan.raison = "ajustement impossible"; return bilan; }
+  const complet = ajusterModele(choix, d);
+  if (!complet) { bilan.raison = "ajustement impossible"; return bilan; }
+  const w = choix === "hygroscopique" ? 1 : Number(evals[choix].w.toFixed(2));
+  const coef = choix === "hygroscopique" ? complet : replier(complet, w);
   Object.assign(bilan, {
     modele: choix,
+    poids: w,
     a: arrondi(coef.a, 3), b: arrondi(coef.b, 4),
     ...(co2 ? {} : { c: arrondi(coef.c, 4), k: arrondi(coef.k, 3), h0: arrondi(coef.h0, 1) }),
-    apres: evals[choix].vc,   // erreur VALIDÉE (jours non vus par l'ajustement)
+    complet: co2 ? { a: arrondi(complet.a, 3), b: arrondi(complet.b, 4) }
+                 : { a: arrondi(complet.a, 3), b: arrondi(complet.b, 4), c: arrondi(complet.c, 4), k: arrondi(complet.k, 3) },
+    apres: evals[choix].vc,   // erreur VALIDÉE (tranches non vues par l'ajustement), part w de la correction
     apres_ajuste: indicateurs(d.x.map((x, i) => predire(coef, x, d.h[i])), d.y, seuil),
   });
   bilan.etat = heures >= HEURES_VALIDE && jours >= JOURS_VALIDE ? "valide" : "provisoire";
   const gain = bilan.avant.rmse > 0 ? 1 - bilan.apres.rmse / bilan.avant.rmse : 0;
   bilan.gain_pct = arrondi(100 * gain, 0);
   if (!coefficientsPlausibles(coef)) bilan.raison = "coefficients hors des bornes physiques : correction non appliquée";
-  else if (gain < GAIN_MIN) bilan.raison = `gain insuffisant (${bilan.gain_pct} % < ${100 * GAIN_MIN} %) : la mesure brute est gardée`;
+  else if (w <= 0 || gain < GAIN_MIN) bilan.raison = `gain insuffisant (${bilan.gain_pct} % < ${100 * GAIN_MIN} %) : la mesure brute est gardée`;
   else bilan.applique = true;
   return bilan;
 }

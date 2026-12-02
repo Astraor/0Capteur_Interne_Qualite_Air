@@ -933,7 +933,7 @@ float humPM  = NAN;   // humidité interne du NextPM
 uint8_t statutPM = 0;
 
 // ---------- Calibrage contre la station de référence : correction de l'AFFICHAGE ----------
-// Coefficients calculés chaque nuit par le site pendant que le capteur est installé à côté d'une station officielle
+// Coefficients recalculés toutes les heures par le site pendant que le capteur est installé à côté d'une station officielle
 // (calibration.json, voir .github/scripts/calibrer.mjs), transmis par le relais dans la réponse de /carte/sync (champ
 // « cal », seulement quand la version change ; la carte annonce la sienne par l'en-tête X-Cal). Ils corrigent ce que
 // l'ÉCRAN montre (valeurs, niveaux, indice ATMO, alertes, AÉRER, courbe CO2). Les mesures ENVOYÉES restent BRUTES :
@@ -6756,19 +6756,23 @@ void appliquerCalibrageRecu() {
   calRecuPret = false;
   portEXIT_CRITICAL(&verrouCal);
   if (k.version == calEcran.version) return;
+  uint32_t avant = calEcran.version;
   calEcran = k;
   prefs.putBytes("cal", &calEcran, sizeof(calEcran));
   aRedessiner = true;
+  // Pendant une colocalisation, il change toutes les heures (correction progressive) : une ligne seulement quand la
+  // correction commence ou s'arrête, les mises à jour suivantes ne s'affichent qu'avec « verbose on ».
   if (calEcran.version == 0) Console.println("Calibrage : aucun calibrage en vigueur, l'écran affiche les mesures brutes.");
-  else Console.printf("Calibrage du %s reçu (station de référence) : l'écran affiche les mesures corrigées. 'correction' : le détail.\n",
-                      calEcran.date);
+  else if (avant == 0) Console.printf("Calibrage du %s reçu (station de référence) : l'écran affiche les mesures corrigées. "
+                                      "'correction' : le détail.\n", calEcran.date);
+  else LOG("Calibrage mis à jour (%s, version %lu).\n", calEcran.date, (unsigned long)calEcran.version);
 }
 
 // Commande « correction » : calibrage de l'écran, coefficients et exemple « brut -> affiché » sur la mesure actuelle.
 void afficherCorrection() {
   if (calEcran.version == 0) {
-    Console.println("Calibrage : aucun pour l'instant (le site le calcule chaque nuit pendant que le capteur est à côté de la");
-    Console.println("station de référence, dès qu'il a assez de mesures communes ; il arrive ensuite par le relais).");
+    Console.println("Calibrage : aucun pour l'instant (le site le recalcule toutes les heures pendant que le capteur est à côté");
+    Console.println("de la station de référence, dès qu'il a assez de mesures communes ; il arrive ensuite par le relais).");
     return;
   }
   Console.printf("Calibrage du %s (version %lu) : écran %s ; mesures envoyées toujours brutes.\n", calEcran.date,

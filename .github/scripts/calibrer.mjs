@@ -1,7 +1,9 @@
 // Calibrage du capteur contre la station AtmoSud où il est installé : lancé par .github/workflows/pages.yml à chaque
-// publication du site (et chaque nuit), il écrit calibration.json dans le site publié. Aucun commit.
+// publication du site, toutes les heures pendant une colocalisation et chaque nuit sinon ; il écrit calibration.json
+// dans le site publié. Aucun commit.
 //
 //   node .github/scripts/calibrer.mjs _site/calibration.json
+//   node .github/scripts/calibrer.mjs --utile      (workflow : la publication horaire est-elle utile ? -> GITHUB_OUTPUT)
 //
 // 1. Lit calibration/colocation.json : station, carte, périodes où le capteur était à côté de la station.
 // 2. Mesures de la station : API ouverte d'AtmoSud (quart d'heure, licence ODbL), par tranches de 7 jours.
@@ -10,7 +12,7 @@
 // 4. Calcul : voir calibrage-calcul.mjs (appariement, modèles, régression robuste, validation croisée par jour).
 // 5. Échec (réseau, API) : on republie le calibrage déjà en ligne, pour ne jamais perdre une correction valable ;
 //    sinon un fichier « indisponible ». Le script ne fait jamais échouer la publication du site.
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import * as C from "./calibrage-calcul.mjs";
 
 const SORTIE = process.argv[2] || "calibration.json";
@@ -25,6 +27,27 @@ const REJEU_MAX_MS = 4 * JOUR_MS;   // une mesure rejouée après une coupure ar
 const AGE_MAX_S = 31 * 86400;
 
 const iso = t => new Date(t).toISOString().replace(/\.\d{3}Z$/, "Z");
+const MARGE_APRES_FIN_MS = 24 * 3600000;   // après la fin d'une colocalisation, encore 24 h de recalculs horaires
+
+// Publication horaire (cron « 17 * * * * ») : utile seulement pendant une colocalisation (le calibrage change à chaque
+// heure de mesures communes) ; sinon le site n'est pas republié pour rien. Les autres déclenchements publient toujours.
+if (process.argv[2] === "--utile") {
+  let active = false;
+  try {
+    const cfg = JSON.parse(readFileSync(CONFIG, "utf8"));
+    const maintenant = Date.now();
+    active = (cfg.periodes || []).some(p => {
+      const d = Date.parse(p.debut), f = p.fin ? Date.parse(p.fin) : Infinity;
+      return d <= maintenant && maintenant < f + MARGE_APRES_FIN_MS;
+    });
+  } catch (e) { /* configuration illisible : pas de publication horaire */ }
+  const horaire = process.env.GITHUB_EVENT_NAME === "schedule" && process.env.CRON === "17 * * * *";
+  const publier = !horaire || active;
+  console.log(horaire ? `Publication horaire : ${publier ? "colocalisation en cours" : "aucune colocalisation, rien à faire"}.`
+                      : "Publication demandée.");
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `publier=${publier}\n`);
+  process.exit(0);
+}
 
 async function lireJson(url, essais = 3) {
   let derniere;
@@ -127,8 +150,9 @@ async function calculer() {
     },
     methode: {
       pas: "1h", quart_minutes_min: C.MINUTES_MIN, quarts_par_heure_min: C.QUARTS_MIN,
-      heures_min: C.HEURES_MIN, jours_min: C.JOURS_MIN, heures_valide: C.HEURES_VALIDE, gain_min_pct: 100 * C.GAIN_MIN,
-      regression: "Huber (IRLS)", validation: "croisée par jour",
+      heures_min: C.HEURES_MIN, heures_valide: C.HEURES_VALIDE, gain_min_pct: 100 * C.GAIN_MIN,
+      regression: "Huber (IRLS)", validation: `croisée par jour (avant 3 jours : par tranches de ${C.BLOC_COURT_H} h)`,
+      correction: "progressive : y = x + w·(f(x) − x), w choisi sur les prédictions validées (coefficients publiés déjà mélangés)",
     },
     decalage_horloge: C.diagnosticDecalage(quarts),
     mesures,
@@ -146,7 +170,7 @@ let resultat;
 try {
   resultat = await calculer();
   for (const [k, m] of Object.entries(resultat.mesures)) {
-    console.log(`${k} : ${m.etat}${m.applique ? " (appliqué, " + m.modele + ", gain " + m.gain_pct + " %)" : ""} — ${m.heures} h sur ${m.jours} j${m.raison ? " — " + m.raison : ""}`);
+    console.log(`${k} : ${m.etat}${m.applique ? " (appliqué à " + Math.round(100 * m.poids) + " %, " + m.modele + ", gain " + m.gain_pct + " %)" : ""} — ${m.heures} h sur ${m.jours} j${m.raison ? " — " + m.raison : ""}`);
   }
 } catch (e) {
   console.log("::warning::Calibrage non recalculé : " + e.message);
