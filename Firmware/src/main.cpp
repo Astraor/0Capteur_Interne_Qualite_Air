@@ -15,6 +15,8 @@
  *   oublier | maj
  *   bt appairer | bt demarrage on/off | bt liste | bt oublier [n]   (Bluetooth, câble USB seulement)
  *   set relais <url> | set jeton <jeton>   (console à distance)
+ *   correction | correction on | correction off   (calibrage de l'ÉCRAN contre une station de référence, reçu par
+ *   le relais : l'écran montre les valeurs corrigées, les mesures envoyées restent brutes ; aussi à distance)
  *
  * CONSOLE SANS FIL (le moniteur série, sans câble) :
  *   - À DISTANCE, par Internet (CONSOLE_DISTANTE) : la carte envoie son journal au relais Cloudflare (HTTPS) et
@@ -25,7 +27,7 @@
  *     téléphone ne peut s'appairer que dans les 2 min qui suivent « bt appairer » tapé au câble USB (ou une mise sous
  *     tension, si « bt demarrage on ») ; les téléphones déjà appairés se reconnectent à tout moment.
  *   Par Bluetooth et à distance, SEULES les commandes sans secret, sans effacement et sans effet durable sont
- *   acceptées (aide, status, verbose, calib, reboot, wifi scan, wifi connect, maj, diag tls, page ; Bluetooth : lum
+ *   acceptées (aide, status, verbose, calib, correction, reboot, wifi scan, wifi connect, maj, diag tls, page ; Bluetooth : lum
  *   et nuit aussi), une par seconde au plus, sauf page et aide, exécutées dès réception (wifi scan / wifi connect /
  *   maj : une fois par 30 s ; reboot et diag tls : une fois par 5 min). Une commande refusée ou mal tapée affiche
  *   pourquoi, puis l'aide de cette commande (ou celle de la source : « aide » n'y montre que ce qui est possible) :
@@ -930,6 +932,71 @@ float tempPM = NAN;   // température interne du NextPM
 float humPM  = NAN;   // humidité interne du NextPM
 uint8_t statutPM = 0;
 
+// ---------- Calibrage contre la station de référence : correction de l'AFFICHAGE ----------
+// Coefficients calculés chaque nuit par le site pendant que le capteur est installé à côté d'une station officielle
+// (calibration.json, voir .github/scripts/calibrer.mjs), transmis par le relais dans la réponse de /carte/sync (champ
+// « cal », seulement quand la version change ; la carte annonce la sienne par l'en-tête X-Cal). Ils corrigent ce que
+// l'ÉCRAN montre (valeurs, niveaux, indice ATMO, alertes, AÉRER, courbe CO2). Les mesures ENVOYÉES restent BRUTES :
+// le site applique le même calibrage, et un calibrage meilleur plus tard s'applique ainsi à tout l'historique.
+//   PM  : y = a + b·x_sec + c·(h − h0), x_sec = x / (1 + k·aw/(1 − aw)), aw = h/100 (humidité interne du NextPM)
+//   CO2 : y = a + b·x
+// Mêmes formules et mêmes bornes que le script de calibrage (calibrage-calcul.mjs), le site et le relais.
+struct CoefPM { bool actif; float a, b, c, k, h0; };
+struct CalibrageCarte {
+  uint8_t format;          // CAL_FORMAT : une structure d'une autre version, gardée en mémoire, est ignorée
+  uint32_t version;        // empreinte des coefficients (0 = aucun calibrage)
+  char date[11];           // date du calcul, "AAAA-MM-JJ"
+  CoefPM pm1, pm25, pm10;
+  bool co2Actif;
+  float co2A, co2B;
+};
+static const uint8_t CAL_FORMAT = 1;
+CalibrageCarte calEcran = {};      // celui de l'écran (lu et changé par loop() seulement)
+bool correctionCoupee = false;     // « correction off » : écran en valeurs brutes (mémorisé)
+// Reçu par la tâche du relais, appliqué et rangé en mémoire par loop() (appliquerCalibrageRecu) : jamais au milieu d'un dessin.
+CalibrageCarte calRecu = {};
+volatile bool calRecuPret = false;
+volatile uint32_t calVersionVue = 0;   // dernière version reçue (appliquée ou refusée) : envoyée au relais (X-Cal)
+portMUX_TYPE verrouCal = portMUX_INITIALIZER_UNLOCKED;
+
+static bool dansBornes(float v, float bas, float haut) { return !isnan(v) && v >= bas && v <= haut; }
+bool coefPMValide(const CoefPM &c) {
+  return !c.actif || (dansBornes(c.a, -30, 30) && dansBornes(c.b, 0.2f, 5) && dansBornes(c.c, -2, 2) &&
+                      dansBornes(c.k, 0, 2) && dansBornes(c.h0, 0, 100));
+}
+bool calibrageValide(const CalibrageCarte &k) {
+  return k.format == CAL_FORMAT && coefPMValide(k.pm1) && coefPMValide(k.pm25) && coefPMValide(k.pm10) &&
+         (!k.co2Actif || (dansBornes(k.co2A, -300, 300) && dansBornes(k.co2B, 0.5f, 2)));
+}
+
+float corrigerPM(const CoefPM &c, float x) {
+  if (!c.actif || correctionCoupee) return x;
+  float h = (!isnan(humPM) && humPM >= 0 && humPM <= 100) ? humPM : c.h0;
+  float xs = x;
+  if (c.k > 0) {
+    float aw = constrain(h, 0.0f, 95.0f) / 100.0f;
+    xs = x / (1.0f + c.k * aw / (1.0f - aw));
+  }
+  float y = c.a + c.b * xs + c.c * (h - c.h0);
+  return y > 0 ? y : 0;
+}
+float corrigerCO2(float x) {
+  if (!calEcran.co2Actif || correctionCoupee || x <= 0) return x;   // 0 = « pas de mesure » (courbe) : reste 0
+  return calEcran.co2A + calEcran.co2B * x;
+}
+// Valeur à AFFICHER d'une mesure (corrigée) ; m.valeur, brute, reste celle qui est moyennée et envoyée.
+float valeurCorrigee(const Mesure &m) {
+#if MODE_DEMO
+  return m.valeur;
+#else
+  if (&m == &mCO2)  return corrigerCO2(m.valeur);
+  if (&m == &mPM1)  return corrigerPM(calEcran.pm1, m.valeur);
+  if (&m == &mPM25) return corrigerPM(calEcran.pm25, m.valeur);
+  if (&m == &mPM10) return corrigerPM(calEcran.pm10, m.valeur);
+  return m.valeur;
+#endif
+}
+
 // Agrégats sur la période de mesure (moyenne + pic)
 struct Agregat { float somme; uint16_t n; float maxi; };
 Agregat agCO2, agPM1, agPM25, agPM10;   // (variables globales : à zéro au démarrage)
@@ -1334,6 +1401,10 @@ void chargerConfig() {
   niveauNuit     = prefs.getUChar("lum_n", NIVEAU_NUIT_DEFAUT);
   heureNuitDebut = prefs.getUChar("nuit_d", HEURE_NUIT_DEBUT_DEFAUT);
   heureNuitFin   = prefs.getUChar("nuit_f", HEURE_NUIT_FIN_DEFAUT);
+  correctionCoupee = prefs.getBool("cor_off", false);
+  CalibrageCarte k = {};   // calibrage reçu avant ce démarrage (ignoré s'il n'est pas de ce format ou hors bornes)
+  if (prefs.getBytesLength("cal") == sizeof(k) && prefs.getBytes("cal", &k, sizeof(k)) == sizeof(k) && calibrageValide(k)) calEcran = k;
+  calVersionVue = calEcran.version;
   if (niveauJour < 1 || niveauJour > 10) niveauJour = NIVEAU_JOUR_DEFAUT;
   if (niveauNuit < 1 || niveauNuit > 10) niveauNuit = NIVEAU_NUIT_DEFAUT;
   if (heureNuitDebut > 23 || heureNuitFin > 23) { heureNuitDebut = HEURE_NUIT_DEBUT_DEFAUT; heureNuitFin = HEURE_NUIT_FIN_DEFAUT; }
@@ -3838,6 +3909,42 @@ static bool ouvrirRequete(HTTPClient& http, const char* chemin) {
   return true;
 }
 
+// Calibrage reçu du relais (champ « cal » de la réponse) : { v, d, pm1: [a,b,c,k,h0], pm25: [...], pm10: [...], co2: [a,b] }.
+// Grandeur absente = pas de correction pour elle ; v = 0 : aucun calibrage. Vérifié ici (nombres, bornes), puis confié
+// à loop(), qui l'applique entre deux dessins et le range en mémoire (appliquerCalibrageRecu).
+static bool lireCoefPM(JsonVariantConst t, CoefPM &c) {
+  c = CoefPM{};
+  if (t.isNull()) return true;
+  JsonArrayConst a = t.as<JsonArrayConst>();
+  if (a.isNull() || a.size() != 5) return false;
+  for (JsonVariantConst x : a) if (!x.is<float>()) return false;
+  c.actif = true;
+  c.a = a[0].as<float>(); c.b = a[1].as<float>(); c.c = a[2].as<float>(); c.k = a[3].as<float>(); c.h0 = a[4].as<float>();
+  return true;
+}
+static void recevoirCalibrage(JsonVariantConst cal) {
+  if (!cal["v"].is<uint32_t>()) return;
+  CalibrageCarte k = {};
+  k.format = CAL_FORMAT;
+  k.version = cal["v"].as<uint32_t>();
+  snprintf(k.date, sizeof(k.date), "%s", cal["d"] | "");
+  bool ok = lireCoefPM(cal["pm1"], k.pm1) && lireCoefPM(cal["pm25"], k.pm25) && lireCoefPM(cal["pm10"], k.pm10);
+  JsonArrayConst c = cal["co2"].as<JsonArrayConst>();
+  if (ok && !c.isNull()) {
+    ok = c.size() == 2 && c[0].is<float>() && c[1].is<float>();
+    if (ok) { k.co2Actif = true; k.co2A = c[0].as<float>(); k.co2B = c[1].as<float>(); }
+  }
+  calVersionVue = k.version;   // même refusé : le relais ne le renverra plus à chaque échange
+  if (!ok || !calibrageValide(k)) {
+    Console.printf("Calibrage %lu reçu du relais : illisible ou hors bornes, ignoré.\n", (unsigned long)k.version);
+    return;
+  }
+  portENTER_CRITICAL(&verrouCal);
+  calRecu = k;
+  calRecuPret = true;
+  portEXIT_CRITICAL(&verrouCal);
+}
+
 // Un échange : envoie un paquet du journal, reçoit l'état de la console et les commandes en attente.
 static bool synchroniserRelais() {
   static char paquet[PAQUET_MAX_OCTETS];
@@ -3846,9 +3953,11 @@ static bool synchroniserRelais() {
   HTTPClient http;
   if (!ouvrirRequete(http, "/carte/sync")) { dernierCodeRelais = HTTPC_ERROR_CONNECTION_REFUSED; return false; }
   http.addHeader("Content-Type", "text/plain; charset=utf-8");
-  static const char* const EN_TETES[] = {"X-Millis", "X-Version", "X-Boot", "X-Perdues"};
-  const unsigned long valeurs[] = {millis(), (unsigned long)FW_VERSION, (unsigned long)bootId, (unsigned long)journalPerdues};
-  for (uint8_t i = 0; i < 4; i++) {
+  // X-Cal : version du calibrage de l'écran (le relais ne renvoie les coefficients que s'ils ont changé)
+  static const char* const EN_TETES[] = {"X-Millis", "X-Version", "X-Boot", "X-Perdues", "X-Cal"};
+  const unsigned long valeurs[] = {millis(), (unsigned long)FW_VERSION, (unsigned long)bootId, (unsigned long)journalPerdues,
+                                   (unsigned long)calVersionVue};
+  for (uint8_t i = 0; i < 5; i++) {
     char v[24];
     snprintf(v, sizeof(v), "%lu", valeurs[i]);
     http.addHeader(EN_TETES[i], v);
@@ -3872,6 +3981,7 @@ static bool synchroniserRelais() {
     const char* t = c.as<const char*>();
     if (t && *t) deposerCommande(t, SOURCE_RELAIS);
   }
+  if (!doc["cal"].isNull()) recevoirCalibrage(doc["cal"].as<JsonVariantConst>());
   return true;
 }
 
@@ -4605,7 +4715,7 @@ uint8_t niveau(float v, const Echelle &e) {
 // Même chose pour une Mesure, mais -1 tant que le capteur n'est pas prêt.
 int niveauMesure(const Mesure &m, const Echelle &e) {
   if (m.etat != CAPTEUR_OK) return -1;
-  return niveau(m.valeur, e);
+  return niveau(valeurCorrigee(m), e);   // niveau de la valeur AFFICHÉE (calibrage)
 }
 
 // Curseur de la jauge : où se situe la valeur DANS son niveau (0.0 = début du segment, 1.0 = fin).
@@ -4652,15 +4762,15 @@ int niveauIndiceATMO(const char** pire, const Mesure** mPire = nullptr, const Ec
 
 // Vrai si le CO2 dépasse le seuil d'aération : déclenche la page « AERER ».
 bool alerteAerer() {
-  return mCO2.etat == CAPTEUR_OK && mCO2.valeur > SEUIL_AERER_PPM;   // 1000 pile = encore « moyen »
+  return mCO2.etat == CAPTEUR_OK && valeurCorrigee(mCO2) > SEUIL_AERER_PPM;   // 1000 pile = encore « moyen »
 }
 
 // Valeur à afficher : celle qui glisse vers la vraie valeur (ou la vraie valeur si ANIMATIONS 0)
 float valAff(const Mesure &m) {
 #if ANIMATIONS
-  return m.affInit ? m.aff : m.valeur;
+  return m.affInit ? m.aff : valeurCorrigee(m);
 #else
-  return m.valeur;
+  return valeurCorrigee(m);
 #endif
 }
 
@@ -4984,7 +5094,7 @@ void dessinerPageAerer() {
   dessinerRuban(20, 3, -1, cr);                                     // y 20..22
 
   char buf[8];
-  snprintf(buf, sizeof(buf), "%d", (int)lroundf(mCO2.valeur));
+  snprintf(buf, sizeof(buf), "%d", (int)lroundf(valeurCorrigee(mCO2)));
   ecrireTexte("CO2", 1, 25, 1, COL_TITRE);                          // x 1..17
   ecrireTexte(buf, 22, 25, 1, c);                                   // 4 chiffres max : x 22..44
   int dir;
@@ -5030,7 +5140,7 @@ void dessinerPageGlobal() {
     ecrireCentre(l1, 39, 10, 1, c);
     ecrireCentre(espace + 1, 39, 17, 1, c);   // y 17..23 : une ligne vide (24) avant la jauge, sinon le texte la touchait
   }
-  dessinerJauge(NB_NIVEAUX, niv, fractionDansNiveau(mp->valeur, niv, *ep, 0.0f));
+  dessinerJauge(NB_NIVEAUX, niv, fractionDansNiveau(valeurCorrigee(*mp), niv, *ep, 0.0f));
 }
 
 // ---------- page courbe CO2 ----------
@@ -5062,8 +5172,8 @@ float valeurBarre(int j) {
 
 void dessinerPageCourbe() {
   // valeur actuelle : la mesure en direct, sinon la dernière minute connue
-  float actuel = (mCO2.etat == CAPTEUR_OK) ? mCO2.valeur : 0.0f;
-  for (int i = (int)histN - 1; i >= 0 && actuel <= 0; i--) actuel = valeurHistorique(i);
+  float actuel = (mCO2.etat == CAPTEUR_OK) ? valeurCorrigee(mCO2) : 0.0f;
+  for (int i = (int)histN - 1; i >= 0 && actuel <= 0; i--) actuel = corrigerCO2(valeurHistorique(i));
   if (actuel <= 0) {
     dessinerEntete("CO2", -1);
     ecrireCentre("ATTENTE", 32, 16, 1, COL_DISCRET);
@@ -5086,7 +5196,7 @@ void dessinerPageCourbe() {
   }
   // barres : j = 0 pour la plus récente (x 61..63), puis de 4 px en 4 px vers la gauche
   for (int j = 0; j < COURBE_NB_BARRES; j++) {
-    float v = valeurBarre(j);
+    float v = corrigerCO2(valeurBarre(j));   // l'historique garde le brut : corrigé au dessin
     if (v <= 0) continue;
     int h = 1 + (int)((v - COURBE_MIN_PPM) * (hMax - 1) / (float)(COURBE_MAX_PPM - COURBE_MIN_PPM) + 0.5f);
     h = constrain(h, 1, hMax);
@@ -5851,15 +5961,16 @@ void animer(unsigned long now) {
   for (uint8_t i = 0; i < 4; i++) {
     Mesure &m = *tab[i];
     if (m.etat != CAPTEUR_OK) continue;
+    float cible = valeurCorrigee(m);   // le chiffre affiché glisse vers la valeur corrigée (calibrage)
     if (!m.affInit) {
-      m.aff = m.valeur;
+      m.aff = cible;
       m.affInit = true;
       if (pageVisible && mesureVisible(m)) maj = true;
       continue;
     }
-    float d = m.valeur - m.aff;
+    float d = cible - m.aff;
     if (d == 0.0f) continue;
-    if (fabsf(d) < 0.05f) m.aff = m.valeur;
+    if (fabsf(d) < 0.05f) m.aff = cible;
     else                  m.aff += d * 0.3f;
     if (pageVisible && mesureVisible(m)) maj = true;
   }
@@ -6051,7 +6162,7 @@ void surveillerBouton(unsigned long now) {
 #if PIN_BUZZER >= 0
 // Buzzer optionnel : un bip si le CO2 dépasse le seuil d'alarme, au plus toutes les 5 min, jamais la nuit.
 void gererBuzzer(unsigned long now) {
-  if (mCO2.etat != CAPTEUR_OK || mCO2.valeur <= SEUIL_ALARME_PPM) return;
+  if (mCO2.etat != CAPTEUR_OK || valeurCorrigee(mCO2) <= SEUIL_ALARME_PPM) return;
   if (estNuit()) return;  // pas de bip la nuit
   if (tDernierBip != 0 && now - tDernierBip < BUZZER_PAUSE_MS) return;
   tDernierBip = now;
@@ -6227,6 +6338,7 @@ void afficherAideDistante(uint8_t source) {
   Console.println("           page co2 | aerer | pm1 | pm2.5 | pm10 | atmo | courbe | wifi | etat");
   if (bt) Console.println("           lum | lum + | lum - | lum jour|nuit <1..10> | lum defaut | nuit <début> <fin> | nuit off");
   Console.println("  Carte    status | verbose on | verbose off | reboot | calib (explications)");
+  Console.println("  Calibrage (station de référence)   correction | correction on | correction off");
   Console.println("  Réseau   wifi scan | wifi connect | diag tls");
   Console.println("  Mise à jour   maj | maj installer");
   Console.printf("Câble USB seulement : ajout / suppression de Wi-Fi, clé, relais, jeton, calib oui, Bluetooth, effacements%s.\n",
@@ -6248,6 +6360,7 @@ void afficherAide(uint8_t source) {
     "  verbose on|off        active / coupe l'affichage automatique des mesures",
     "  reboot                redémarre la carte",
     "  calib | calib oui     calibrage du zéro CO2 : explications | le lance (après 20 min à l'air libre)",
+    "  correction [on|off]   calibrage de l'écran (station de référence, reçu par le relais) : état | active | coupe",
     " Réseau",
     "  wifi list | wifi scan | wifi connect   réseaux en mémoire | visibles | relance la connexion",
     "  wifi add <nom> [mdp] | wifi ent <nom> <identifiant> <mdp> | wifi del <n|nom>   ('aide wifi')",
@@ -6284,7 +6397,8 @@ static void expliquerRefus(const String &bas, uint8_t source) {
   int sp = bas.indexOf(' ');
   String mot = (sp < 0) ? bas : bas.substring(0, sp);
   bool sansSecret = mot.startsWith("page") || mot.startsWith("lum") || mot == "nuit" || mot == "verbose" || mot == "maj" ||
-                    mot == "calib" || mot == "aide" || mot == "help" || mot == "status" || mot == "reboot" || mot == "diag";
+                    mot == "calib" || mot == "aide" || mot == "help" || mot == "status" || mot == "reboot" || mot == "diag" ||
+                    mot == "correction";
   String montre = sansSecret ? bas.substring(0, 40) : ((sp < 0) ? bas.substring(0, 20) : mot.substring(0, 20) + " ...");
   if (mot.startsWith("page")) {   // aussi « page1 », « pages »
     Console.printf("> %s : forme inconnue (%s). Voici les formes possibles :\n", montre.c_str(), origine);
@@ -6319,6 +6433,9 @@ static void expliquerRefus(const String &bas, uint8_t source) {
 void afficherStatus() {
   Console.println("--------- STATUS ---------");
   Console.printf("device_id : %s\n", deviceId.c_str());
+  if (calEcran.version) Console.printf("calibrage écran : du %s, %s (commande correction)\n", calEcran.date,
+                                       correctionCoupee ? "coupé" : "actif");
+  else Console.println("calibrage écran : aucun");
   Console.printf("redémarrage : cause %d (%s) | boot %u\n", (int)esp_reset_reason(),
                  texteCauseRedemarrage(esp_reset_reason()), (unsigned)bootId);
   Console.printf("uptime / mémoire : %lu s | %u octets libres (plus grand bloc : %u)\n", millis() / 1000UL,
@@ -6630,6 +6747,52 @@ void commandeWifi(const String &s) {
   }
 }
 
+// Calibrage reçu par la tâche du relais : appliqué ici (tâche loop, entre deux dessins) et gardé en mémoire.
+void appliquerCalibrageRecu() {
+  if (!calRecuPret) return;
+  CalibrageCarte k;
+  portENTER_CRITICAL(&verrouCal);
+  k = calRecu;
+  calRecuPret = false;
+  portEXIT_CRITICAL(&verrouCal);
+  if (k.version == calEcran.version) return;
+  calEcran = k;
+  prefs.putBytes("cal", &calEcran, sizeof(calEcran));
+  aRedessiner = true;
+  if (calEcran.version == 0) Console.println("Calibrage : aucun calibrage en vigueur, l'écran affiche les mesures brutes.");
+  else Console.printf("Calibrage du %s reçu (station de référence) : l'écran affiche les mesures corrigées. 'correction' : le détail.\n",
+                      calEcran.date);
+}
+
+// Commande « correction » : calibrage de l'écran, coefficients et exemple « brut -> affiché » sur la mesure actuelle.
+void afficherCorrection() {
+  if (calEcran.version == 0) {
+    Console.println("Calibrage : aucun pour l'instant (le site le calcule chaque nuit pendant que le capteur est à côté de la");
+    Console.println("station de référence, dès qu'il a assez de mesures communes ; il arrive ensuite par le relais).");
+    return;
+  }
+  Console.printf("Calibrage du %s (version %lu) : écran %s ; mesures envoyées toujours brutes.\n", calEcran.date,
+                 (unsigned long)calEcran.version, correctionCoupee ? "en valeurs BRUTES (correction on pour corriger)" : "CORRIGÉ");
+  struct { const char* nom; const CoefPM* c; const Mesure* m; } pm[3] = {
+    {"PM1", &calEcran.pm1, &mPM1}, {"PM2.5", &calEcran.pm25, &mPM25}, {"PM10", &calEcran.pm10, &mPM10}};
+  for (auto &p : pm) {
+    if (!p.c->actif) { Console.printf("  %-5s : pas de correction (la mesure brute était meilleure)\n", p.nom); continue; }
+    Console.printf("  %-5s : %.3f + %.4f x brut", p.nom, p.c->a, p.c->b);
+    if (p.c->k > 0) Console.printf(" (séché, k = %.2f)", p.c->k);
+    if (p.c->c != 0) Console.printf(" %+.4f x (HR - %.0f)", p.c->c, p.c->h0);
+    if (p.m->etat == CAPTEUR_OK) Console.printf("  | maintenant %.1f -> %.1f ug/m3", p.m->valeur, valeurCorrigee(*p.m));
+    Console.println();
+  }
+  if (calEcran.co2Actif) {
+    Console.printf("  CO2   : %+.1f ppm", calEcran.co2A);
+    if (calEcran.co2B != 1.0f) Console.printf(" + %.4f x brut", calEcran.co2B);
+    if (mCO2.etat == CAPTEUR_OK) Console.printf("  | maintenant %.0f -> %.0f ppm", mCO2.valeur, valeurCorrigee(mCO2));
+    Console.println();
+  } else {
+    Console.println("  CO2   : pas de correction");
+  }
+}
+
 void executerCommande(const String &cmd) {
   // Les mots-clés ne tiennent pas compte de la casse ("STATUS" marche) ;
   // les valeurs (mots de passe...) gardent leur casse d'origine.
@@ -6690,6 +6853,15 @@ void executerCommande(const String &cmd) {
 #endif
   } else if (bas == "calib") {
     Console.println("Calibrage : l'air doit être extérieur (~400 ppm) depuis 20 min. Tapez 'calib oui' au câble USB pour confirmer.");
+  } else if (bas == "correction" || bas == "correction on" || bas == "correction off") {
+    if (bas != "correction") {
+      correctionCoupee = (bas == "correction off");
+      prefs.putBool("cor_off", correctionCoupee);
+      aRedessiner = true;
+    }
+    afficherCorrection();
+  } else if (bas.startsWith("correction")) {
+    Console.println("Usage : correction | correction on | correction off");
   } else if (bas == "maj" || bas == "maj installer") {
 #if CONSOLE_DISTANTE
     if (!relaisConfigure) { Console.println("Mise à jour : relais non configuré (set relais / set jeton, câble USB)."); return; }
@@ -6858,7 +7030,8 @@ void diagnosticTls() {
 bool commandeAutoriseeADistance(const String &bas) {
   static const char* const AUTORISEES[] = {
     "aide", "help", "status", "verbose on", "verbose off", "calib", "reboot",
-    "wifi scan", "wifi connect", "maj", "maj installer", "diag tls"
+    "wifi scan", "wifi connect", "maj", "maj installer", "diag tls",
+    "correction", "correction on", "correction off"   // calibrage de l'ÉCRAN : sans effet sur les mesures envoyées
   };
   for (const char* a : AUTORISEES) if (bas == a) return true;
   if (bas.startsWith("aide ") || bas.startsWith("help ")) return bas.length() <= 30;   // aide d'un sujet (lecture seule)
@@ -7207,6 +7380,7 @@ void loop() {
   // À chaque tour : commandes tapées (USB), reçues (Bluetooth, relais), coupure de courant, bouton.
   traiterSerie();
   traiterCommandesAttente();
+  appliquerCalibrageRecu();   // calibrage arrivé par le relais : appliqué entre deux dessins
   // Une commande vient peut-être de poser des horloges (tPage de « page ... ») : l'heure lue en début de tour est
   // alors en retard sur elles, et « now - tPage » (non signé) vaudrait ~4 milliards : la rotation avançait aussitôt
   // d'une page, décalant ou annulant la page demandée.

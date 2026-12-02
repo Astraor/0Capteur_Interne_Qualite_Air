@@ -1,6 +1,6 @@
 // Relais Cloudflare de La Bonne M'Air : boîte aux lettres entre la carte et la page console.
 //
-//   carte  --HTTPS-->  /carte/sync       (journal)      <-- commandes en attente, « console ouverte ? »
+//   carte  --HTTPS-->  /carte/sync       (journal)      <-- commandes en attente, « console ouverte ? », calibrage
 //   carte  --HTTPS-->  /carte/manifeste  (mise à jour : firmware.json de la dernière release GitHub)
 //   carte  --HTTPS-->  /carte/firmware   (mise à jour : firmware.bin de cette release, relayé tel quel)
 //   admin  --HTTPS-->  /                 (page console)  /api/connexion  /api/journal  /api/commande ...
@@ -27,13 +27,14 @@ export const SUJETS_AIDE = ["page", "pages", "ecran", "écran", "lum", "nuit", "
 export const COMMANDES_AUTORISEES = [
   "aide", "help", "status", "verbose on", "verbose off", "calib", "reboot",
   "wifi scan", "wifi connect", "maj", "maj installer", "diag tls",
+  "correction", "correction on", "correction off",   // calibrage de l'écran (station de référence) : sans effet sur les envois
   "page", ...["suivante", "+", "precedente", "précédente", "-", "fixe", "auto", ...NOMS_PAGES].map((m) => "page " + m),
   ...SUJETS_AIDE.flatMap((s) => ["aide " + s, "help " + s]),
 ];
 // Commande hors liste : celles de ces familles (sans secret possible) partent quand même à la carte, qui répond par
 // l'aide de la commande (« page 1 » : les formes de « page ») ; celles qui peuvent contenir un mot de passe (Wi-Fi,
 // set...) ne quittent jamais le relais et ne sont pas écrites au journal.
-const FAMILLES_TRANSMISES = ["page", "aide", "help", "lum", "nuit", "verbose", "status", "calib", "maj", "reboot", "diag"];
+const FAMILLES_TRANSMISES = ["page", "aide", "help", "lum", "nuit", "verbose", "status", "calib", "maj", "reboot", "diag", "correction"];
 const MOTS_USB = ["wifi", "set", "bt", "oublier", "vider_file"];
 // Après une commande de la console, la carte échange toutes les 1 s (au lieu de 2 s) pendant cette durée : la commande
 // suivante et les réponses arrivent plus vite.
@@ -51,6 +52,36 @@ export function ligneCarte(txt) {
 }
 export function normaliser(cmd) {
   return String(cmd).toLowerCase().trim().replace(/\s+/g, " ");
+}
+
+// Calibrage de la carte contre la station de référence : calculé chaque nuit par le site (calibration.json, bloc
+// « carte »), relu ici au plus toutes les 3 h, et remis à la carte dans la réponse de /carte/sync seulement quand
+// sa version (en-tête X-Cal) diffère. Il ne corrige que l'AFFICHAGE de la carte : ses envois restent bruts.
+const CAL_RELIRE_MS = 3 * 3600000;
+const BORNES_CAL_PM = [[-30, 30], [0.2, 5], [-2, 2], [0, 2], [0, 100]];   // a, b, c, k, h0 : mêmes bornes que la carte
+// Bloc « carte » de calibration.json vérifié (nombres, bornes physiques) ; null = fichier inutilisable (on garde l'ancien).
+export function blocCalibrage(j) {
+  if (!j || j.format !== 1 || j.indisponible || !j.carte || typeof j.carte !== "object") return null;
+  const k = j.carte, v = Number(k.v);
+  if (!Number.isInteger(v) || v < 0 || v > 0x7fffffff) return null;
+  const bloc = { v, d: String(k.d || "").slice(0, 10) };
+  for (const champ of ["pm1", "pm25", "pm10"]) {
+    if (k[champ] === undefined) continue;
+    const t = k[champ];
+    if (!Array.isArray(t) || t.length !== 5 || !t.every((x, i) => Number.isFinite(x) && x >= BORNES_CAL_PM[i][0] && x <= BORNES_CAL_PM[i][1])) return null;
+    bloc[champ] = t;
+  }
+  if (k.co2 !== undefined) {
+    const t = k.co2;
+    if (!Array.isArray(t) || t.length !== 2 || !t.every(Number.isFinite) || Math.abs(t[0]) > 300 || t[1] < 0.5 || t[1] > 2) return null;
+    bloc.co2 = t;
+  }
+  return bloc;
+}
+function urlCalibration(env) {
+  if (env.URL_CALIBRATION) return env.URL_CALIBRATION;
+  const [proprio, depot] = String(env.DEPOT_GITHUB || "Astraor/0Capteur_Interne_Qualite_Air").split("/");
+  return `https://${proprio.toLowerCase()}.github.io/${depot}/calibration.json`;
 }
 
 const LIGNES_GARDEES = 5000;               // le journal garde les 5000 dernières lignes...
@@ -720,6 +751,32 @@ export class Relais {
     // « presque direct » (un échange toutes les 2 s, 1 s juste après une commande) seulement hors mode économie
     const live = this.niveau() === 0 && maintenant - this.consoleVue < CONSOLE_LIVE_MS;
     const vite = live && (cmds.length > 0 || maintenant - (this.derniereCommande || 0) < RAPIDE_APRES_COMMANDE_MS);
-    return json({ live, vite, cmds: cmds.map((c) => c.texte) });
+    const reponse = { live, vite, cmds: cmds.map((c) => c.texte) };
+    // calibrage : seulement pour une carte qui le connaît (en-tête X-Cal), et seulement s'il a changé pour elle
+    const versionCarte = request.headers.get("X-Cal");
+    if (versionCarte !== null) {
+      const cal = await this.calibrage(maintenant);
+      if (cal) {
+        reponse.calv = cal.v;
+        if (versionCarte !== String(cal.v)) reponse.cal = cal;
+      }
+    }
+    return json(reponse);
+  }
+
+  // Calibrage publié avec le site, gardé dans la table etat (une instance réveillée ne refait pas la requête).
+  // Relu au plus toutes les CAL_RELIRE_MS, même après un échec (jamais une requête à chaque échange de la carte).
+  async calibrage(maintenant) {
+    let cal = null;
+    try { cal = JSON.parse(this.etat.calib || "null"); } catch {}
+    if (maintenant - (Number(this.etat.calib_t) || 0) >= CAL_RELIRE_MS) {
+      this.ecrire("calib_t", maintenant);
+      try {
+        const r = await fetch(urlCalibration(this.env), { headers: { "User-Agent": "mair-relais" }, signal: AbortSignal.timeout(5000) });
+        const bloc = r.ok ? blocCalibrage(await r.json()) : null;
+        if (bloc) { cal = bloc; this.ecrire("calib", JSON.stringify(bloc)); }
+      } catch { /* site injoignable : le calibrage déjà connu reste valable */ }
+    }
+    return cal;
   }
 }

@@ -307,6 +307,11 @@ const GROUPES = [
   { titre: "Capteur de CO₂", touches: [
     { c: "calib", nom: "Procédure de calibrage", aide: "Affiche les étapes (la confirmation se fait au câble USB)", large: true },
   ] },
+  { titre: "Calibrage (station de référence)", touches: [
+    { c: "correction", nom: "État du calibrage", aide: "Coefficients reçus, brut → affiché", large: true },
+    { c: "correction on", nom: "Écran corrigé", aide: "Valeurs calibrées à l'écran" },
+    { c: "correction off", nom: "Écran brut", aide: "Valeurs du capteur, sans correction" },
+  ] },
   { titre: "Diagnostic", touches: [
     { c: "diag tls", nom: "Tester les connexions chiffrées", aide: "AirCarto et relais : certificats, mémoire (~20 s)",
       attente: 300, large: true },
