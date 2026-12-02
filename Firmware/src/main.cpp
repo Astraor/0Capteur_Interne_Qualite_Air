@@ -73,15 +73,14 @@
  *                       (0-2 en direct, plus pour une mesure rejouée une par une)
  *     x_retard_s        mesure envoyée dans un LOT (à la place de x_age_s) : même durée, pour information ; le
  *                       point est déjà daté par « ts », il ne faut rien retrancher
- *     x_co2_max         pic de CO2 sur la période (ppm)
- *     x_pm25_max        pic de PM2.5 sur la période (ug/m3)
- *     x_aeration        1 = chute rapide du CO2 détectée (fenêtre ouverte ?)
- *     x_pct_co2_1000    % du temps au-dessus de 1000 ppm depuis le démarrage
- *     x_reset           cause du dernier redémarrage (esp_reset_reason)
- *     x_alim            1 = secteur, 0 = batterie
- *     x_temp_pm, x_hum_pm   température / humidité internes du NextPM
- *   => 9 champs x_ par mesure (10 au maximum, guide AirCarto) : l'état du NextPM est passé dans le champ officiel
- *      npm_status.
+ *     x_temp_pm, x_hum_pm   température / humidité internes du NextPM (l'humidité sert au calibrage)
+ *     x_n03_05, x_n05_1, x_n1_25, x_n25_5, x_n5_10
+ *                       particules par litre en 5 classes de taille (0,3-0,5 / 0,5-1 / 1-2,5 / 2,5-5 / 5-10 µm),
+ *                       moyenne sur 1 min (micrologiciel du NextPM 1045 ou plus) : UNE mesure par minute, en direct
+ *                       seulement (pas stockées hors ligne). Refusées par AirCarto : coupées jusqu'au redémarrage.
+ *   => 8 champs x_ au plus par mesure (10 au maximum, guide AirCarto) ; l'état du NextPM est dans le champ officiel
+ *      npm_status. Ne partent plus (inutilisés hors de la carte ; l'écran les calcule lui-même) : x_co2_max,
+ *      x_pm25_max, x_aeration, x_pct_co2_1000, x_alim (détection secteur désactivée), x_reset (dans le journal).
  *
  * HORS LIGNE : une mesure envoyée seule est datée par le serveur à sa RÉCEPTION. Rejouée plus tard, elle est donc
  * enregistrée à la mauvaise heure ; on corrige à l'analyse : heure réelle = heure de réception - x_age_s.
@@ -296,6 +295,13 @@ static const char* TZ_FRANCE    = "CET-1CEST,M3.5.0,M10.5.0/3";
 #endif
 #define REG_HUM  0x6A  // centièmes de %
 #define REG_TEMP 0x6B  // centièmes de °C
+// Version du micrologiciel du NextPM (écrite en chiffres hexadécimaux : 0x1047 pour la version 1047), et nombre de
+// particules par litre en 5 classes de taille (0,3-0,5 / 0,5-1 / 1-2,5 / 2,5-5 / 5-10 µm, 2 registres chacune, poids
+// faible d'abord). Guide utilisateur de Tera Sensor : classes en moyenne 10 s depuis 0x1045 (registres 0x80 à 0x89),
+// en moyennes 10 s, 1 min et 15 min depuis 0x1047 (1 min : registres 0x1E à 0x27).
+#define REG_VERSION 0x01
+#define REG_CLASSES 0x1E       // moyenne sur 60 s (micrologiciel 1047 ou plus)
+#define REG_CLASSES_10S 0x80   // moyenne sur 10 s (1045 ou plus)
 
 // Texte associé à chaque bit de l'octet d'état du NextPM (bit 0 = veille ... bit 7 = erreur laser), pour le journal série.
 static const char* const STATUS_BITS[8] = {
@@ -1049,7 +1055,8 @@ enum : uint16_t {
   CH_RSSI = 1 << 0, CH_CO2 = 1 << 1, CH_CO2_MAX = 1 << 2, CH_PM1 = 1 << 3, CH_PM25 = 1 << 4, CH_PM10 = 1 << 5,
   CH_PM25_MAX = 1 << 6, CH_NPM = 1 << 7, CH_TEMP = 1 << 8, CH_HUM = 1 << 9, CH_PCT = 1 << 10,
   CH_ALIM = 1 << 11, CH_AERATION = 1 << 12,  // x_alim et x_aeration sont toujours envoyés : le bit est leur valeur
-  CH_TEMP_ZN = 1 << 13, CH_HUM_ZN = 1 << 14  // valeur arrondie à « -0,0 » (entre -0,05 et 0) : gardée telle quelle
+  CH_TEMP_ZN = 1 << 13, CH_HUM_ZN = 1 << 14,  // valeur arrondie à « -0,0 » (entre -0,05 et 0) : gardée telle quelle
+  CH_CLASSES = 1 << 15   // classes de taille du NextPM (mesure en direct seulement : jamais écrites en flash)
 };
 struct Releve {
   uint16_t champs = 0;      // bits CH_...
@@ -1064,7 +1071,28 @@ struct Releve {
   uint16_t pm1 = 0, pm25 = 0, pm10 = 0, pm25Max = 0;   // dixièmes de ug/m3
   int16_t tempPm = 0, humPm = 0;                       // dixièmes de degré, de %
   uint16_t pctCo2 = 0;                                 // dixièmes de %
+  uint32_t classes[5] = {0, 0, 0, 0, 0};               // particules par litre, 5 classes (si CH_CLASSES)
 };
+// Classes de taille du NextPM (lireClassesNextPM) : lues une fois par minute, portées par la mesure suivante.
+// Elles ne partent qu'avec les mesures en direct (pas de place dans le format binaire hors ligne : il est inchangé).
+enum EtatClasses : uint8_t {
+  CLASSES_INCONNU,    // pas encore lues
+  CLASSES_ACTIVES,    // lues et envoyées
+  CLASSES_VERSION,    // micrologiciel du NextPM trop ancien (ou version illisible) : jamais lues
+  CLASSES_LECTURE,    // lectures ratées ou absurdes ECHECS_CLASSES_MAX fois de suite : plus lues jusqu'au redémarrage
+  CLASSES_REFUSEES    // AirCarto a refusé une mesure qui les portait : plus envoyées jusqu'au redémarrage
+};
+static const uint16_t NEXTPM_VERSION_CLASSES = 1045;       // classes en moyenne 10 s (moyennées ici sur 1 min)
+static const uint16_t NEXTPM_VERSION_CLASSES_60S = 1047;   // classes en moyenne 60 s, lues directement
+static const unsigned long PERIODE_CLASSES_MS = 60000UL;
+static const uint32_t CLASSE_MAX_PAR_LITRE = 10000000UL;   // au-delà : valeur absurde (le NextPM sature bien avant)
+static const uint8_t ECHECS_CLASSES_MAX = 5;
+volatile EtatClasses etatClasses = CLASSES_INCONNU;   // écrit par loop() et par la tâche d'envoi (CLASSES_REFUSEES)
+uint16_t versionNextPM = 0;           // version lisible (1047), 0 : pas encore lue
+uint16_t versionNextPMBrute = 0;      // valeur du registre (0x1047), pour la commande status
+uint32_t classesNextPM[5] = {0, 0, 0, 0, 0};
+bool classesNouvelles = false;        // lues depuis la dernière mesure : la prochaine mesure les porte
+unsigned long tClasses = 0;           // dernière lecture réussie (millis | 1), 0 : jamais
 // Mesures fraîches en attente d'envoi (RAM) : loop() les dépose, la tâche d'envoi les prend.
 // Protégées par mutexEnvoi. Au-delà de NB_PENDANTES, la plus ancienne est sacrifiée.
 #define NB_PENDANTES 4
@@ -2173,9 +2201,11 @@ void forcerEtat(Mesure &m, EtatCapteur etat) {
 
 // Une valeur PM = 2 registres de 16 bits (poids faible d'abord), en millièmes de ug/m3.
 // i = position de la valeur dans la réponse (0 pour le 1er couple de registres, 1 pour le 2e...).
+uint32_t mot32Reponse(uint8_t i) {
+  return ((uint32_t)nextpm.getResponseBuffer(2 * i + 1) << 16) | nextpm.getResponseBuffer(2 * i);
+}
 float pmDepuisReponse(uint8_t i) {
-  uint32_t raw = ((uint32_t)nextpm.getResponseBuffer(2 * i + 1) << 16) | nextpm.getResponseBuffer(2 * i);
-  return raw / 1000.0f;
+  return mot32Reponse(i) / 1000.0f;
 }
 
 // Renvoie -1 si le capteur n'a pas répondu.
@@ -2243,6 +2273,92 @@ void lireNextPM() {
     if (nextpm.readHoldingRegisters(REG_HUM, 1) == nextpm.ku8MBSuccess)
       humPM = nextpm.getResponseBuffer(0) / 100.0f;
   }
+}
+
+// Version du registre 0x01 -> nombre lisible : le guide écrit les versions en chiffres hexadécimaux (0x1047 = version
+// 1047). Une valeur sous 0x1000 est gardée telle quelle (au cas où un micrologiciel l'écrirait en décimal).
+uint16_t versionLisible(uint16_t v) {
+  if (v < 0x1000) return v;
+  return (uint16_t)(((v >> 12) & 0xF) * 1000 + ((v >> 8) & 0xF) * 100 + ((v >> 4) & 0xF) * 10 + (v & 0xF));
+}
+
+// Classes de taille du NextPM, publiées une fois par minute pour la mesure suivante. D'abord la version du micrologiciel
+// (une fois) : avant 1045, pas de classes, on ne les lit jamais. 1047 ou plus : moyenne sur 60 s, une lecture par
+// minute. 1045 et 1046 : moyenne sur 10 s seulement, lue toutes les 10 s et moyennée ici sur 6 lectures (1 min).
+// Lecture des 10 registres en une requête ; refusée, classe par classe (comme pour les PM). Appelée par lireCapteurs
+// quand le NextPM donne des mesures valables.
+void lireClassesNextPM(unsigned long now) {
+  static unsigned long tEssai = 0;
+  static bool dejaEssaye = false;
+  static uint8_t echecs = 0;
+  static bool groupee = true;
+  static uint64_t somme[5] = {0, 0, 0, 0, 0};   // lectures sur 10 s en cours de moyenne (1045 et 1046)
+  static uint8_t nSomme = 0;
+  if (etatClasses != CLASSES_INCONNU && etatClasses != CLASSES_ACTIVES) return;
+  const bool dixSecondes = versionNextPM != 0 && versionNextPM < NEXTPM_VERSION_CLASSES_60S;
+  if (dejaEssaye && now - tEssai < (dixSecondes ? 10000UL : PERIODE_CLASSES_MS)) return;
+  dejaEssaye = true;
+  tEssai = now;
+  if (versionNextPM == 0) {
+    if (nextpm.readHoldingRegisters(REG_VERSION, 1) != nextpm.ku8MBSuccess || nextpm.getResponseBuffer(0) == 0) {
+      if (++echecs >= ECHECS_CLASSES_MAX) {
+        etatClasses = CLASSES_VERSION;
+        Console.println("NextPM : version du micrologiciel illisible : classes de taille non envoyées.");
+      }
+      return;
+    }
+    echecs = 0;
+    versionNextPMBrute = nextpm.getResponseBuffer(0);
+    versionNextPM = versionLisible(versionNextPMBrute);
+    if (versionNextPM < NEXTPM_VERSION_CLASSES) {
+      etatClasses = CLASSES_VERSION;
+      Console.printf("NextPM : micrologiciel %u (classes de taille à partir de %u) : classes non envoyées.\n",
+                     (unsigned)versionNextPM, (unsigned)NEXTPM_VERSION_CLASSES);
+      return;
+    }
+    Console.printf("NextPM : micrologiciel %u : classes de taille envoyées une fois par minute (%s).\n", (unsigned)versionNextPM,
+                   versionNextPM >= NEXTPM_VERSION_CLASSES_60S ? "moyenne du capteur sur 60 s" : "6 lectures de sa moyenne sur 10 s");
+    if (versionNextPM < NEXTPM_VERSION_CLASSES_60S) return;   // lectures toutes les 10 s à partir de maintenant
+  }
+  const uint16_t reg = (versionNextPM >= NEXTPM_VERSION_CLASSES_60S) ? REG_CLASSES : REG_CLASSES_10S;
+  uint32_t c[5];
+  bool ok = false;
+  if (groupee) {
+    if (nextpm.readHoldingRegisters(reg, 10) == nextpm.ku8MBSuccess) {
+      for (uint8_t i = 0; i < 5; i++) c[i] = mot32Reponse(i);
+      ok = true;
+    } else {
+      groupee = false;
+      LOG("NextPM : lecture groupée des classes refusée, lecture classe par classe.\n");
+    }
+  }
+  if (!ok) {
+    ok = true;
+    for (uint8_t i = 0; i < 5 && ok; i++) {
+      if (nextpm.readHoldingRegisters(reg + 2 * i, 2) == nextpm.ku8MBSuccess) c[i] = mot32Reponse(0);
+      else ok = false;
+    }
+  }
+  for (uint8_t i = 0; i < 5 && ok; i++) if (c[i] > CLASSE_MAX_PAR_LITRE) ok = false;
+  if (!ok) {
+    if (++echecs >= ECHECS_CLASSES_MAX) {
+      etatClasses = CLASSES_LECTURE;
+      Console.printf("NextPM : classes de taille illisibles %u fois de suite : plus lues jusqu'au prochain démarrage.\n",
+                     (unsigned)ECHECS_CLASSES_MAX);
+    }
+    return;
+  }
+  echecs = 0;
+  if (versionNextPM < NEXTPM_VERSION_CLASSES_60S) {   // moyenne sur 10 s : on en fait la moyenne sur 6 lectures (1 min)
+    for (uint8_t i = 0; i < 5; i++) somme[i] += c[i];
+    if (++nSomme < 6) return;
+    for (uint8_t i = 0; i < 5; i++) { c[i] = (uint32_t)((somme[i] + nSomme / 2) / nSomme); somme[i] = 0; }
+    nSomme = 0;
+  }
+  memcpy(classesNextPM, c, sizeof(c));
+  classesNouvelles = true;
+  tClasses = now | 1UL;
+  if (etatClasses == CLASSES_INCONNU) etatClasses = CLASSES_ACTIVES;
 }
 
 // Lit le MH-Z19C (CO2 en ppm). Pendant le préchauffage il n'y a pas de valeur fiable : on le signale simplement.
@@ -2348,6 +2464,7 @@ void lireCapteurs() {
   else mCO2.aJour = false;
   if (premiere || mPM25.etat != CAPTEUR_ERREUR || now - tPM >= LECTURE_EN_PANNE_MS) { tPM = now; lireNextPM(); }
   else { mPM1.aJour = false; mPM25.aJour = false; mPM10.aJour = false; }
+  if (mPM25.etat == CAPTEUR_OK && mPM25.aJour) lireClassesNextPM(now);   // une fois par minute
   premiere = false;
 #endif
   // journal : une ligne toutes les 10 s (une par seconde rendrait le moniteur illisible)
@@ -2485,7 +2602,7 @@ static uint16_t crc16(const uint8_t* d, size_t n) {
 
 void coderMesure(const Releve &m, uint8_t* o) {
   o[0] = MESURE_FORMAT;
-  ecrire16(o + 1, m.champs);
+  ecrire16(o + 1, (uint16_t)(m.champs & ~CH_CLASSES));   // les classes de taille ne sont pas stockées
   ecrire32(o + 3, m.uptime);
   ecrire32(o + 7, m.epoch);
   ecrire32(o + 11, m.boot);
@@ -3205,8 +3322,14 @@ bool mesurerPeriode(Releve &m) {
     signe("x_temp_pm", tempPM, m.tempPm, CH_TEMP, CH_TEMP_ZN);
     signe("x_hum_pm", humPM, m.humPm, CH_HUM, CH_HUM_ZN);
   }
-  // Champs personnalisés « x_ » (10 au maximum, imposé par AirCarto ; 9 utilisés) : alimentation, aération détectée,
-  // % du temps au-dessus de 1000 ppm, cause du dernier redémarrage.
+  // Classes de taille lues depuis la mesure précédente (une fois par minute) : portées par cette mesure seulement.
+  if (classesNouvelles && etatClasses == CLASSES_ACTIVES) {
+    memcpy(m.classes, classesNextPM, sizeof(m.classes));
+    m.champs |= CH_CLASSES;
+  }
+  classesNouvelles = false;
+  // Valeurs gardées dans la mesure (et en flash) mais plus envoyées à AirCarto (voir champsReleve) : alimentation,
+  // aération détectée, % du temps au-dessus de 1000 ppm, cause du dernier redémarrage.
   if (estSurSecteur) m.champs |= CH_ALIM;
   if (aerationPeriode) m.champs |= CH_AERATION;
   if (nCO2Total > 0) { m.pctCo2 = (uint16_t)enDixiemes(100.0f * nCO2Haut / nCO2Total); m.champs |= CH_PCT; }
@@ -3220,8 +3343,11 @@ bool mesurerPeriode(Releve &m) {
   return true;
 }
 
-// Champs d'une mesure (de uptime à x_reset), dans l'ordre où ils partent vers AirCarto. Servent à la mesure seule
-// (ligneDepuisMesure) et aux points d'un lot (pointDuLot) : même code, donc mêmes valeurs.
+// Champs d'une mesure, dans l'ordre où ils partent vers AirCarto. Servent à la mesure seule (ligneDepuisMesure) et aux
+// points d'un lot (pointDuLot) : même code, donc mêmes valeurs.
+// Champs x_ (10 au plus par mesure, guide AirCarto) : x_temp_pm, x_hum_pm, les 5 classes de taille (une mesure par
+// minute) et x_age_s ou x_retard_s ajouté à l'envoi : 8 au plus. Ne partent plus (inutilisés par le site, le relais et
+// le calibrage ; l'écran les calcule lui-même) : x_co2_max, x_pm25_max, x_aeration, x_pct_co2_1000, x_alim, x_reset.
 void champsReleve(JsonDocument &doc, const Releve &m) {
   // JsonString(nom, true) : clé gardée par adresse, sans copie (comme avec doc["..."]).
   auto entier = [&doc](const char* nom, int v) { doc[JsonString(nom, true)] = v; };
@@ -3236,18 +3362,17 @@ void champsReleve(JsonDocument &doc, const Releve &m) {
   if (a(CH_RSSI)) entier("rssi", m.rssi);
   positif("heap", m.heap);
   if (a(CH_CO2)) entier("co2", m.co2);
-  if (a(CH_CO2_MAX)) entier("x_co2_max", m.co2Max);
   if (a(CH_PM1)) dixieme("pm1", m.pm1);
   if (a(CH_PM25)) dixieme("pm25", m.pm25);
   if (a(CH_PM10)) dixieme("pm10", m.pm10);
-  if (a(CH_PM25_MAX)) dixieme("x_pm25_max", m.pm25Max);
   if (a(CH_NPM)) entier("npm_status", m.statutPm);
   if (a(CH_TEMP)) dixiemeSigne("x_temp_pm", m.tempPm, CH_TEMP_ZN);
   if (a(CH_HUM)) dixiemeSigne("x_hum_pm", m.humPm, CH_HUM_ZN);
-  entier("x_alim", a(CH_ALIM) ? 1 : 0);
-  entier("x_aeration", a(CH_AERATION) ? 1 : 0);
-  if (a(CH_PCT)) dixieme("x_pct_co2_1000", m.pctCo2);
-  entier("x_reset", m.reset);
+  // Classes de taille du NextPM (particules par litre), sauf si AirCarto les a refusées (voir couperClasses)
+  if (a(CH_CLASSES) && etatClasses != CLASSES_REFUSEES) {
+    static const char* const NOMS[5] = { "x_n03_05", "x_n05_1", "x_n1_25", "x_n25_5", "x_n5_10" };
+    for (uint8_t i = 0; i < 5; i++) positif(NOMS[i], m.classes[i]);
+  }
 }
 
 // Ligne JSON d'une mesure, telle qu'elle part vers AirCarto (envoyerLigne retire ensuite _u, _e, _b et ajoute x_age_s).
@@ -3375,6 +3500,19 @@ void rejouerUneLigne() {
 // mesure à la fois. Lue aussi par loop() (rythme des mesures).
 bool lotsUtilisables() {
   return !lotsArretes && unParUnRestant == 0 && nbAttenteTexte == 0 && nbAttenteBin > 0 && heureValide();
+}
+
+// La mesure partait-elle avec les classes de taille ? (voir champsReleve)
+static bool avecClasses(const Releve &m) {
+  return (m.champs & CH_CLASSES) && etatClasses != CLASSES_REFUSEES;
+}
+// Refus 400 d'un envoi dont la mesure fraîche portait les classes de taille : nouveaux champs refusés par AirCarto
+// (noms inconnus, trop de champs x_…). Elles sont coupées jusqu'au prochain démarrage et la mesure repart sans elles au
+// créneau suivant : rien n'est perdu. (Si le refus venait d'autre chose, l'envoi suivant, sans classes, le dira.)
+static void couperClasses() {
+  etatClasses = CLASSES_REFUSEES;
+  Console.printf("AirCarto refuse les classes de taille du NextPM (%s) : plus envoyées jusqu'au prochain démarrage, "
+                 "mesure renvoyée sans elles.\n", messageRefus[0] ? messageRefus : "sans explication");
 }
 
 // Lot trop gros pour la mémoire, refusé pour sa taille ou envoi raté : le suivant fera moitié moins.
@@ -3591,6 +3729,12 @@ ResultatPush envoyerLot(const Releve *fraiche) {
         Console.printf("Lot de %u octets refusé (trop gros) : le suivant sera plus petit.\n", (unsigned)octets);
         break;
       }
+      // La mesure fraîche portait les classes de taille : elles sont en cause en premier (nouveaux champs). Le lot
+      // repart sans elles au créneau suivant (la fraîche est remise en file par gererEnvois).
+      if (fraiche && avecClasses(*fraiche)) {
+        couperClasses();
+        break;
+      }
       // 400 : une mesure du lot est refusée (le serveur dit laquelle). Ces mesures repartent une par une : seule la
       // fautive sera écartée. Plusieurs lots refusés de suite : le serveur n'en veut plus, lots arrêtés.
       unParUnRestant = dansLot + ecartees;
@@ -3677,6 +3821,11 @@ void gererEnvois(unsigned long now) {
     String ligne;
     ligneDepuisMesure(m, ligne);
     ResultatPush r = envoyerLigne(ligne);
+    if (r == PUSH_REJETE && avecClasses(m)) {   // refus dû aux classes de taille : la mesure repart sans elles
+      couperClasses();
+      if (!remettrePendante(m)) stockerMesure(m);
+      return;
+    }
     if (r == PUSH_REPORTE && remettrePendante(m)) return;   // rien n'est parti : elle attend en RAM le créneau suivant
     if (r == PUSH_REESSAYER || r == PUSH_CLE_INVALIDE || r == PUSH_ATTENDRE || r == PUSH_REPORTE) stockerMesure(m);
     return;
@@ -6509,6 +6658,18 @@ void afficherStatus() {
                     : "certificat du serveur ENT : NON vérifié, mot de passe ENT exposé (voir src/ca_eduroam.h.exemple)");
 #endif
   Console.printf("heure NTP : %s | mode nuit : %s\n", heureValide() ? "valide" : "pas encore", estNuit() ? "oui" : "non");
+  // NextPM : version et classes de taille (voir lireClassesNextPM)
+  if (versionNextPM) Console.printf("NextPM : micrologiciel %u (registre 0x%04X)", (unsigned)versionNextPM, (unsigned)versionNextPMBrute);
+  else Console.print("NextPM : micrologiciel pas encore lu");
+  switch (etatClasses) {
+    case CLASSES_ACTIVES:
+      Console.printf(" | classes de taille : envoyées (une mesure par minute), lues il y a %lu s\n", (millis() - tClasses) / 1000UL);
+      break;
+    case CLASSES_VERSION:  Console.println(" | classes de taille : non disponibles (micrologiciel trop ancien ou illisible)"); break;
+    case CLASSES_LECTURE:  Console.println(" | classes de taille : illisibles (plus lues jusqu'au redémarrage)"); break;
+    case CLASSES_REFUSEES: Console.println(" | classes de taille : refusées par AirCarto (plus envoyées jusqu'au redémarrage)"); break;
+    default:               Console.println(" | classes de taille : première lecture en attente"); break;
+  }
   afficherLuminosite();
   afficherPage();
   Console.printf("clé du groupe : %s%s\n", cleOK() ? "présente (32 car.)" : "ABSENTE ou mauvaise longueur",
