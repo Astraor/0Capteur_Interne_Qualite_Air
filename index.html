@@ -1968,9 +1968,9 @@
 <!-- Traductions : un fichier par langue, puis le moteur. L'ordre compte (voir js/i18n.js).
      ?v=… : à changer à chaque modification de ces fichiers, sinon le navigateur peut garder l'ancienne version en cache
      (la page affichait alors les noms des clés, « pied.devise »…). -->
-<script src="lang/fr.js?v=20261202a"></script>
-<script src="lang/en.js?v=20261202a"></script>
-<script src="lang/ja.js?v=20261202a"></script>
+<script src="lang/fr.js?v=20261202b"></script>
+<script src="lang/en.js?v=20261202b"></script>
+<script src="lang/ja.js?v=20261202b"></script>
 <script src="js/i18n.js?v=20261124b"></script>
 <!-- Logo LED de la carte : onglet animé, écran d'entrée, introduction, chargement, pied de page (initLogosLed) -->
 <script src="js/logo-led.js?v=20261129a"></script>
@@ -3642,9 +3642,11 @@ function initZoomGraphe(id) {
 //    chaque mesure, les mesures officielles de la station où le capteur est installé (API ouverte d'AtmoSud, sans clé,
 //    licence ODbL : la source est citée sous le graphe). Quart d'heure jusqu'à 7 jours affichés, heure au-delà.
 //    Les valeurs récentes sont « non encore validées » (pré-validation automatique) : AtmoSud peut les corriger ensuite.
-// 2. CALIBRAGE : calibration.json est recalculé chaque nuit et à chaque publication (.github/scripts/calibrer.mjs) à
-//    partir des heures où capteur et station mesuraient côte à côte. Une grandeur n'est corrigée que si la correction
-//    a fait ses preuves (« applique » : erreur réduite d'au moins 10 % sur des jours non utilisés pour l'ajuster).
+// 2. CALIBRAGE : calibration.json est recalculé toutes les heures pendant une colocalisation (chaque nuit sinon, et à
+//    chaque publication : .github/scripts/calibrer.mjs) à partir des heures où capteur et station mesuraient côte à
+//    côte. Correction PROGRESSIVE : seule une part (poids) de la correction est appliquée tant qu'elle reste incertaine ;
+//    les coefficients publiés l'incluent déjà. Une grandeur n'est corrigée que si la correction a fait ses preuves
+//    (« applique » : erreur réduite d'au moins 10 % sur des heures non utilisées pour l'ajuster).
 //    La correction est appliquée à la lecture des points (lirePoints, versMesures) : cartes, verdict, graphes et export
 //    la voient tous. Le serveur garde les mesures BRUTES : un meilleur calibrage s'applique aussi à tout l'historique.
 //    Interrupteur « Mesures corrigées » pour revenir aux mesures brutes (choix mémorisé).
@@ -3655,7 +3657,7 @@ const CODES_REF = { "68": "pm1", "39": "pm25", "24": "pm10", "17": "co2" };   //
 const REF_QUART_MAX_MS = 7 * 86400000 + 3600000;   // au-delà : moyennes horaires de la station (réponse 4 fois plus légère)
 const REF_FRAICHEUR_MS = 5 * 60000;                // la station publie au quart d'heure, avec 15 à 30 min de retard
 const REF_REESSAI_MS = 2 * 60000;
-const CALIBRAGE_FRAICHEUR_MS = 6 * 3600000;        // calibration.json change au plus une fois par nuit (et à chaque publication)
+const CALIBRAGE_FRAICHEUR_MS = 3600000;            // calibration.json est recalculé toutes les heures pendant une colocalisation
 let refActive = lireMemoire("station-ref") === true;
 let refDonnees = null;     // { debut, fin, res, quand, series: { pm25: [{ t, v }] }, derniere }
 let refEnCours = null;     // requête en cours (une seule à la fois)
@@ -3845,18 +3847,24 @@ function texteCalibrage() {
   const m = calibrage.mesures || {};
   const ordre = ["pm25", "pm10", "pm1", "co2"].filter(k => m[k]);
   const appliques = ordre.filter(k => m[k].applique);
-  const date = calibrage.calcule_le ? I18N.date(Date.parse(calibrage.calcule_le), { day: "numeric", month: "long" }) : "";
+  const date = calibrage.calcule_le
+    ? I18N.date(Date.parse(calibrage.calcule_le), { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) : "";
   const heures = Math.max(0, ...ordre.map(k => m[k].heures || 0));
   const station = (calibrage.station && calibrage.station.nom) || STATION_REF.nom;
   if (!appliques.length) {
     const seuils = calibrage.methode || {};
     if (ordre.some(k => m[k].etat !== "insuffisant")) return trad("calib.sans_gain", { h: heures, station, date });
-    return trad("calib.collecte", { h: heures, min: seuils.heures_min || 48, jours: seuils.jours_min || 3, station });
+    return trad("calib.collecte", { h: heures, min: seuils.heures_min || 12, station });
   }
-  const gains = appliques.map(k => trad("calib.gain", { nom: nomChamp(k), g: m[k].gain_pct })).join(I18N.langue() === "ja" ? "、" : ", ");
+  // correction progressive : sa part appliquée est rappelée tant qu'elle n'est pas complète
+  const gains = appliques.map(k => (estNombre(m[k].poids) && m[k].poids < 0.995)
+    ? trad("calib.gain_partiel", { nom: nomChamp(k), g: m[k].gain_pct, p: Math.round(100 * m[k].poids) })
+    : trad("calib.gain", { nom: nomChamp(k), g: m[k].gain_pct })).join(I18N.langue() === "ja" ? "、" : ", ");
   const etat = appliques.every(k => m[k].etat === "valide") ? trad("calib.valide") : trad("calib.provisoire");
   const cle = correctionVoulue ? "calib.actif" : "calib.coupe";
-  return trad(cle, { etat, date, h: heures, station, gains });
+  const partiel = appliques.some(k => estNombre(m[k].poids) && m[k].poids < 0.995);
+  return trad(cle, { etat, date, h: heures, station, gains })
+    + (partiel ? (I18N.langue() === "ja" ? "" : " ") + trad("calib.progressive") : "");
 }
 
 function initStationRef() {

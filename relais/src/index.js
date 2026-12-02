@@ -55,9 +55,10 @@ export function normaliser(cmd) {
 }
 
 // Calibrage de la carte contre la station de référence : calculé chaque nuit par le site (calibration.json, bloc
-// « carte »), relu ici au plus toutes les 3 h, et remis à la carte dans la réponse de /carte/sync seulement quand
-// sa version (en-tête X-Cal) diffère. Il ne corrige que l'AFFICHAGE de la carte : ses envois restent bruts.
-const CAL_RELIRE_MS = 3 * 3600000;
+// « carte »), relu ici au plus une fois par heure (il est recalculé toutes les heures pendant une colocalisation), et
+// remis à la carte dans la réponse de /carte/sync seulement quand sa version (en-tête X-Cal) diffère. Il ne corrige que
+// l'AFFICHAGE de la carte : ses envois restent bruts.
+const CAL_RELIRE_MS = 3600000;
 const BORNES_CAL_PM = [[-30, 30], [0.2, 5], [-2, 2], [0, 2], [0, 100]];   // a, b, c, k, h0 : mêmes bornes que la carte
 // Bloc « carte » de calibration.json vérifié (nombres, bornes physiques) ; null = fichier inutilisable (on garde l'ancien).
 export function blocCalibrage(j) {
