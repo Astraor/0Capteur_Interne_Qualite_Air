@@ -1,0 +1,165 @@
+// Calibrage du capteur contre la station AtmoSud où il est installé : lancé par .github/workflows/pages.yml à chaque
+// publication du site (et chaque nuit), il écrit calibration.json dans le site publié. Aucun commit.
+//
+//   node .github/scripts/calibrer.mjs _site/calibration.json
+//
+// 1. Lit calibration/colocation.json : station, carte, périodes où le capteur était à côté de la station.
+// 2. Mesures de la station : API ouverte d'AtmoSud (quart d'heure, licence ODbL), par tranches de 7 jours.
+// 3. Mesures du capteur : relais Cloudflare du site (mesures brutes, tranches d'1 jour), ou AirCarto directement si le
+//    secret AIRCARTO_CLE est fourni. Heure réelle de chaque mesure (x_age_s), comme le site.
+// 4. Calcul : voir calibrage-calcul.mjs (appariement, modèles, régression robuste, validation croisée par jour).
+// 5. Échec (réseau, API) : on republie le calibrage déjà en ligne, pour ne jamais perdre une correction valable ;
+//    sinon un fichier « indisponible ». Le script ne fait jamais échouer la publication du site.
+import { readFileSync, writeFileSync } from "node:fs";
+import * as C from "./calibrage-calcul.mjs";
+
+const SORTIE = process.argv[2] || "calibration.json";
+const CONFIG = "calibration/colocation.json";
+const API_ATMOSUD = "https://api.atmosud.org/observations/stations/mesures";
+const API_AIRCARTO = "https://api.aircarto.fr/iut-amu/data";
+const CODES = { "68": "pm1", "39": "pm25", "24": "pm10", "17": "co2" };   // codes ISO des polluants (AtmoSud)
+const JOUR_MS = 86400000;
+const TRANCHE_REF_MS = 7 * JOUR_MS;
+const TRANCHE_CAPTEUR_MS = JOUR_MS;
+const REJEU_MAX_MS = 4 * JOUR_MS;   // une mesure rejouée après une coupure arrive jusqu'à ~4 j plus tard au serveur
+const AGE_MAX_S = 31 * 86400;
+
+const iso = t => new Date(t).toISOString().replace(/\.\d{3}Z$/, "Z");
+
+async function lireJson(url, essais = 3) {
+  let derniere;
+  for (let i = 0; i < essais; i++) {
+    try {
+      const rep = await fetch(url, { signal: AbortSignal.timeout(60000), headers: { "User-Agent": "la-bonne-mair-calibrage" } });
+      if (!rep.ok) throw new Error("HTTP " + rep.status + " sur " + new URL(url).host);
+      return await rep.json();
+    } catch (e) {
+      derniere = e;
+      await new Promise(r => setTimeout(r, 2000 * (i + 1)));
+    }
+  }
+  throw derniere;
+}
+
+// Où lire les mesures du capteur : AirCarto (avec la clé du groupe) ou le relais du site (adresse lue dans index.html).
+function sourceCapteur() {
+  if (process.env.AIRCARTO_CLE) return { url: API_AIRCARTO, cle: process.env.AIRCARTO_CLE.trim() };
+  const m = /const\s+URL_API\s*=\s*"(https:\/\/[^"]+)"/.exec(readFileSync("index.html", "utf8"));
+  if (!m) throw new Error("adresse du relais introuvable dans index.html");
+  return { url: m[1], cle: "" };
+}
+
+async function mesuresStation(station, debut, fin) {
+  const sortie = [];
+  for (let a = debut; a < fin; a += TRANCHE_REF_MS) {
+    const params = new URLSearchParams({
+      station_id: station, polluant_id: Object.keys(CODES).join(","), temporalite: "quart-horaire", format: "json",
+      date_debut: iso(a).replace("Z", "+00:00"), date_fin: iso(Math.min(fin, a + TRANCHE_REF_MS)).replace("Z", "+00:00"),
+    });
+    const json = await lireJson(API_ATMOSUD + "?" + params);
+    for (const m of json.mesures || []) {
+      const champ = CODES[m.polluant_id];
+      const t = Date.parse(m.date_debut);
+      // valeurs « validée » et « non encore validée » (pré-validation automatique) ; les invalidées sont écartées
+      if (!champ || m.valeur === null || !Number.isFinite(t) || /invalid/i.test(m.validation || "")) continue;
+      sortie.push({ t, champ, valeur: Number(m.valeur) });
+    }
+  }
+  return sortie;
+}
+
+async function mesuresCapteur(src, carte, debut, fin) {
+  const vus = new Set(), sortie = [];
+  for (let a = debut; a < fin; a += TRANCHE_CAPTEUR_MS) {
+    const params = new URLSearchParams({ start: iso(a), end: iso(Math.min(fin, a + TRANCHE_CAPTEUR_MS)) });
+    if (carte) params.set("device_id", carte);
+    if (src.cle) params.set("key", src.cle);
+    const json = await lireJson(src.url + "?" + params);
+    if (!json.ok) throw new Error("serveur des mesures : " + (json.message || "réponse refusée"));
+    for (const p of json.points || []) {
+      const cle = p.time + "|" + (p.device_id || "");
+      if (vus.has(cle)) continue;
+      vus.add(cle);
+      const recu = Date.parse(p.time);
+      const age = Number(p.x_age_s);
+      const t = Number.isFinite(age) && age >= 0 && age <= AGE_MAX_S ? recu - age * 1000 : recu;
+      const nb = k => (p[k] === null || p[k] === undefined || p[k] === "" ? NaN : Number(p[k]));
+      sortie.push({
+        t, pm1: nb("pm1"), pm25: nb("pm25"), pm10: nb("pm10"), co2: nb("co2"), hum: nb("x_hum_pm"),
+        statut: Number.isFinite(nb("npm_status")) ? nb("npm_status") : undefined,
+        uptime: nb("uptime"),
+      });
+    }
+    await new Promise(r => setTimeout(r, 1100));   // le relais accepte 60 requêtes par minute
+  }
+  return sortie;
+}
+
+async function calculer() {
+  const cfg = JSON.parse(readFileSync(CONFIG, "utf8"));
+  const maintenant = Date.now();
+  const periodes = (cfg.periodes || [])
+    .map(p => ({ debut: Date.parse(p.debut), fin: p.fin ? Date.parse(p.fin) : Infinity }))
+    .filter(p => Number.isFinite(p.debut) && p.debut < maintenant);
+  if (!periodes.length) throw new Error("aucune période de colocalisation dans " + CONFIG);
+  const debut = Math.min(...periodes.map(p => p.debut));
+  const finRef = Math.min(maintenant, Math.max(...periodes.map(p => p.fin)));
+  const finCapteur = Math.min(maintenant, finRef + REJEU_MAX_MS);
+  const carte = (cfg.carte || "").replace(/[^0-9A-Fa-f]/g, "").toUpperCase();
+
+  const [ref, points] = [await mesuresStation(cfg.station, debut, finRef), await mesuresCapteur(sourceCapteur(), carte, debut, finCapteur)];
+  console.log(`Station ${cfg.station} : ${ref.length} valeurs ; capteur : ${points.length} mesures.`);
+  const { quarts, heures } = C.apparier(points, ref, periodes);
+  const mesures = {};
+  for (const champ of [...C.CHAMPS_PM, "co2"]) mesures[champ] = C.calibrerGrandeur(champ, heures[champ]);
+  const toutesHeures = Object.values(heures).flatMap(h => h.t);
+  const date = iso(maintenant);
+  return {
+    format: 1,
+    calcule_le: date,
+    station: { id: cfg.station, nom: cfg.nom_station || cfg.station, source: "AtmoSud", licence: "ODbL" },
+    capteur: carte || null,
+    colocation: {
+      periodes: cfg.periodes,
+      premiere_heure: toutesHeures.length ? iso(Math.min(...toutesHeures)) : null,
+      derniere_heure: toutesHeures.length ? iso(Math.max(...toutesHeures)) : null,
+      quarts_apparies: quarts.length,
+    },
+    methode: {
+      pas: "1h", quart_minutes_min: C.MINUTES_MIN, quarts_par_heure_min: C.QUARTS_MIN,
+      heures_min: C.HEURES_MIN, jours_min: C.JOURS_MIN, heures_valide: C.HEURES_VALIDE, gain_min_pct: 100 * C.GAIN_MIN,
+      regression: "Huber (IRLS)", validation: "croisée par jour",
+    },
+    decalage_horloge: C.diagnosticDecalage(quarts),
+    mesures,
+    carte: C.blocCarte(mesures, date.slice(0, 10)),
+  };
+}
+
+function urlPubliee() {
+  const depot = process.env.GITHUB_REPOSITORY || "";
+  const [proprio, nom] = depot.split("/");
+  return proprio && nom ? `https://${proprio.toLowerCase()}.github.io/${nom}/calibration.json` : null;
+}
+
+let resultat;
+try {
+  resultat = await calculer();
+  for (const [k, m] of Object.entries(resultat.mesures)) {
+    console.log(`${k} : ${m.etat}${m.applique ? " (appliqué, " + m.modele + ", gain " + m.gain_pct + " %)" : ""} — ${m.heures} h sur ${m.jours} j${m.raison ? " — " + m.raison : ""}`);
+  }
+} catch (e) {
+  console.log("::warning::Calibrage non recalculé : " + e.message);
+  const url = urlPubliee();
+  try {
+    if (!url) throw new Error("adresse du site inconnue");
+    resultat = await lireJson(url, 2);
+    if (resultat.format !== 1) throw new Error("calibrage publié illisible");
+    resultat.derniere_tentative = { date: iso(Date.now()), erreur: e.message };
+    console.log("Calibrage déjà en ligne republié tel quel.");
+  } catch (e2) {
+    resultat = { format: 1, calcule_le: iso(Date.now()), indisponible: true, erreur: e.message, mesures: {}, carte: { v: 0 } };
+  }
+}
+writeFileSync(SORTIE, JSON.stringify(resultat, null, 1) + "\n");
+console.log("Écrit : " + SORTIE);

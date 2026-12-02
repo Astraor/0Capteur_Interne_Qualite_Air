@@ -1,0 +1,386 @@
+// Calcul du calibrage des capteurs contre une station de référence (fonctions pures, sans réseau).
+// Utilisé par calibrer.mjs (publication du site). Testable seul : aucune dépendance.
+//
+// MÉTHODE (choisie pour un capteur optique de particules et un capteur NDIR de CO2 placés à côté d'une station) :
+//  1. Appariement au QUART D'HEURE : moyenne des mesures du capteur sur le même quart d'heure que la station
+//     (au moins MINUTES_MIN minutes différentes couvertes), puis moyennes HORAIRES (au moins 3 quarts d'heure appariés
+//     sur 4). L'heure lisse le bruit de comptage des deux appareils, comme dans les protocoles de colocalisation.
+//  2. Trois modèles candidats pour chaque taille de particules (y = station, x = capteur, h = humidité interne du NextPM) :
+//       - lineaire      : y = a + b·x
+//       - lineaire_hr   : y = a + b·x + c·(h − h0)                (régression multiple, type correction EPA)
+//       - hygroscopique : y = a + b·x / (1 + k·aw/(1 − aw)), aw = h/100   (grossissement des particules humides,
+//                         loi de κ-Köhler ; k est cherché sur une grille)
+//     CO2 : décalage seul, y = x + a. La gamme extérieure (≈ 420-550 ppm) est trop étroite pour estimer une pente
+//     qu'on appliquerait ensuite à 1500 ppm en intérieur.
+//  3. Ajustement ROBUSTE (M-estimateur de Huber, moindres carrés repondérés) : un panache local (fumeur, travaux)
+//     ou une valeur aberrante de l'un des deux appareils pèse moins qu'en moindres carrés ordinaires.
+//  4. Choix du modèle par VALIDATION CROISÉE PAR JOUR : chaque jour est prédit par un modèle ajusté sur les AUTRES jours.
+//     Un modèle plus complexe n'est retenu que s'il réduit l'erreur validée d'au moins GAIN_COMPLEXITE.
+//  5. La correction n'est APPLIQUÉE que si elle réduit l'erreur validée d'au moins GAIN_MIN par rapport à la mesure brute
+//     (sinon elle ferait plus de mal que de bien), avec des coefficients dans des bornes physiques.
+//  6. Indicateurs : R², RMSE, biais, droite orthogonale corrigé/station et incertitude élargie relative au seuil
+//     (formule du guide européen d'équivalence GDE, reprise par la CEN/TS 17660), avant et après correction.
+
+export const MINUTES_MIN = 10;        // minutes couvertes sur 15 pour qu'un quart d'heure du capteur compte
+export const QUARTS_MIN = 3;          // quarts d'heure appariés sur 4 pour qu'une heure compte
+export const HEURES_MIN = 48;         // en dessous : pas de calibrage (trop peu de données)
+export const JOURS_MIN = 3;           // jours distincts (la validation croisée en a besoin)
+export const HEURES_VALIDE = 168;     // une semaine : calibrage « valide » (avant : « provisoire »)
+export const JOURS_VALIDE = 7;
+export const GAIN_MIN = 0.10;         // la correction doit réduire l'erreur validée d'au moins 10 %
+export const GAIN_COMPLEXITE = 0.03;  // un modèle à paramètre en plus doit faire gagner au moins 3 %
+export const UPTIME_MIN_S = 300;      // 5 min après un démarrage : capteurs pas encore stabilisés
+const HUBER_C = 1.345;                // réglage classique (95 % d'efficacité si les erreurs sont normales)
+const GRILLE_K = Array.from({ length: 50 }, (_, i) => +(0.02 * (i + 1)).toFixed(2));   // 0,02 … 1,00
+const H_MAX = 95;                     // humidité plafonnée (aw → 1 ferait exploser la correction)
+
+export const CHAMPS_PM = ["pm1", "pm25", "pm10"];
+// Seuils où l'incertitude élargie est évaluée : passage « Dégradé » → « Mauvais » de l'indice ATMO (PM1 : seuils PM2.5)
+export const SEUILS_INCERTITUDE = { pm1: 25, pm25: 25, pm10: 50, co2: 1000 };
+// Bornes physiques des coefficients (les mêmes sont vérifiées par le relais et par la carte)
+export const BORNES = {
+  pm: { a: [-30, 30], b: [0.2, 5], c: [-2, 2], k: [0, 2], h0: [0, 100] },
+  co2: { a: [-300, 300], b: [0.5, 2] },
+};
+
+const QUART_MS = 900000, HEURE_MS = 3600000;
+
+// ---------- petits outils ----------
+export function mediane(t) {
+  if (!t.length) return NaN;
+  const s = [...t].sort((x, y) => x - y), m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+function quantile(t, q) {
+  if (!t.length) return NaN;
+  const s = [...t].sort((x, y) => x - y), p = (s.length - 1) * q, i = Math.floor(p);
+  return i + 1 < s.length ? s[i] + (s[i + 1] - s[i]) * (p - i) : s[i];
+}
+const moyenne = t => t.reduce((s, v) => s + v, 0) / t.length;
+const arrondi = (v, d) => (Number.isFinite(v) ? Number(v.toFixed(d)) : null);
+const dansBornes = (v, [lo, hi]) => Number.isFinite(v) && v >= lo && v <= hi;
+
+// Système linéaire A·x = b (pivot de Gauss partiel) ; null si singulier.
+function resoudre(A, b) {
+  const n = b.length, M = A.map((l, i) => [...l, b[i]]);
+  for (let c = 0; c < n; c++) {
+    let p = c;
+    for (let l = c + 1; l < n; l++) if (Math.abs(M[l][c]) > Math.abs(M[p][c])) p = l;
+    if (Math.abs(M[p][c]) < 1e-12) return null;
+    [M[c], M[p]] = [M[p], M[c]];
+    for (let l = 0; l < n; l++) {
+      if (l === c) continue;
+      const f = M[l][c] / M[c][c];
+      for (let k = c; k <= n; k++) M[l][k] -= f * M[c][k];
+    }
+  }
+  return M.map((l, i) => l[n] / l[i]);
+}
+
+// Moindres carrés pondérés : lignes X (avec la colonne 1), cibles y, poids w (facultatifs).
+function moindresCarres(X, y, w) {
+  const p = X[0].length, A = Array.from({ length: p }, () => new Array(p).fill(0)), B = new Array(p).fill(0);
+  for (let i = 0; i < X.length; i++) {
+    const wi = w ? w[i] : 1;
+    for (let j = 0; j < p; j++) {
+      B[j] += wi * X[i][j] * y[i];
+      for (let k = j; k < p; k++) A[j][k] += wi * X[i][j] * X[i][k];
+    }
+  }
+  for (let j = 0; j < p; j++) for (let k = 0; k < j; k++) A[j][k] = A[k][j];
+  return resoudre(A, B);
+}
+
+const produit = (l, beta) => l.reduce((s, v, j) => s + v * beta[j], 0);
+
+// M-estimateur de Huber par moindres carrés repondérés. Échelle : MAD des résidus (robuste).
+// echelleFixe : impose l'échelle (pour comparer plusieurs transformations de x sur la même base).
+export function huber(X, y, echelleFixe) {
+  let beta = moindresCarres(X, y);
+  if (!beta) return null;
+  let echelle = echelleFixe || 0;
+  for (let it = 0; it < 60; it++) {
+    const r = y.map((yi, i) => yi - produit(X[i], beta));
+    if (!echelleFixe) {
+      const mr = mediane(r);
+      echelle = 1.4826 * mediane(r.map(v => Math.abs(v - mr)));
+    }
+    if (!(echelle > 1e-9)) break;
+    const w = r.map(ri => { const u = Math.abs(ri) / (HUBER_C * echelle); return u <= 1 ? 1 : 1 / u; });
+    const nouveau = moindresCarres(X, y, w);
+    if (!nouveau) break;
+    const ecart = Math.max(...nouveau.map((v, j) => Math.abs(v - beta[j]) / (Math.abs(beta[j]) + 1e-6)));
+    beta = nouveau;
+    if (ecart < 1e-8) break;
+  }
+  // perte de Huber totale (pour choisir k du modèle hygroscopique à échelle commune)
+  let perte = 0;
+  if (echelle > 1e-9) {
+    for (let i = 0; i < y.length; i++) {
+      const u = Math.abs(y[i] - produit(X[i], beta)) / echelle;
+      perte += u <= HUBER_C ? 0.5 * u * u : HUBER_C * (u - 0.5 * HUBER_C);
+    }
+  }
+  return { beta, echelle, perte };
+}
+
+// ---------- modèles ----------
+// Coefficients : { a, b, c, k, h0 } (PM) ou { a, b } (CO2). La même formule est codée dans le site (index.html)
+// et dans la carte (corrigerPM / corrigerCO2 du firmware) : à garder identique.
+export function sec(x, h, k) {
+  if (!(k > 0) || !Number.isFinite(h)) return x;
+  const aw = Math.min(Math.max(h, 0), H_MAX) / 100;
+  return x / (1 + k * aw / (1 - aw));
+}
+export function predire(coef, x, h) {
+  if (coef.modele === "decalage") return coef.a + (coef.b ?? 1) * x;
+  const hh = Number.isFinite(h) ? h : coef.h0;
+  const y = coef.a + coef.b * sec(x, hh, coef.k || 0) + (coef.c || 0) * (hh - coef.h0);
+  return Math.max(0, y);
+}
+
+function ajusterModele(modele, d) {
+  const h0 = moyenne(d.h);
+  if (modele === "decalage") {
+    const r = huber(d.x.map(() => [1]), d.y.map((v, i) => v - d.x[i]));
+    return r && { modele, a: r.beta[0], b: 1 };
+  }
+  if (modele === "lineaire") {
+    const r = huber(d.x.map(x => [1, x]), d.y);
+    return r && { modele, a: r.beta[0], b: r.beta[1], c: 0, k: 0, h0 };
+  }
+  if (modele === "lineaire_hr") {
+    const r = huber(d.x.map((x, i) => [1, x, d.h[i] - h0]), d.y);
+    return r && { modele, a: r.beta[0], b: r.beta[1], c: r.beta[2], k: 0, h0 };
+  }
+  if (modele === "hygroscopique") {
+    const base = huber(d.x.map(x => [1, x]), d.y);
+    if (!base) return null;
+    let meilleur = null;
+    for (const k of GRILLE_K) {
+      const r = huber(d.x.map((x, i) => [1, sec(x, d.h[i], k)]), d.y, base.echelle);
+      if (r && (!meilleur || r.perte < meilleur.perte)) meilleur = { ...r, k };
+    }
+    return meilleur && { modele, a: meilleur.beta[0], b: meilleur.beta[1], c: 0, k: meilleur.k, h0 };
+  }
+  throw new Error("modèle inconnu : " + modele);
+}
+
+// ---------- indicateurs ----------
+// p = valeurs comparées (capteur brut ou corrigé), r = station
+export function indicateurs(p, r, seuil) {
+  const n = p.length;
+  if (n < 3) return null;
+  const mp = moyenne(p), mr = moyenne(r);
+  let sse = 0, sst = 0, sae = 0, spp = 0, srr = 0, spr = 0;
+  for (let i = 0; i < n; i++) {
+    const e = p[i] - r[i];
+    sse += e * e; sae += Math.abs(e);
+    sst += (r[i] - mr) ** 2;
+    spp += (p[i] - mp) ** 2; srr += (r[i] - mr) ** 2; spr += (p[i] - mp) * (r[i] - mr);
+  }
+  // droite orthogonale p = a + b·r (régression de Deming à variances égales, comme le guide GDE)
+  const b = spr !== 0 ? (spp - srr + Math.sqrt((spp - srr) ** 2 + 4 * spr * spr)) / (2 * spr) : NaN;
+  const a = mp - b * mr;
+  let incertitude = null;
+  if (Number.isFinite(b) && seuil && n > 2) {
+    let rss = 0;
+    for (let i = 0; i < n; i++) rss += (p[i] - a - b * r[i]) ** 2;
+    // u²(seuil) = RSS/(n−2) + (a + (b − 1)·seuil)²  (incertitude de la référence négligée : estimation prudente)
+    const u = Math.sqrt(rss / (n - 2) + (a + (b - 1) * seuil) ** 2);
+    incertitude = 200 * u / seuil;
+  }
+  return {
+    n,
+    r2: arrondi(sst > 0 ? 1 - sse / sst : NaN, 3),
+    r: arrondi(spp > 0 && srr > 0 ? spr / Math.sqrt(spp * srr) : NaN, 3),
+    rmse: arrondi(Math.sqrt(sse / n), 2),
+    mae: arrondi(sae / n, 2),
+    biais: arrondi(mp - mr, 2),
+    pente: arrondi(b, 3),
+    ordonnee: arrondi(a, 2),
+    incertitude_pct: arrondi(incertitude, 0),
+  };
+}
+
+// Validation croisée par jour : chaque jour est prédit par le modèle ajusté sur les autres jours.
+function validationCroisee(modele, d) {
+  const jours = [...new Set(d.jour)];
+  const pred = new Array(d.y.length).fill(NaN);
+  for (const j of jours) {
+    const app = { x: [], y: [], h: [] }, test = [];
+    d.jour.forEach((dj, i) => {
+      if (dj === j) test.push(i);
+      else { app.x.push(d.x[i]); app.y.push(d.y[i]); app.h.push(d.h[i]); }
+    });
+    if (app.x.length < 12) return null;
+    const coef = ajusterModele(modele, app);
+    if (!coef) return null;
+    test.forEach(i => { pred[i] = predire(coef, d.x[i], d.h[i]); });
+  }
+  return pred;
+}
+
+function coefficientsPlausibles(coef) {
+  if (coef.modele === "decalage") return dansBornes(coef.a, BORNES.co2.a) && dansBornes(coef.b, BORNES.co2.b);
+  const B = BORNES.pm;
+  return dansBornes(coef.a, B.a) && dansBornes(coef.b, B.b) && dansBornes(coef.c, B.c) && dansBornes(coef.k, B.k)
+    && dansBornes(coef.h0, B.h0);
+}
+
+// Calibre une grandeur. d = { x: [], y: [], h: [], jour: [] } (heures appariées). Renvoie le bilan complet.
+export function calibrerGrandeur(champ, d) {
+  const co2 = champ === "co2";
+  const seuil = SEUILS_INCERTITUDE[champ];
+  const heures = d.y.length;
+  const jours = new Set(d.jour).size;
+  const bilan = {
+    etat: "insuffisant", applique: false, modele: null, heures, jours,
+    plage_ref: heures ? [arrondi(quantile(d.y, 0.05), 1), arrondi(quantile(d.y, 0.95), 1)] : null,
+    avant: indicateurs(d.x, d.y, seuil),
+  };
+  if (heures < HEURES_MIN || jours < JOURS_MIN) {
+    bilan.raison = `il faut au moins ${HEURES_MIN} h de mesures communes sur ${JOURS_MIN} jours (${heures} h sur ${jours} j)`;
+    return bilan;
+  }
+  const candidats = co2 ? ["decalage"] : ["lineaire", "lineaire_hr", "hygroscopique"];
+  const evals = {};
+  for (const m of candidats) {
+    const pred = validationCroisee(m, d);
+    if (!pred) continue;
+    evals[m] = { pred, vc: indicateurs(pred, d.y, seuil) };
+  }
+  bilan.candidats = Object.fromEntries(Object.entries(evals).map(([m, e]) => [m, { rmse_vc: e.vc.rmse, r2_vc: e.vc.r2 }]));
+  // choix : le plus simple, sauf si un modèle plus riche fait gagner au moins GAIN_COMPLEXITE en erreur validée
+  const base = candidats.find(m => evals[m]);
+  if (!base) { bilan.raison = "validation croisée impossible"; return bilan; }
+  let choix = base;
+  for (const m of candidats) {
+    if (m === base || !evals[m]) continue;
+    if (evals[m].vc.rmse <= evals[base].vc.rmse * (1 - GAIN_COMPLEXITE) && evals[m].vc.rmse < evals[choix].vc.rmse) choix = m;
+  }
+  const coef = ajusterModele(choix, d);
+  if (!coef) { bilan.raison = "ajustement impossible"; return bilan; }
+  Object.assign(bilan, {
+    modele: choix,
+    a: arrondi(coef.a, 3), b: arrondi(coef.b, 4),
+    ...(co2 ? {} : { c: arrondi(coef.c, 4), k: arrondi(coef.k, 3), h0: arrondi(coef.h0, 1) }),
+    apres: evals[choix].vc,   // erreur VALIDÉE (jours non vus par l'ajustement)
+    apres_ajuste: indicateurs(d.x.map((x, i) => predire(coef, x, d.h[i])), d.y, seuil),
+  });
+  bilan.etat = heures >= HEURES_VALIDE && jours >= JOURS_VALIDE ? "valide" : "provisoire";
+  const gain = bilan.avant.rmse > 0 ? 1 - bilan.apres.rmse / bilan.avant.rmse : 0;
+  bilan.gain_pct = arrondi(100 * gain, 0);
+  if (!coefficientsPlausibles(coef)) bilan.raison = "coefficients hors des bornes physiques : correction non appliquée";
+  else if (gain < GAIN_MIN) bilan.raison = `gain insuffisant (${bilan.gain_pct} % < ${100 * GAIN_MIN} %) : la mesure brute est gardée`;
+  else bilan.applique = true;
+  return bilan;
+}
+
+// ---------- appariement ----------
+// pointsCapteur : [{ t (ms, heure réelle), pm1, pm25, pm10, co2, hum, statut, uptime }]
+// ref : [{ t (début du quart d'heure, ms), champ, valeur }] ; periodes : [{ debut, fin }] (ms, fin = Infinity si ouverte)
+// Renvoie { quarts, heures } : heures[champ] = { x, y, h, jour, t }.
+export function apparier(pointsCapteur, ref, periodes) {
+  const dedans = t => periodes.some(p => t >= p.debut && t < p.fin);
+  const cases = new Map();
+  for (const p of pointsCapteur) {
+    if (!Number.isFinite(p.t) || !dedans(p.t)) continue;
+    if (Number.isFinite(p.uptime) && p.uptime < UPTIME_MIN_S) continue;
+    const q = Math.floor(p.t / QUART_MS) * QUART_MS;
+    let c = cases.get(q);
+    if (!c) cases.set(q, c = { pm: { pm1: 0, pm25: 0, pm10: 0, n: 0, min: new Set() }, co2: { s: 0, n: 0, min: new Set() }, h: [] });
+    const minute = Math.floor(p.t / 60000);
+    const pmOk = (p.statut === undefined || p.statut === 0)
+      && CHAMPS_PM.every(k => Number.isFinite(p[k]) && p[k] >= 0 && p[k] < 1000);
+    if (pmOk) {
+      CHAMPS_PM.forEach(k => { c.pm[k] += p[k]; });
+      c.pm.n++; c.pm.min.add(minute);
+      if (Number.isFinite(p.hum) && p.hum >= 0 && p.hum <= 100) c.h.push(p.hum);
+    }
+    if (Number.isFinite(p.co2) && p.co2 >= 300 && p.co2 <= 5000) { c.co2.s += p.co2; c.co2.n++; c.co2.min.add(minute); }
+  }
+  const refs = new Map();
+  for (const r of ref) {
+    if (!Number.isFinite(r.valeur) || !dedans(r.t)) continue;
+    if (!refs.has(r.t)) refs.set(r.t, {});
+    refs.get(r.t)[r.champ] = r.valeur;
+  }
+  // quarts d'heure appariés
+  const quarts = [];
+  for (const [t, c] of cases) {
+    const r = refs.get(t);
+    if (!r) continue;
+    const q = { t, x: {}, y: {}, h: c.h.length ? moyenne(c.h) : NaN };
+    if (c.pm.min.size >= MINUTES_MIN) CHAMPS_PM.forEach(k => { if (Number.isFinite(r[k])) { q.x[k] = c.pm[k] / c.pm.n; q.y[k] = r[k]; } });
+    if (c.co2.min.size >= MINUTES_MIN && Number.isFinite(r.co2)) { q.x.co2 = c.co2.s / c.co2.n; q.y.co2 = r.co2; }
+    if (Object.keys(q.x).length) quarts.push(q);
+  }
+  quarts.sort((a, b) => a.t - b.t);
+  // heures : moyenne des quarts appariés (au moins QUARTS_MIN)
+  const parHeure = new Map();
+  for (const q of quarts) {
+    const hT = Math.floor(q.t / HEURE_MS) * HEURE_MS;
+    if (!parHeure.has(hT)) parHeure.set(hT, []);
+    parHeure.get(hT).push(q);
+  }
+  const heures = {};
+  for (const champ of [...CHAMPS_PM, "co2"]) heures[champ] = { x: [], y: [], h: [], jour: [], t: [] };
+  for (const [hT, qs] of [...parHeure].sort((a, b) => a[0] - b[0])) {
+    for (const champ of Object.keys(heures)) {
+      const ok = qs.filter(q => q.x[champ] !== undefined);
+      if (ok.length < QUARTS_MIN) continue;
+      const hs = ok.map(q => q.h).filter(Number.isFinite);
+      const H = heures[champ];
+      H.x.push(moyenne(ok.map(q => q.x[champ])));
+      H.y.push(moyenne(ok.map(q => q.y[champ])));
+      H.h.push(hs.length ? moyenne(hs) : NaN);
+      H.jour.push(new Date(hT).toISOString().slice(0, 10));
+      H.t.push(hT);
+    }
+  }
+  // humidité manquante sur une heure : moyenne de la grandeur (les modèles en ont besoin)
+  for (const H of Object.values(heures)) {
+    const hs = H.h.filter(Number.isFinite), hm = hs.length ? moyenne(hs) : 50;
+    H.h = H.h.map(v => (Number.isFinite(v) ? v : hm));
+  }
+  return { quarts, heures };
+}
+
+// Décalage d'horloge entre capteur et station : corrélation des PM2.5 au quart d'heure pour des décalages de
+// −60 à +60 min. Diagnostic seulement (0 attendu) : un meilleur décalage non nul signalerait un problème d'horodatage.
+export function diagnosticDecalage(quarts, champ = "pm25") {
+  const x = new Map(), y = new Map();
+  quarts.forEach(q => { if (q.x[champ] !== undefined) { x.set(q.t, q.x[champ]); y.set(q.t, q.y[champ]); } });
+  const res = {};
+  let meilleur = null;
+  for (let L = -4; L <= 4; L++) {
+    const a = [], b = [];
+    for (const [t, v] of x) { const w = y.get(t + L * QUART_MS); if (w !== undefined) { a.push(v); b.push(w); } }
+    if (a.length < 24) continue;
+    const r = indicateurs(a, b).r;
+    res[L * 15] = r;
+    if (r !== null && (!meilleur || r > meilleur.r)) meilleur = { minutes: L * 15, r };
+  }
+  return { meilleur_min: meilleur ? meilleur.minutes : null, correlation: res };
+}
+
+// Bloc compact envoyé à la carte (par le relais) : seulement les grandeurs dont la correction est appliquée.
+// v : empreinte des coefficients sur 31 bits (change seulement quand ils changent ; entier positif que la carte lit sans
+// perte), 0 = aucune correction.
+export function blocCarte(mesures, date) {
+  const bloc = {};
+  for (const champ of CHAMPS_PM) {
+    const m = mesures[champ];
+    if (m && m.applique) bloc[champ] = [m.a, m.b, m.c, m.k, m.h0];
+  }
+  if (mesures.co2 && mesures.co2.applique) bloc.co2 = [mesures.co2.a, mesures.co2.b];
+  const texte = JSON.stringify(bloc);
+  let v = 0;
+  if (texte !== "{}") {
+    v = 0x811c9dc5;                                    // empreinte FNV-1a 32 bits
+    for (let i = 0; i < texte.length; i++) { v ^= texte.charCodeAt(i); v = Math.imul(v, 0x01000193) >>> 0; }
+    v = (v >>> 1) || 1;
+  }
+  return { v, d: date, ...bloc };
+}

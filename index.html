@@ -660,6 +660,16 @@
 
   .outils-graphe { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 16px; margin: 0 0 12px; }
   .outils-graphe .puces { flex: 1 1 auto; margin: 0; }
+  /* Station de référence et calibrage : interrupteurs + une ligne d'état chacun (vide = cachée) */
+  .comparer { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; }
+  .comparer .option { font-size: .85rem; gap: 10px; }
+  .comparer .option[hidden] { display: none; }
+  .ref-etat { flex: 1 1 100%; margin: 0; font: 500 .74rem/1.5 var(--mono); color: var(--doux); }
+  .ref-etat:empty { display: none; }
+  .ref-etat .trait { display: inline-block; width: 18px; margin-right: 6px; vertical-align: middle; border-top: 2px dashed currentColor; }
+  .ref-etat a { color: inherit; }
+  .ref-etat.erreur { color: var(--encre); }
+  .lg-val i.ref { background: transparent !important; border: 2px dashed var(--c); }
 
   /* Calendrier « Dates précises » : blanc = des mesures existent ce jour-là, noir = aucune mesure (jour non sélectionnable) */
   .cal {
@@ -1720,6 +1730,22 @@
     <div class="bloc-corps revele" style="--d:1">
       <div class="outils-graphe">
         <div class="puces" role="group" aria-label="Mesures affichées sur le graphe" data-i18n-attr="aria-label:graphe.puces"></div>
+        <!-- Comparaison avec la station officielle où le capteur est installé, et calibrage qui en découle
+             (voir « Station de référence et calibrage » dans le script) -->
+        <div class="comparer">
+          <label class="option">
+            <input type="checkbox" id="station-ref">
+            <span class="interrupteur" aria-hidden="true"></span>
+            <span data-i18n="ref.interrupteur">Station Longchamp (AtmoSud)</span>
+          </label>
+          <label class="option" id="option-correction" hidden>
+            <input type="checkbox" id="correction-mesures" checked>
+            <span class="interrupteur" aria-hidden="true"></span>
+            <span data-i18n="calib.interrupteur">Mesures corrigées (calibrage)</span>
+          </label>
+          <p class="ref-etat" id="ref-etat" aria-live="polite"></p>
+          <p class="ref-etat" id="cal-etat"></p>
+        </div>
       </div>
       <div class="zone-graphe">
         <canvas id="graphe-air" role="img" aria-label="Courbes des particules fines PM1, PM2.5, PM10 et du CO₂ sur la période choisie" data-i18n-attr="aria-label:pm.aria"></canvas>
@@ -1942,9 +1968,9 @@
 <!-- Traductions : un fichier par langue, puis le moteur. L'ordre compte (voir js/i18n.js).
      ?v=… : à changer à chaque modification de ces fichiers, sinon le navigateur peut garder l'ancienne version en cache
      (la page affichait alors les noms des clés, « pied.devise »…). -->
-<script src="lang/fr.js?v=20261129a"></script>
-<script src="lang/en.js?v=20261129a"></script>
-<script src="lang/ja.js?v=20261129a"></script>
+<script src="lang/fr.js?v=20261202a"></script>
+<script src="lang/en.js?v=20261202a"></script>
+<script src="lang/ja.js?v=20261202a"></script>
 <script src="js/i18n.js?v=20261124b"></script>
 <!-- Logo LED de la carte : onglet animé, écran d'entrée, introduction, chargement, pied de page (initLogosLed) -->
 <script src="js/logo-led.js?v=20261129a"></script>
@@ -2543,7 +2569,7 @@ function lirePoints(points, periode, maintenant, freq) {
     if (t < debut) return;                 // mesurée avant la période affichée
     const v = {};
     let utile = false;
-    noms.forEach(k => { if (plausible(k, p[k])) { v[k] = p[k]; utile = true; } });
+    noms.forEach(k => { if (plausible(k, p[k])) { v[k] = corrigerMesure(k, p[k], p); utile = true; } });
     if (utile) lus.push({ t, v, d: p.device_id || "", r: h.age !== null && h.age > SEUIL_REJOUE_S });
   });
   if (lus.length === 0) return null;
@@ -2954,8 +2980,9 @@ function ecrireLecture(chart, idx) {
   affiches.forEach(d => {
     const v = d.data[idx];
     const item = el("div", "lg-val");
-    const pastille = el("i");
-    pastille.style.background = d.borderColor;
+    const pastille = el("i", d.ref ? "ref" : "");
+    if (d.ref) pastille.style.setProperty("--c", d.borderColor);
+    else pastille.style.background = d.borderColor;
     item.append(pastille, el("span", "lg-nom", d.label));
     if (v == null) {
       item.append(el("span", "lg-unite", trad("graphe.pas_de_mesure")));
@@ -3067,9 +3094,9 @@ function construirePuces(idCanvas, utiles) {
       puce.classList.toggle("off", !caseC.checked);
       const chart = graphes[idCanvas];
       if (!chart) return;
-      const i = chart.data.datasets.findIndex(d => d.champ === c);
-      if (i < 0) return;
-      chart.setDatasetVisibility(i, caseC.checked);
+      let trouve = false;
+      chart.data.datasets.forEach((d, i) => { if (d.champ === c) { chart.setDatasetVisibility(i, caseC.checked); trouve = true; } });
+      if (!trouve) return;
       chart.update();
       chart.__idx = undefined;
       fixerHauteurLecture(chart);
@@ -3277,7 +3304,7 @@ function dessinerApercu(chart, nav) {
   const n = chart.__temps.length;
   if (n < 2) return;
   chart.data.datasets.forEach((d, k) => {
-    if (!chart.isDatasetVisible(k)) return;
+    if (!chart.isDatasetVisible(k) || d.ref) return;   // l'aperçu ne montre que le capteur
     let mini = Infinity, maxi = -Infinity;
     d.data.forEach(v => { if (v != null) { if (v < mini) mini = v; if (v > maxi) maxi = v; } });
     if (!Number.isFinite(mini)) return;
@@ -3305,7 +3332,7 @@ function majPanneauEchelle(chart, nav) {
   const id = chart.canvas.id;
   const axes = ["y", "y1"].filter(a => chart.options.scales[a]);
   const nomAxe = axe => {
-    const champs = chart.data.datasets.filter(d => d.yAxisID === axe);
+    const champs = chart.data.datasets.filter(d => d.yAxisID === axe && !d.ref);
     return champs.map(d => d.label).join(" · ") + " (" + (champs[0] ? champs[0].unite : "") + ")";
   };
   const signature = axes.map(nomAxe).join("|") + "|" + I18N.langue();
@@ -3608,7 +3635,255 @@ function initZoomGraphe(id) {
   }
 }
 
-function dessiner(idCanvas, serie, champs, animer) {
+// =====================================================================
+// Station de référence et calibrage
+// =====================================================================
+// 1. COMPARAISON : l'interrupteur « Station Longchamp (AtmoSud) » superpose au graphe, en pointillés de la couleur de
+//    chaque mesure, les mesures officielles de la station où le capteur est installé (API ouverte d'AtmoSud, sans clé,
+//    licence ODbL : la source est citée sous le graphe). Quart d'heure jusqu'à 7 jours affichés, heure au-delà.
+//    Les valeurs récentes sont « non encore validées » (pré-validation automatique) : AtmoSud peut les corriger ensuite.
+// 2. CALIBRAGE : calibration.json est recalculé chaque nuit et à chaque publication (.github/scripts/calibrer.mjs) à
+//    partir des heures où capteur et station mesuraient côte à côte. Une grandeur n'est corrigée que si la correction
+//    a fait ses preuves (« applique » : erreur réduite d'au moins 10 % sur des jours non utilisés pour l'ajuster).
+//    La correction est appliquée à la lecture des points (lirePoints, versMesures) : cartes, verdict, graphes et export
+//    la voient tous. Le serveur garde les mesures BRUTES : un meilleur calibrage s'applique aussi à tout l'historique.
+//    Interrupteur « Mesures corrigées » pour revenir aux mesures brutes (choix mémorisé).
+const STATION_REF = { id: "FR03043", nom: "Marseille-Longchamp" };
+const API_REF = "https://api.atmosud.org/observations/stations/mesures";
+const URL_REF_STATION = "https://www.atmosud.org/";
+const CODES_REF = { "68": "pm1", "39": "pm25", "24": "pm10", "17": "co2" };   // codes ISO des polluants
+const REF_QUART_MAX_MS = 7 * 86400000 + 3600000;   // au-delà : moyennes horaires de la station (réponse 4 fois plus légère)
+const REF_FRAICHEUR_MS = 5 * 60000;                // la station publie au quart d'heure, avec 15 à 30 min de retard
+const REF_REESSAI_MS = 2 * 60000;
+const CALIBRAGE_FRAICHEUR_MS = 6 * 3600000;        // calibration.json change au plus une fois par nuit (et à chaque publication)
+let refActive = lireMemoire("station-ref") === true;
+let refDonnees = null;     // { debut, fin, res, quand, series: { pm25: [{ t, v }] }, derniere }
+let refEnCours = null;     // requête en cours (une seule à la fois)
+let refEchec = null;       // { quand, message } : dernière erreur (on réessaie au bout de REF_REESSAI_MS)
+let refsAffichees = null;  // courbes de la station du dernier dessin (null : aucune valeur sur la période affichée)
+let calibrage = null;      // contenu de calibration.json
+let calibrageQuand = 0;
+let correctionVoulue = lireMemoire("correction-mesures") !== false;
+
+// ---------- correction des mesures ----------
+// Même formule que le script de calibrage (predire) et que la carte (corrigerPM / corrigerCO2) :
+//   PM  : y = a + b·x_sec + c·(h − h0), x_sec = x / (1 + k·aw/(1 − aw)), aw = h/100 (humidité interne du NextPM)
+//   CO2 : y = a + b·x
+function coefCorrection(champ, p) {
+  if (!correctionVoulue || !calibrage || !calibrage.mesures) return null;
+  const m = calibrage.mesures[champ];
+  if (!m || !m.applique || !estNombre(m.a) || !estNombre(m.b)) return null;
+  // seulement la carte calibrée (une autre carte du groupe garde ses mesures brutes)
+  if (calibrage.capteur && p && p.device_id && String(p.device_id).replace(/[^0-9a-f]/gi, "").toUpperCase() !== calibrage.capteur) return null;
+  return m;
+}
+function corrigerMesure(champ, x, p) {
+  const m = coefCorrection(champ, p);
+  if (!m) return x;
+  if (champ === "co2") return m.a + m.b * x;
+  const h0 = estNombre(m.h0) ? m.h0 : 50;
+  const hum = p ? Number(p.x_hum_pm) : NaN;
+  const h = Number.isFinite(hum) && hum >= 0 && hum <= 100 ? hum : h0;
+  let xs = x;
+  if (m.k > 0) { const aw = Math.min(Math.max(h, 0), 95) / 100; xs = x / (1 + m.k * aw / (1 - aw)); }
+  return Math.max(0, m.a + m.b * xs + (m.c || 0) * (h - h0));
+}
+const correctionAppliquee = () => !!(correctionVoulue && calibrage && calibrage.mesures
+  && Object.values(calibrage.mesures).some(m => m && m.applique));
+
+// Relit les mesures déjà reçues (sans requête) : après un changement de calibrage ou de l'interrupteur.
+function relireMesures() {
+  if (!pointsBruts || !cache || pointsBruts.periode !== cache.periode) return;
+  const r = lirePoints(pointsBruts.points, cache.periode, Date.now(), pointsBruts.freq);
+  if (!r) return;
+  cache = Object.assign({}, cache, { lus: r.lus, stats: statistiques(r.lus), rejouees: r.rejouees, sansAge: r.sansAge });
+  afficherTout();
+}
+
+async function chargerCalibrage() {
+  if (Date.now() - calibrageQuand < CALIBRAGE_FRAICHEUR_MS) return;
+  calibrageQuand = Date.now();
+  let lu = null;
+  try {
+    const rep = await fetch("calibration.json", { cache: "no-cache" });
+    if (rep.ok) lu = await rep.json();
+  } catch (e) { /* pas encore publié, ou hors ligne : mesures brutes */ }
+  const avant = JSON.stringify(calibrage && calibrage.mesures);
+  calibrage = (lu && lu.format === 1) ? lu : null;
+  majOptionCorrection();
+  if (JSON.stringify(calibrage && calibrage.mesures) !== avant) relireMesures();
+  else ecrireEtatRef();
+}
+
+function majOptionCorrection() {
+  const option = document.getElementById("option-correction");
+  const caseC = document.getElementById("correction-mesures");
+  if (!option || !caseC) return;
+  option.hidden = !(calibrage && calibrage.mesures && Object.values(calibrage.mesures).some(m => m && m.applique));
+  caseC.checked = correctionVoulue;
+}
+
+// ---------- mesures de la station ----------
+const isoRef = t => new Date(t).toISOString().replace(/\.\d{3}Z$/, "+00:00");
+
+async function chargerRef(debut, fin, res) {
+  const params = new URLSearchParams({
+    station_id: STATION_REF.id, polluant_id: Object.keys(CODES_REF).join(","), format: "json",
+    temporalite: res === 900000 ? "quart-horaire" : "horaire",
+    date_debut: isoRef(Math.floor(debut / res) * res - res), date_fin: isoRef(fin),
+  });
+  const rep = await fetch(API_REF + "?" + params, { cache: "no-cache" });
+  if (!rep.ok) throw new Error("AtmoSud : HTTP " + rep.status);
+  const json = await rep.json();
+  const series = {};
+  let derniere = 0;
+  (json.mesures || []).forEach(m => {
+    const champ = CODES_REF[m.polluant_id];
+    const t = Date.parse(m.date_debut);
+    if (!champ || m.valeur === null || m.valeur === undefined || !Number.isFinite(t) || /invalid/i.test(m.validation || "")) return;
+    const v = Number(m.valeur);
+    if (!plausible(champ, v)) return;
+    (series[champ] = series[champ] || []).push({ t, v });
+    if (t > derniere) derniere = t;
+  });
+  Object.values(series).forEach(s => s.sort((a, b) => a.t - b.t));
+  return { debut, fin, res, quand: Date.now(), series, derniere };
+}
+
+// Données de la station pour [debut, fin] : celles en mémoire si elles couvrent la plage et sont fraîches, sinon une
+// requête est lancée (le graphe est redessiné à son arrivée) et on renvoie ce qu'on a (ou null).
+function donneesRef(debut, fin) {
+  const res = fin - debut > REF_QUART_MAX_MS ? 3600000 : 900000;
+  const d = refDonnees;
+  const couvre = d && d.res === res && d.debut <= debut + 60000 && d.fin >= Math.min(fin, d.quand) - 60000;
+  const frais = d && Date.now() - d.quand < REF_FRAICHEUR_MS;
+  if (couvre && frais) return d;
+  if (!refEnCours && !(refEchec && Date.now() - refEchec.quand < REF_REESSAI_MS)) {
+    refEnCours = chargerRef(debut, fin, res)
+      .then(r => { refDonnees = r; refEchec = null; })
+      .catch(e => { refEchec = { quand: Date.now(), message: e.message }; })
+      .finally(() => {
+        refEnCours = null;
+        if (refActive && cache) afficherTout(); else ecrireEtatRef();
+      });
+    ecrireEtatRef();
+  }
+  return couvre ? d : null;   // anciennes données qui couvrent encore la plage : affichées en attendant
+}
+
+// Valeurs de la station alignées sur les cases du graphe (serie, pas pasMs) : { pm25: [v ou null…] } ou null.
+// Case plus large que la résolution de la station : moyenne des valeurs qui commencent dans la case.
+// Case plus fine (ex. pas de 1 min) : interpolation entre les milieux des intervalles de la station voisins.
+function serieRef(serie, pasMs, periode) {
+  if (!serie.length) return null;
+  const fin = Date.now(), debut = fin - reglagesPeriode(periode).duree;
+  const d = donneesRef(debut, fin);
+  if (!d) return null;
+  const res = d.res, sortie = {};
+  Object.keys(d.series).forEach(champ => {
+    const pts = d.series[champ];
+    if (!pts.length) return;
+    const vals = new Array(serie.length).fill(null);
+    let j = 0, utile = false;
+    for (let i = 0; i < serie.length; i++) {
+      const a = serie[i].t, b = i + 1 < serie.length ? serie[i + 1].t : a + pasMs;
+      if (pasMs >= res) {
+        while (j < pts.length && pts[j].t < a) j++;
+        let s = 0, n = 0;
+        for (let k = j; k < pts.length && pts[k].t < b; k++) { s += pts[k].v; n++; }
+        if (n) { vals[i] = s / n; utile = true; }
+      } else {
+        const m = a + (b - a) / 2;
+        while (j + 1 < pts.length && pts[j + 1].t + res / 2 <= m) j++;
+        const p0 = pts[j], p1 = pts[j + 1], c0 = p0.t + res / 2;
+        if (c0 <= m && p1 && p1.t - p0.t <= res * 1.01) vals[i] = p0.v + (p1.v - p0.v) * (m - c0) / res;
+        else if (m >= p0.t && m < p0.t + res) vals[i] = p0.v;   // bord : valeur de l'intervalle qui contient la case
+        if (vals[i] !== null) utile = true;
+      }
+    }
+    if (utile) sortie[champ] = vals;
+  });
+  return Object.keys(sortie).length ? sortie : null;
+}
+
+// Lignes d'état sous les interrupteurs : source de la courbe de référence, puis état du calibrage.
+function ecrireEtatRef() {
+  const ligneRef = document.getElementById("ref-etat");
+  if (ligneRef) {
+    ligneRef.replaceChildren();
+    ligneRef.classList.remove("erreur");
+    if (refActive) {
+      if (refEchec && !refDonnees) {
+        ligneRef.classList.add("erreur");
+        ligneRef.textContent = trad("ref.erreur", { nom: STATION_REF.nom });
+      } else if (!refDonnees) {
+        ligneRef.textContent = trad("ref.chargement", { nom: STATION_REF.nom });
+      } else {
+        const lien = el("a", "", "AtmoSud");
+        lien.href = URL_REF_STATION;
+        lien.target = "_blank";
+        lien.rel = "noopener";
+        const sep = I18N.langue() === "ja" ? "" : " ";   // le japonais s'écrit sans espace entre les phrases
+        const morceaux = trad("ref.source", { nom: STATION_REF.nom, id: STATION_REF.id, source: "§" }).split("§");
+        ligneRef.append(el("span", "trait"), morceaux[0], lien, morceaux[1] || "");
+        if (refDonnees.derniere) {
+          const fin = refDonnees.derniere + refDonnees.res;
+          ligneRef.append(sep + trad("ref.derniere", { heure: I18N.date(fin, { hour: "2-digit", minute: "2-digit" }) }));
+        }
+        if (cache && !refsAffichees) ligneRef.append(sep + trad("ref.vide"));
+      }
+    }
+  }
+  const ligneCal = document.getElementById("cal-etat");
+  if (!ligneCal) return;
+  ligneCal.textContent = texteCalibrage();
+}
+
+function texteCalibrage() {
+  if (!calibrage) return "";
+  if (calibrage.indisponible) return trad("calib.indispo");
+  const m = calibrage.mesures || {};
+  const ordre = ["pm25", "pm10", "pm1", "co2"].filter(k => m[k]);
+  const appliques = ordre.filter(k => m[k].applique);
+  const date = calibrage.calcule_le ? I18N.date(Date.parse(calibrage.calcule_le), { day: "numeric", month: "long" }) : "";
+  const heures = Math.max(0, ...ordre.map(k => m[k].heures || 0));
+  const station = (calibrage.station && calibrage.station.nom) || STATION_REF.nom;
+  if (!appliques.length) {
+    const seuils = calibrage.methode || {};
+    if (ordre.some(k => m[k].etat !== "insuffisant")) return trad("calib.sans_gain", { h: heures, station, date });
+    return trad("calib.collecte", { h: heures, min: seuils.heures_min || 48, jours: seuils.jours_min || 3, station });
+  }
+  const gains = appliques.map(k => trad("calib.gain", { nom: nomChamp(k), g: m[k].gain_pct })).join(I18N.langue() === "ja" ? "、" : ", ");
+  const etat = appliques.every(k => m[k].etat === "valide") ? trad("calib.valide") : trad("calib.provisoire");
+  const cle = correctionVoulue ? "calib.actif" : "calib.coupe";
+  return trad(cle, { etat, date, h: heures, station, gains });
+}
+
+function initStationRef() {
+  const caseRef = document.getElementById("station-ref");
+  if (caseRef) {
+    caseRef.checked = refActive;
+    caseRef.addEventListener("change", () => {
+      refActive = caseRef.checked;
+      ecrireMemoire("station-ref", refActive);
+      if (cache) afficherTout(); else ecrireEtatRef();
+    });
+  }
+  const caseCor = document.getElementById("correction-mesures");
+  if (caseCor) {
+    caseCor.addEventListener("change", () => {
+      correctionVoulue = caseCor.checked;
+      ecrireMemoire("correction-mesures", correctionVoulue);
+      relireMesures();
+      ecrireEtatRef();
+    });
+  }
+  majOptionCorrection();
+  chargerCalibrage();
+}
+
+// refs (facultatif) : courbes de la station de référence, alignées sur serie : { pm25: [valeur ou null…] } (serieRef)
+function dessiner(idCanvas, serie, champs, animer, refs) {
   if (typeof Chart === "undefined") { detruireGraphe(idCanvas); viderPuces(idCanvas); return 0; }
   // seulement les champs réellement mesurés
   const utiles = champs.filter(c => serie.some(r => r.p && estNombre(r.p[c])));
@@ -3642,11 +3917,38 @@ function dessiner(idCanvas, serie, champs, animer) {
       hidden: !serieVisible(c),   // case décochée
     };
   });
+  // Station de référence : même couleur que la mesure du capteur, en pointillés, sans remplissage. Elle suit la case de
+  // sa mesure (décocher PM2.5 cache les deux courbes PM2.5).
+  utiles.filter(c => refs && refs[c]).forEach(c => {
+    const couleur = CHAMPS[c].couleur;
+    jeux.push({
+      label: trad("ref.courbe", { nom: nomChamp(c) }),
+      champ: c,
+      ref: true,
+      unite: CHAMPS[c].unite,
+      decimales: CHAMPS[c].decimales,
+      data: refs[c],
+      borderColor: couleur,
+      backgroundColor: couleur,
+      borderDash: [6, 4],
+      fill: false,
+      borderWidth: 1.8,
+      tension: 0.25,
+      pointRadius: pointIsole,
+      pointHoverRadius: 4,
+      pointHoverBorderColor: "#ffffff",
+      pointHoverBorderWidth: 2,
+      pointHoverBackgroundColor: couleur,
+      yAxisID: CHAMPS[c].axe,
+      hidden: !serieVisible(c),
+    });
+  });
 
   // Mise à jour automatique (toutes les minutes) : on remplace seulement les données du graphe existant.
   // Avant, les 3 graphes étaient détruits puis reconstruits entièrement, ce qui figeait la page un instant,
   // y compris en plein défilement.
-  const signature = utiles.join(",") + "|" + etroit + "|" + document.getElementById("afficher-seuils").checked + "|" + I18N.langue();
+  const signature = utiles.join(",") + "|" + etroit + "|" + document.getElementById("afficher-seuils").checked + "|" + I18N.langue()
+    + "|ref:" + jeux.filter(d => d.ref).map(d => d.champ).join(",");
   const ancien = graphes[idCanvas];
   if (ancien && !animer && ancien.__signature === signature) {
     ancien.__courtes = courtes;
@@ -4387,13 +4689,15 @@ function afficherTout() {
 
   // Les sections de mesures n'apparaissent qu'une fois les données reçues
   sectionsDonnees().forEach(s => { s.hidden = false; });
+  const refs = refActive ? serieRef(serie, enMs(moyenne), periode) : null;   // station de référence (pointillés)
+  refsAffichees = refs;
   [["graphe-air", ["pm1", "pm25", "pm10", "co2"]],
    ["graphe-meteo", ["temp", "hum"]]].forEach(([id, champs]) => {
     const canvas = document.getElementById(id);
     if (!canvas) return;                      // chapitre absent de la page (mis en commentaire)
     const bloc = canvas.closest(".bloc");
     bloc.hidden = false;                      // visible pendant le dessin, pour que Chart.js mesure la place
-    const n = dessiner(id, serie, champs, animer);
+    const n = dessiner(id, serie, champs, animer, id === "graphe-air" ? refs : null);
     bloc.hidden = (n === 0);                  // pas de mesure : on cache la section
   });
 
@@ -4406,6 +4710,7 @@ function afficherTout() {
     if (typeof Chart === "undefined") phrases.push(trad(window.__chartKO ? "etat.chart_ko" : "etat.chart_attente"));
     return phrases.join(I18N.langue() === "ja" ? "" : " ");   // le japonais s'écrit sans espace entre les phrases
   });
+  ecrireEtatRef();
   actualiserChapitres();
 }
 
@@ -6256,6 +6561,7 @@ async function rafraichir() {
   const numero = ++numeroRequete;
   const periode = periodeActuelle;
   try {
+    chargerCalibrage();   // calibration.json relu toutes les 6 h au plus (sans attendre : il n'arrête pas l'affichage)
     const points = await chargerPoints(periode);
     if (numero !== numeroRequete) return;   // une demande plus récente a pris le relais
     derniereMaj = Date.now();
@@ -6483,7 +6789,7 @@ function versMesures(points, freq, debut, fin, maintenant) {
     if (t < debut || t > fin) return;
     const v = {};
     let utile = false;
-    noms.forEach(k => { if (plausible(k, p[k])) { v[k] = p[k]; utile = true; } });
+    noms.forEach(k => { if (plausible(k, p[k])) { v[k] = corrigerMesure(k, p[k], p); utile = true; } });
     if (utile) lus.push({ t, v, d: p.device_id || "" });
   });
   lus.sort((a, b) => a.t - b.t);
@@ -6578,7 +6884,12 @@ function texteCsv(lignes, format, pas) {
   const virgule = format === "fr";
   const champs = Object.keys(CHAMPS).filter(k => lignes.some(l => l.v[k] !== undefined));
   const UNITES = { pm1: "ug_m3", pm25: "ug_m3", pm10: "ug_m3", co2: "ppm", temp: "C", hum: "pct" };
-  const entete = ["date_locale", "horodatage_utc"].concat(champs.map(k => k + "_" + UNITES[k]), ["indice_atmo_pm", "polluant_decisif"]);
+  // Mesures corrigées par le calibrage (si l'interrupteur est sur « corrigées ») : une colonne le dit, ligne par ligne
+  const correction = correctionAppliquee()
+    ? "calibrage " + String(calibrage.calcule_le || "").slice(0, 10) + " " + ((calibrage.station && calibrage.station.id) || STATION_REF.id)
+    : "";
+  const entete = ["date_locale", "horodatage_utc"].concat(champs.map(k => k + "_" + UNITES[k]), ["indice_atmo_pm", "polluant_decisif"],
+    correction ? ["correction"] : []);
   const nombre = (k, x) => {
     let t = x.toFixed(CHAMPS[k].decimales + (pas ? 1 : 0));   // une décimale de plus pour une moyenne
     return virgule ? t.replace(".", ",") : t;
@@ -6594,7 +6905,7 @@ function texteCsv(lignes, format, pas) {
     });
     const cols = [dateLocaleCsv(l.t), new Date(l.t).toISOString()]
       .concat(champs.map(k => (l.v[k] === undefined ? "" : nombre(k, l.v[k]))))
-      .concat([pire < 0 ? "" : NIVEAUX[pire].nom, nom]);
+      .concat([pire < 0 ? "" : NIVEAUX[pire].nom, nom], correction ? [correction] : []);
     // guillemets seulement si la cellule contient le séparateur, un guillemet ou un retour à la ligne
     sortie.push(cols.map(c => ((c.includes(sep) || /["\n]/.test(c)) ? '"' + c.replace(/"/g, '""') + '"' : c)).join(sep));
   });
@@ -7118,6 +7429,7 @@ function demarrer() {
   });
   securise(initTampon);
   securise(() => initZoomGraphe("graphe-air"));
+  securise(initStationRef);
   securise(dessinerFleches);
   securise(pauseHorsEcran);
   securise(initFigureParticules);
@@ -7198,6 +7510,7 @@ function demarrer() {
     securise(ecrireStatut);
     securise(ecrireEtat);
     securise(ecrireTextesBandeau);
+    securise(ecrireEtatRef);
     sommaire.signature = "";               // les titres des chapitres ont changé : le sommaire est reconstruit
     if (cache) securise(afficherTout);     // cartes, graphes (dates, noms), tableau, verdict, messages
     securise(actualiserChapitres);

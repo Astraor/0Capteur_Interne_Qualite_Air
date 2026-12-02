@@ -1,0 +1,9 @@
+{
+  "_aide": "Périodes où le capteur était installé à côté de la station de référence. Le calibrage (calibration.json, publié avec le site) n'utilise que ces périodes. Quand le capteur quitte la station, renseigner \"fin\" (heure UTC, format 2026-12-20T09:00:00Z) ; pour une nouvelle colocalisation, ajouter une période. Les codes de station sont ceux d'AtmoSud (FR03043 = Marseille-Longchamp).",
+  "station": "FR03043",
+  "nom_station": "Marseille-Longchamp",
+  "carte": "5C013BF153BC",
+  "periodes": [
+    { "debut": "2026-12-01T14:30:00Z", "fin": null }
+  ]
+}

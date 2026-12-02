@@ -1,5 +1,8 @@
 # Publie le site sur GitHub Pages à chaque mise à jour de main, et écrit dans version.json le numéro du commit publié
 # (lu par le pied de page : « Version en ligne : abc1234 »). Aucun commit automatique : le fichier n'existe que dans le site publié.
+# Même principe pour calibration.json : le calibrage du capteur contre la station de référence (calibration/colocation.json),
+# recalculé à chaque publication ET chaque nuit (les mesures communes s'accumulent). Lu par le site et, via le relais,
+# par la carte. Voir .github/scripts/calibrer.mjs.
 #
 # À faire UNE fois dans GitHub : Settings > Pages > Build and deployment > Source = « GitHub Actions ».
 #
@@ -11,6 +14,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch:        # bouton « Run workflow » pour republier à la main
+  schedule:
+    - cron: "41 4 * * *"    # chaque nuit (~5 h 41 à Paris) : calibrage recalculé avec les mesures de la veille
 
 permissions:
   contents: read
@@ -22,7 +27,7 @@ concurrency:
 jobs:
   construire:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7 (épinglé : une étiquette peut être déplacée, une empreinte non)
       - name: Assembler le site
@@ -30,6 +35,14 @@ jobs:
           mkdir _site
           cp -r index.html js lang img _site/
           printf '{\n  "sha": "%s",\n  "date": "%s"\n}\n' "$GITHUB_SHA" "$(git show -s --format=%cI "$GITHUB_SHA")" > _site/version.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1   # v7 (épinglé : une étiquette peut être déplacée, une empreinte non)
+        with:
+          node-version: 24
+      # Ne bloque jamais la publication : en cas d'échec, le script republie le calibrage déjà en ligne.
+      - name: Calibrer le capteur (station de référence)
+        timeout-minutes: 8
+        continue-on-error: true
+        run: node .github/scripts/calibrer.mjs _site/calibration.json
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9   # v5 (épinglé : une étiquette peut être déplacée, une empreinte non)
         with:
           path: _site
