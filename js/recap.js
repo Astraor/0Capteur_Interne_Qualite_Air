@@ -1,0 +1,1447 @@
+/* =====================================================================================================================
+   Récap'air : le bilan de l'air de l'année (ou des 7 derniers jours), raconté en « story » plein écran, comme un récap
+   musical de fin d'année. Ouvert par les boutons « Récap'air » de la page (voir initRecap dans index.html), qui chargent
+   ce fichier et js/recap.css au premier clic seulement : la page principale ne s'alourdit pas.
+
+   Données : les mêmes que le reste du site, par les mêmes fonctions (index.html) :
+     - année : moyennes horaires du serveur (chargerPlage, tranches de 31 jours), mesures rejouées remises à leur heure
+       (remplacerRejeus), calibrage appliqué (versMesures) ;
+     - 7 derniers jours : moyennes de 5 min sur 14 jours (la semaine d'avant sert à la comparaison), pics locaux
+       repérés et écartés (marquerPics), comme sur les graphes.
+   Niveaux : ceux de l'indice ATMO (Atmo France) déjà utilisés par la page (SEUILS, NIVEAUX, CHAMPS_INDICE, indiceNiveau) :
+   le polluant le plus dégradé décide. Année : un indice par JOUR (moyennes journalières, comme l'indice officiel) ;
+   semaine : un indice par HEURE (7 jours seulement), avec les mêmes seuils.
+
+   Lecture : barres de progression, avance automatique, toucher à droite / à gauche, glisser, appui long = pause, boutons
+   ‹ ❚❚ › en bas, flèches et Échap au clavier. Bouton « Animations : réduites » du site respecté (simples fondus).
+   Dernier écran : résumé, image à partager (PNG 1080 x 1920 dessinée ici), revoir, autre période.
+   ===================================================================================================================== */
+(function () {
+  "use strict";
+  if (window.Recap) return;
+
+  // ---------- Réglages ----------
+  const H = 3600000;
+  const JOUR = 86400000;
+  const MEMOIRE_MS = 10 * 60000;             // un récap déjà calculé est réutilisé pendant 10 min
+  const LITRES_PAR_HEURE = 11000 / 24;       // un adulte au repos respire environ 11 000 L d'air par jour
+  const SEUIL_JOUR_ANNEE = 12;               // année : un jour compte dans les statistiques s'il a au moins 12 h de mesures
+  const SEUIL_JOUR_SEMAINE = 6;              // semaine : 6 h
+  const TRANSITION_MS = 760;
+  const COULEURS = {
+    encre: "#0e1b24", papier: "#f2f4f0", cobalt: "#2347a8", orange: "#e2530f", violet: "#7a4fd6",
+    cyan: "#50f0e6", vert: "#50ccaa", jaune: "#f0e641", rouge: "#ff5050", lilas: "#c9b8ff",
+  };
+  // Auras : couleurs des halos (écran « Ton aura » et image de partage)
+  const AURAS = {
+    sommet:    [COULEURS.cyan, "#8ff5c8", "#ffffff"],
+    cocon:     [COULEURS.violet, "#ff7ac8", COULEURS.lilas],
+    tempete:   [COULEURS.rouge, COULEURS.orange, "#872181"],
+    citadin:   [COULEURS.jaune, COULEURS.vert, COULEURS.cobalt],
+    aube:      ["#ffb347", "#ff7a7a", COULEURS.jaune],
+    nuit:      [COULEURS.cobalt, COULEURS.violet, COULEURS.cyan],
+    equilibre: [COULEURS.vert, COULEURS.cyan, COULEURS.cobalt],
+  };
+  const SVGNS = "http://www.w3.org/2000/svg";
+  // Couleurs des niveaux, éclaircies pour rester lisibles sur un fond sombre (les deux derniers niveaux sont foncés)
+  const VIFS = ["#50f0e6", "#50ccaa", "#f0e641", "#ff5050", "#ff4f8b", "#c77dff"];
+
+  // ---------- Petits outils ----------
+  const t = (cle, vars) => trad("recap." + cle, vars);
+  const tpl = (cle, n, vars) => tradp("recap." + cle, n, Object.assign({ n: nb(n, 0) }, vars || {}));
+  const nomDe = c => (CHAMPS[c] ? CHAMPS[c].nom : c);
+  const heureTexte = hh => t("h", { h: hh });
+  const pct = v => t("pct", { v: nb(v, 0) });
+  const ug = v => nb(v, 1) + "\u00a0µg/m³";
+  const dateCourte = ts => I18N.date(ts, { weekday: "short", day: "numeric", month: "short" });
+  const dateLongue = ts => I18N.date(ts, { weekday: "long", day: "numeric", month: "long" });
+  const dateSimple = ts => I18N.date(ts, { day: "numeric", month: "long" });
+  const heureMinute = ts => I18N.date(ts, { hour: "2-digit", minute: "2-digit" });
+  const nomMois = (an, m, forme) => I18N.date(new Date(an, m, 1).getTime(), { month: forme || "long" });
+  const nomJourSemaine = (k, forme) => I18N.date(new Date(2024, 0, 1 + k).getTime(), { weekday: forme || "long" });   // 1er janv. 2024 : un lundi
+  const borne = (x, a, b) => Math.min(b, Math.max(a, x));
+  const hasard = (a, b) => a + Math.random() * (b - a);
+
+  function h(balise, classe, texte, attrs) {
+    const e = document.createElement(balise);
+    if (classe) e.className = classe;
+    if (texte !== undefined && texte !== null) e.textContent = texte;
+    if (attrs) Object.keys(attrs).forEach(k => { if (attrs[k] !== undefined && attrs[k] !== null) e.setAttribute(k, attrs[k]); });
+    return e;
+  }
+  function s(balise, attrs) {
+    const e = document.createElementNS(SVGNS, balise);
+    if (attrs) Object.keys(attrs).forEach(k => e.setAttribute(k, attrs[k]));
+    return e;
+  }
+  // Élément animé à l'entrée de l'écran : type d'animation (voir recap.css, [data-a]) et rang dans la cascade.
+  function a(e, type, rang) {
+    e.dataset.a = type;
+    e.style.setProperty("--d", rang || 0);
+    return e;
+  }
+  // Grand mot écrit lettre par lettre ; ajusté à la largeur de l'écran à son affichage (voir ajuster).
+  function motGeant(texte, classe, rang) {
+    const p = h("p", "rc-geant " + (classe || ""));
+    p.dataset.ajuste = "";
+    p.style.setProperty("--d", rang || 0);
+    const vu = h("span", "rc-vh", texte);
+    const lettres = h("span", null, null, { "aria-hidden": "true" });
+    let i = 0;
+    texte.split(/\s+/).filter(Boolean).forEach((mot, k) => {
+      if (k) lettres.append(" ");
+      const m = h("span", "rc-mot");
+      Array.from(mot).forEach(ch => {
+        const l = h("span", "rc-l", ch);
+        l.style.setProperty("--i", i++);
+        m.append(l);
+      });
+      lettres.append(m);
+    });
+    p.append(vu, lettres);
+    return p;
+  }
+  // Nombre qui défile de 0 jusqu'à sa valeur quand l'écran s'affiche (lancerCompteurs).
+  function compteur(valeur, decimales, classe) {
+    const e = h("span", "rc-compte " + (classe || ""), nb(valeur, decimales));
+    e.dataset.v = valeur;
+    e.dataset.dec = decimales;
+    return e;
+  }
+  const moyenne = liste => (liste.length ? liste.reduce((x, y) => x + y, 0) / liste.length : null);
+  // Moyenne de chaque grandeur sur une liste de { pm25: …, co2: … }
+  function moyennesDe(liste) {
+    const somme = {}, n = {};
+    liste.forEach(p => { for (const k in p) { somme[k] = (somme[k] || 0) + p[k]; n[k] = (n[k] || 0) + 1; } });
+    const m = {};
+    for (const k in somme) m[k] = somme[k] / n[k];
+    return m;
+  }
+  // Indice (0 à 5) d'un ensemble de moyennes : le polluant le plus dégradé décide (règle ATMO). -1 : aucun polluant.
+  function indiceDe(p) {
+    let i = -1;
+    CHAMPS_INDICE.forEach(k => { if (p[k] !== undefined) i = Math.max(i, indiceNiveau(k, p[k])); });
+    return i;
+  }
+  const valeurPm = p => (p.pm25 !== undefined ? p.pm25 : p.pm10);
+  // Moyenne d'une grandeur sur des mesures, sans les pics locaux
+  function moyenneLus(lus, k) {
+    let somme = 0, n = 0;
+    lus.forEach(l => { const x = l.v[k]; if (x === undefined || estPic(l, k)) return; somme += x; n++; });
+    return n ? { v: somme / n, n } : null;
+  }
+  // Plus grande valeur d'une grandeur (sans les pics locaux) : { v, t } ou null
+  function maxLus(lus, k) {
+    let m = null;
+    lus.forEach(l => { const x = l.v[k]; if (x === undefined || estPic(l, k)) return; if (!m || x > m.v) m = { v: x, t: l.t }; });
+    return m;
+  }
+
+  // ---------- Périodes proposées ----------
+  function periodes() {
+    const maintenant = new Date();
+    const an = maintenant.getFullYear();
+    const liste = [{ type: "annee", annee: an, cle: "annee-" + an }];
+    // en janvier et février, l'année qui vient de finir reste proposée
+    if (maintenant.getMonth() <= 1) liste.push({ type: "annee", annee: an - 1, cle: "annee-" + (an - 1) });
+    liste.push({ type: "semaine", cle: "semaine" });
+    return liste;
+  }
+  const libellePeriode = p => (p.type === "annee" ? t("choix.annee", { annee: p.annee }) : t("choix.semaine"));
+  const etiquettePeriode = p => (p.type === "annee" ? String(p.annee) : t("periode.semaine"));
+
+  // ---------- Chargement des mesures ----------
+  const memoire = new Map();   // cle -> { quand, promesse }
+  function charger(periode, progres) {
+    const connu = memoire.get(periode.cle);
+    if (connu && Date.now() - connu.quand < MEMOIRE_MS) return connu.promesse;
+    const promesse = (periode.type === "annee" ? chargerAnnee(periode, progres) : chargerSemaine(progres))
+      .then(d => Object.assign(d, { periode, stats: calculer(Object.assign(d, { periode })) }));
+    memoire.set(periode.cle, { quand: Date.now(), promesse });
+    promesse.catch(() => memoire.delete(periode.cle));
+    return promesse;
+  }
+  async function chargerAnnee(periode, progres) {
+    const maintenant = Date.now();
+    const debut = new Date(periode.annee, 0, 1).getTime();
+    const fin = Math.min(new Date(periode.annee + 1, 0, 1).getTime(), maintenant);
+    if (debut >= fin) return { lus: [], debut, fin };
+    const freq = "1h";
+    let points = await chargerPlage(debut, fin, freq, progres);
+    try { points = (await remplacerRejeus(points, freq)).points; } catch (e) { /* les moyennes du serveur suffisent */ }
+    return { lus: versMesures(points, freq, debut, fin, maintenant), debut, fin };
+  }
+  async function chargerSemaine(progres) {
+    const maintenant = Date.now();
+    const debut = jourDecale(minuit(maintenant), -6);   // aujourd'hui et les 6 jours d'avant : 7 lignes de calendrier
+    const debutAvant = jourDecale(debut, -7);
+    const freq = "5m";
+    let points = await chargerPlage(debutAvant, maintenant, freq, progres);
+    try { points = (await remplacerRejeus(points, freq)).points; } catch (e) { /* idem */ }
+    const tous = versMesures(points, freq, debutAvant, maintenant, maintenant);
+    marquerPics(tous, null);
+    return { lus: tous.filter(l => l.t >= debut), avant: tous.filter(l => l.t < debut), debut, fin: maintenant };
+  }
+
+  // ---------- Calcul du récap ----------
+  function calculer(d) {
+    const { lus, debut, fin, periode } = d;
+    const annee = periode.type === "annee";
+    if (!lus || !lus.length) return null;
+    const heures = regrouper(lus, H, true).filter(c => c.p && Object.keys(c.p).length);
+    if (!heures.length) return null;
+    heures.forEach(c => { c.i = indiceDe(c.p); });
+
+    // Jours (de minuit à minuit, heure locale) : moyennes des heures mesurées
+    const parJour = new Map();
+    heures.forEach(c => { const j = minuit(c.t); if (!parJour.has(j)) parJour.set(j, []); parJour.get(j).push(c); });
+    const jours = [...parJour.entries()].map(([tj, hs]) => {
+      const p = moyennesDe(hs.map(c => c.p));
+      return { t: tj, p, i: indiceDe(p), nbPm: hs.filter(c => c.i >= 0).length };
+    });
+    const seuilJour = annee ? SEUIL_JOUR_ANNEE : SEUIL_JOUR_SEMAINE;
+    let joursOk = jours.filter(j => j.i >= 0 && j.nbPm >= seuilJour);
+    if (!joursOk.length) joursOk = jours.filter(j => j.i >= 0);
+
+    // Couverture
+    const premier = heures[0].t;
+    const depuis = Math.max(debut, premier);   // depuis la première heure mesurée
+    const totalH = Math.max(1, Math.round((Math.min(fin, Date.now()) - depuis) / H));
+    const couverture = {
+      heures: heures.length, jours: jours.length, depuis: premier,
+      tardif: premier - debut > 2 * JOUR,
+      pct: borne(heures.length / totalH * 100, 0, 100),
+      litres: heures.length * LITRES_PAR_HEURE,
+    };
+
+    // Répartition par niveau : jours (année) ou heures (semaine)
+    const base = annee ? joursOk : heures.filter(c => c.i >= 0);
+    const rep = [0, 0, 0, 0, 0, 0];
+    base.forEach(x => rep[x.i]++);
+    const repH = [0, 0, 0, 0, 0, 0];
+    heures.forEach(c => { if (c.i >= 0) repH[c.i]++; });
+    const totalHPm = repH.reduce((x, y) => x + y, 0);
+    const repartition = base.length ? {
+      rep, total: base.length, unite: annee ? "jours" : "heures",
+      dominant: rep.indexOf(Math.max(...rep)),
+    } : null;
+
+    // Meilleur et pire jour
+    const valJour = j => valeurPm(j.p);
+    const tries = joursOk.slice().sort((x, y) => x.i - y.i || valJour(x) - valJour(y));
+    const jourMeilleur = tries[0] || null;
+    const jourPire = tries.length > 1 ? tries[tries.length - 1] : null;
+    const champJour = jourMeilleur && jourMeilleur.p.pm25 !== undefined ? "pm25" : "pm10";
+
+    // Record de particules
+    const champPic = lus.some(l => l.v.pm25 !== undefined) ? "pm25" : lus.some(l => l.v.pm10 !== undefined) ? "pm10" : null;
+    let pic = null;
+    if (champPic) {
+      const m = maxLus(lus, champPic);
+      if (m) {
+        pic = Object.assign(m, { champ: champPic, i: indiceNiveau(champPic, m.v) });
+        pic.autour = heures.filter(c => Math.abs(c.t - m.t) <= 24 * H && c.p[champPic] !== undefined)
+          .map(c => ({ t: c.t, v: c.p[champPic] }));
+        if (champPic === "pm25") pic.pm10 = maxLus(lus, "pm10");
+        let n = 0, avant = false;
+        lus.forEach(l => { if (l.pic && !avant) n++; avant = !!l.pic; });
+        pic.locaux = n;
+      }
+    }
+
+    // CO₂ (indicateur d'aération, hors indice)
+    let co2 = null;
+    const hc = heures.filter(c => c.p.co2 !== undefined);
+    if (hc.length >= 3) {
+      let episodes = 0, avant = false, tAvant = 0;
+      hc.forEach(c => {
+        const haut = Math.round(c.p.co2) > 1000;
+        if (haut && (!avant || c.t - tAvant > H)) episodes++;
+        avant = haut; tAvant = c.t;
+      });
+      co2 = {
+        n: hc.length,
+        sous800: hc.filter(c => Math.round(c.p.co2) <= 800).length,
+        plus1000: hc.filter(c => Math.round(c.p.co2) > 1000).length,
+        episodes, moyenne: moyenne(hc.map(c => c.p.co2)), max: maxLus(lus, "co2"),
+      };
+    }
+
+    // Profil de la journée : moyenne des particules par heure (0 h à 23 h)
+    const somme = new Array(24).fill(0), nbh = new Array(24).fill(0);
+    heures.forEach(c => { const x = valeurPm(c.p); if (x === undefined) return; const hh = new Date(c.t).getHours(); somme[hh] += x; nbh[hh]++; });
+    const profil = somme.map((x, k) => (nbh[k] ? x / nbh[k] : null));
+    let horloge = null;
+    const valides = profil.map((v, k) => [v, k]).filter(([v]) => v !== null);
+    if (valides.length >= 12) {
+      const tri = valides.slice().sort((x, y) => x[0] - y[0]);
+      horloge = {
+        profil, champ: champPic || "pm25",
+        meilleure: { h: tri[0][1], v: tri[0][0] },
+        pire: { h: tri[tri.length - 1][1], v: tri[tri.length - 1][0] },
+      };
+    }
+
+    // Année : jour de la semaine le plus pur et mois
+    let jourSemaine = null, mois = null;
+    if (annee) {
+      const parJs = Array.from({ length: 7 }, () => []);
+      joursOk.forEach(j => { const x = valJour(j); if (x !== undefined) parJs[(new Date(j.t).getDay() + 6) % 7].push(x); });
+      if (parJs.every(l => l.length >= 2)) {
+        const moy = parJs.map(moyenne);
+        const k = moy.indexOf(Math.min(...moy));
+        jourSemaine = { k, v: moy[k] };
+      }
+      const parMois = Array.from({ length: 12 }, () => []);
+      joursOk.forEach(j => parMois[new Date(j.t).getMonth()].push(j.p));
+      const liste = parMois.map((ps, m) => {
+        if (ps.length < 3) return { m, v: null };
+        const p = moyennesDe(ps);
+        return { m, v: valeurPm(p), i: indiceDe(p), n: ps.length };
+      });
+      const ok = liste.filter(x => x.v !== null && x.v !== undefined);
+      if (ok.length >= 2) {
+        const tri = ok.slice().sort((x, y) => x.v - y.v);
+        mois = { liste, meilleur: tri[0], pire: tri[tri.length - 1], annee: periode.annee };
+      }
+    }
+
+    // Semaine : comparaison avec les 7 jours d'avant
+    let compare = null;
+    if (!annee && d.avant && d.avant.length >= 60) {
+      const lignes = ["pm25", "pm10", "co2"].map(k => {
+        const x = moyenneLus(d.avant, k), y = moyenneLus(lus, k);
+        return x && y && x.n >= 24 && x.v > 0 ? { k, avant: x.v, apres: y.v, pct: (y.v - x.v) / x.v * 100 } : null;
+      }).filter(Boolean);
+      if (lignes.length && lignes[0].k !== "co2") compare = { lignes };
+    }
+
+    // Confort
+    let confort = null;
+    const ht = heures.filter(c => c.p.temp !== undefined);
+    if (ht.length >= 3) {
+      let min = null, max = null;
+      ht.forEach(c => {
+        if (!min || c.p.temp < min.v) min = { v: c.p.temp, t: c.t };
+        if (!max || c.p.temp > max.v) max = { v: c.p.temp, t: c.t };
+      });
+      const hh = heures.filter(c => c.p.hum !== undefined);
+      confort = {
+        min, max, moyenne: moyenne(ht.map(c => c.p.temp)),
+        hum: hh.length ? moyenne(hh.map(c => c.p.hum)) : null,
+        zone: hh.length ? hh.filter(c => c.p.hum >= 40 && c.p.hum <= 60).length / hh.length * 100 : null,
+      };
+    }
+
+    // Aura : un portrait de l'air en un mot, d'après des règles simples
+    const pctBonH = totalHPm ? repH[0] / totalHPm : 0;
+    const dominantH = totalHPm ? repH.indexOf(Math.max(...repH)) : -1;
+    const valsPm = heures.map(c => valeurPm(c.p)).filter(x => x !== undefined);
+    const moyPm = moyenne(valsPm);
+    const ecart = valsPm.length > 1 ? Math.sqrt(moyenne(valsPm.map(x => (x - moyPm) * (x - moyPm)))) : 0;
+    const cv = moyPm ? ecart / moyPm : 0;
+    const hb = horloge ? horloge.meilleure.h : 12;
+    let type;
+    if (pctBonH >= 0.75) type = "sommet";
+    else if (co2 && co2.plus1000 / co2.n >= 0.10) type = "cocon";
+    else if (pic && pic.i >= 3) type = "tempete";
+    else if (dominantH >= 1) type = "citadin";
+    else if (horloge && hb >= 5 && hb <= 10) type = "aube";
+    else if (horloge && (hb >= 21 || hb <= 4)) type = "nuit";
+    else type = "equilibre";
+    const traits = [
+      hb >= 5 && hb <= 11 ? "matin" : hb >= 12 && hb <= 17 ? "aprem" : hb >= 18 && hb <= 21 ? "soir" : "nuit",
+      cv < 0.5 ? "stable" : cv < 1 ? "vivant" : "imprevisible",
+      co2 ? (co2.sous800 / co2.n >= 0.9 ? "aere" : co2.plus1000 / co2.n >= 0.1 ? "confine" : "correct") : (pctBonH >= 0.6 ? "pur" : "urbain"),
+    ];
+    const aura = { type, traits, couleurs: AURAS[type] };
+
+    return {
+      annee, periode, debut, fin, heures, jours, couverture, repartition, pctBonH,
+      jourMeilleur, jourPire, champJour, pic, co2, horloge, jourSemaine, mois, compare, confort, aura,
+      moyennePm: moyPm, champPm: champPic,
+    };
+  }
+
+  // =====================================================================================================================
+  // ÉCRANS : chacun dit s'il a de quoi s'afficher (si) et se construit (faire). L'ordre est celui de la story.
+  // =====================================================================================================================
+  function ecran(id, o) {
+    const el = h("section", "rc-ecran rc-e-" + id, null, { "aria-roledescription": t("diapo") });
+    el.style.setProperty("--f", o.fond);
+    el.style.setProperty("--e", o.encre);
+    el.style.setProperty("--x", o.accent || o.encre);
+    el.hidden = true;
+    return { id, el, fond: o.fond, encre: o.encre, transition: o.transition || "volet", duree: o.duree || 8000, entrer: o.entrer || null, resume: "" };
+  }
+  function corps(e, classe) {
+    const c = h("div", "rc-corps " + (classe || ""));
+    e.el.append(c);
+    return c;
+  }
+  // Rangées de texte qui défilent en fond (mot répété, en contour)
+  function defile(mot, n) {
+    const d = h("div", "rc-deco rc-defile", null, { "aria-hidden": "true" });
+    for (let k = 0; k < (n || 4); k++) {
+      const r = h("div", "rc-defile-ligne" + (k % 2 ? " inverse" : ""));
+      const txt = (mot + " · ").repeat(8);
+      r.append(h("span", null, txt), h("span", null, txt));
+      d.append(r);
+    }
+    return d;
+  }
+
+  const ECRANS = [
+    // ---- 1. Ouverture ----
+    {
+      si: () => true,
+      faire(S) {
+        const e = ecran("intro", { fond: COULEURS.encre, encre: COULEURS.papier, accent: COULEURS.cyan, transition: "cercle", duree: 6500 });
+        e.el.append(defile(t("intro.defile"), 5));
+        const bandes = h("div", "rc-deco rc-bandes", null, { "aria-hidden": "true" });
+        NIVEAUX.forEach((n, k) => { const b = h("span"); b.style.setProperty("--c", n.ciel); b.style.setProperty("--k", k); b.style.setProperty("--hb", (16 + ((k * 23) % 30)) + "%"); bandes.append(b); });
+        e.el.append(bandes);
+        const c = corps(e, "rc-haut-gauche");
+        c.append(motGeant(S.annee ? String(S.periode.annee) : t("intro.geant_semaine"), "rc-contour rc-tres-grand", 1));
+        c.append(a(h("p", "rc-titre", t(S.annee ? "intro.titre_annee" : "intro.titre_semaine")), "monte", 4));
+        const fin = S.annee ? Math.min(S.fin, Date.now()) : S.fin;
+        c.append(a(h("p", "rc-sous", t("intro.plage", { debut: dateSimple(S.annee ? S.debut : S.debut), fin: dateSimple(fin) })), "monte", 5));
+        c.append(a(h("p", "rc-note", t("intro.lieu")), "monte", 6));
+        e.resume = t(S.annee ? "intro.titre_annee" : "intro.titre_semaine");
+        return e;
+      },
+    },
+    // ---- 2. Le capteur a veillé ----
+    {
+      si: S => S.couverture.heures > 0,
+      faire(S) {
+        const C = S.couverture;
+        const e = ecran("veille", { fond: COULEURS.cobalt, encre: COULEURS.papier, accent: COULEURS.jaune, transition: "volet", duree: 7500 });
+        const ondes = h("div", "rc-deco rc-ondes", null, { "aria-hidden": "true" });
+        for (let k = 0; k < 5; k++) { const o = h("span"); o.style.setProperty("--k", k); ondes.append(o); }
+        e.el.append(ondes);
+        const c = corps(e);
+        c.append(a(h("p", "rc-titre", t("veille.sur")), "monte", 0));
+        const chiffre = a(h("p", "rc-chiffre", null, { "data-ajuste": "" }), "zoom", 2);
+        chiffre.append(compteur(C.heures, 0));
+        c.append(chiffre);
+        c.append(a(h("p", "rc-unite", tpl("veille.unite", C.heures)), "monte", 3));
+        c.append(a(h("p", "rc-sous", tpl("veille.sous", C.jours, { pct: nb(C.pct, 0) })), "monte", 5));
+        if (C.tardif) c.append(a(h("p", "rc-note", t("veille.depuis", { date: dateSimple(C.depuis) })), "monte", 6));
+        c.append(a(h("p", "rc-bulle-info", t("veille.litres", { litres: nb(Math.round(C.litres / 1000) * 1000, 0) })), "pop", 8));
+        e.resume = t("veille.sur") + " " + nb(C.heures, 0) + " " + tpl("veille.unite", C.heures);
+        return e;
+      },
+    },
+    // ---- 3. Le verdict : niveau dominant et répartition ----
+    {
+      si: S => !!S.repartition,
+      faire(S) {
+        const R = S.repartition, N = NIVEAUX[R.dominant];
+        const e = ecran("verdict", { fond: N.ciel, encre: N.texte, transition: "cercle", duree: 8500 });
+        e.el.append(defile(N.mot.toUpperCase(), 6));
+        const c = corps(e);
+        c.append(a(h("p", "rc-titre", t("verdict.sur")), "monte", 0));
+        c.append(motGeant(N.mot.toUpperCase(), "", 2));
+        // 100 cases : une par pour cent (méthode du plus fort reste ; un niveau présent a toujours au moins une case)
+        const parts = R.rep.map(n => n / R.total * 100);
+        const cases = parts.map(Math.floor);
+        let reste = 100 - cases.reduce((x, y) => x + y, 0);
+        parts.map((x, k) => [x - Math.floor(x), k]).sort((x, y) => y[0] - x[0]).forEach(([, k]) => { if (reste > 0 && R.rep[k]) { cases[k]++; reste--; } });
+        R.rep.forEach((n, k) => { if (n && !cases[k]) { cases[k] = 1; cases[R.dominant]--; } });
+        const gaufre = a(h("div", "rc-gaufre", null, { "aria-hidden": "true" }), "monte", 5);
+        let rang = 0;
+        cases.forEach((n, k) => {
+          for (let j = 0; j < n; j++) {
+            const i = h("i");
+            i.style.setProperty("--c", NIVEAUX[k].ciel);
+            i.style.setProperty("--r", rang++);
+            gaufre.append(i);
+          }
+        });
+        c.append(gaufre);
+        const legende = h("ul", "rc-legende");
+        R.rep.forEach((n, k) => {
+          if (!n) return;
+          const li = a(h("li"), "monte", 6 + k * 0.5);
+          const pastille = h("i");
+          pastille.style.setProperty("--c", NIVEAUX[k].ciel);
+          li.append(pastille, h("span", null, NIVEAUX[k].nom), h("b", null, pct(n / R.total * 100)));
+          legende.append(li);
+        });
+        c.append(legende);
+        const n = R.rep[R.dominant];
+        const phrase = R.unite === "jours"
+          ? tpl("verdict.jours", n, { total: nb(R.total, 0), nom: N.nom })
+          : t("verdict.heures", { pct: nb(n / R.total * 100, 0), nom: N.nom });
+        c.append(a(h("p", "rc-sous", phrase), "monte", 9));
+        c.append(a(h("p", "rc-note", t(S.annee ? "verdict.note_annee" : "verdict.note_semaine")), "monte", 10));
+        e.resume = t("verdict.sur") + " " + N.mot + ". " + phrase;
+        return e;
+      },
+    },
+    // ---- 4. Le jour le plus pur, le jour le plus chargé ----
+    {
+      si: S => !!S.jourMeilleur,
+      faire(S) {
+        const e = ecran("jours", { fond: COULEURS.encre, encre: COULEURS.papier, transition: "rideau", duree: 8500 });
+        const moitie = (j, cle, sens, rang) => {
+          const N = NIVEAUX[j.i];
+          const m = a(h("div", "rc-moitie " + sens), sens === "haut" ? "gauche" : "droite", rang);
+          m.style.setProperty("--f", N.ciel);
+          m.style.setProperty("--e", N.texte);
+          m.append(h("p", "rc-sur", t(cle)));
+          const d = h("p", "rc-date");
+          d.append(h("span", "rc-date-j", I18N.date(j.t, { weekday: "long" })), h("span", "rc-date-n", I18N.date(j.t, { day: "numeric", month: "short" })));
+          m.append(d);
+          const v = valeurPm(j.p);
+          const ligne = h("p", "rc-valeur");
+          ligne.append(h("b", null, nb(v, 1)), "\u00a0µg/m³ · " + nomDe(j.p.pm25 !== undefined ? "pm25" : "pm10"));
+          m.append(ligne, h("p", "rc-etiquette", N.nom));
+          return m;
+        };
+        const c = corps(e, "rc-plein");
+        c.append(moitie(S.jourMeilleur, "jours.meilleur", "haut", 0));
+        if (S.jourPire) c.append(moitie(S.jourPire, "jours.pire", "bas", 3));
+        e.resume = t("jours.meilleur") + " : " + dateLongue(S.jourMeilleur.t) + (S.jourPire ? ". " + t("jours.pire") + " : " + dateLongue(S.jourPire.t) : "");
+        return e;
+      },
+    },
+    // ---- 5. Le record de particules ----
+    {
+      si: S => !!S.pic,
+      faire(S) {
+        const P = S.pic, N = NIVEAUX[P.i];
+        const e = ecran("pic", { fond: COULEURS.encre, encre: COULEURS.papier, accent: VIFS[P.i], transition: "zoom", duree: 9000 });
+        const eclats = h("div", "rc-deco rc-eclats", null, { "aria-hidden": "true" });
+        for (let k = 0; k < 42; k++) {
+          const g = h("span");
+          const ang = hasard(0, Math.PI * 2), dist = hasard(30, 75);
+          g.style.setProperty("--dx", (Math.cos(ang) * dist).toFixed(1) + "cqmin");
+          g.style.setProperty("--dy", (Math.sin(ang) * dist).toFixed(1) + "cqmin");
+          g.style.setProperty("--t", hasard(0.6, 2.4).toFixed(2));
+          g.style.setProperty("--c", VIFS[Math.min(5, Math.max(0, P.i - 1 + (k % 3)))]);
+          g.style.setProperty("--r", (k % 5) * 0.09 + "s");
+          eclats.append(g);
+        }
+        e.el.append(eclats);
+        const c = corps(e);
+        c.append(a(h("p", "rc-titre", t("pic.sur")), "monte", 0));
+        const chiffre = a(h("p", "rc-chiffre rc-accent", null, { "data-ajuste": "" }), "zoom", 2);
+        chiffre.append(compteur(P.v, 1));
+        c.append(chiffre);
+        c.append(a(h("p", "rc-unite", "µg/m³ · " + nomDe(P.champ)), "monte", 3));
+        const quand = S.annee ? dateLongue(P.t) + " · " + heureTexte(new Date(P.t).getHours())
+          : dateLongue(P.t) + " · " + heureMinute(P.t);
+        c.append(a(h("p", "rc-sous", quand), "monte", 4));
+        const etiquette = a(h("p", "rc-etiquette", t("pic.niveau", { nom: N.nom })), "pop", 5);
+        etiquette.style.setProperty("--c", N.ciel);
+        etiquette.style.setProperty("--ct", N.texte);
+        c.append(etiquette);
+        if (P.autour.length >= 3) c.append(a(courbe(P.autour, P.t, VIFS[P.i]), "monte", 6));
+        const notes = [t(S.annee ? "pic.note_annee" : "pic.note_semaine")];
+        if (P.locaux) notes.push(tpl("pic.locaux", P.locaux));
+        if (P.pm10 && P.champ === "pm25") notes.push(t("pic.pm10", { v: nb(P.pm10.v, 1) }));
+        c.append(a(h("p", "rc-note", notes.join(" · ")), "monte", 8));
+        e.resume = t("pic.sur") + " : " + ug(P.v) + ", " + quand;
+        return e;
+      },
+    },
+    // ---- 6. CO₂ et aération ----
+    {
+      si: S => !!S.co2,
+      faire(S) {
+        const C = S.co2;
+        const e = ecran("co2", { fond: COULEURS.violet, encre: COULEURS.papier, accent: COULEURS.cyan, transition: "volet", duree: 8000 });
+        const bulles = h("div", "rc-deco rc-bulles", null, { "aria-hidden": "true" });
+        for (let k = 0; k < 16; k++) {
+          const b = h("span");
+          b.style.setProperty("--x", hasard(2, 94).toFixed(1) + "%");
+          b.style.setProperty("--s", hasard(10, 46).toFixed(0) + "px");
+          b.style.setProperty("--t", hasard(5, 11).toFixed(1) + "s");
+          b.style.setProperty("--r", (-hasard(0, 10)).toFixed(1) + "s");
+          bulles.append(b);
+        }
+        e.el.append(bulles);
+        const c = corps(e);
+        let resume;
+        if (C.plus1000 > 0) {
+          c.append(a(h("p", "rc-titre", t("co2.sur_haut")), "monte", 0));
+          const chiffre = a(h("p", "rc-chiffre", null, { "data-ajuste": "" }), "zoom", 2);
+          chiffre.append(compteur(C.plus1000, 0));
+          c.append(chiffre);
+          c.append(a(h("p", "rc-unite", tpl("co2.plus1000", C.plus1000)), "monte", 3));
+          c.append(a(h("p", "rc-sous", tpl("co2.episodes", C.episodes)), "monte", 5));
+          resume = nb(C.plus1000, 0) + " " + tpl("co2.plus1000", C.plus1000);
+        } else {
+          c.append(a(h("p", "rc-titre", t("co2.sur_bas")), "monte", 0));
+          const chiffre = a(h("p", "rc-chiffre", null, { "data-ajuste": "" }), "zoom", 2);
+          chiffre.append(compteur(C.sous800 / C.n * 100, 0), h("span", "rc-petit", t("pct_suffixe")));
+          c.append(chiffre);
+          c.append(a(h("p", "rc-unite", t("co2.du_temps")), "monte", 3));
+          c.append(a(h("p", "rc-sous", t("co2.jamais")), "monte", 5));
+          resume = t("co2.sur_bas") + " " + pct(C.sous800 / C.n * 100) + " " + t("co2.du_temps");
+        }
+        if (C.max) c.append(a(h("p", "rc-sous rc-fort", t("co2.record", { v: nb(C.max.v, 0), date: dateLongue(C.max.t) })), "monte", 6));
+        c.append(a(h("p", "rc-note", t("co2.note")), "monte", 7));
+        e.resume = resume;
+        return e;
+      },
+    },
+    // ---- 7. Le calendrier en couleurs ----
+    {
+      si: S => S.heures.length >= 6,
+      faire(S) {
+        const e = ecran("carte", { fond: COULEURS.papier, encre: COULEURS.encre, transition: "rideau", duree: 9500 });
+        const c = corps(e);
+        c.append(a(h("p", "rc-sur", t(S.annee ? "carte.sur_annee" : "carte.sur_semaine")), "monte", 0));
+        c.append(a(h("p", "rc-titre rc-grand", t(S.annee ? "carte.titre_annee" : "carte.titre_semaine")), "monte", 1));
+        c.append(a(S.annee ? grilleAnnee(S) : grilleSemaine(S), "monte", 2));
+        const legende = h("ul", "rc-legende rc-legende-ligne");
+        NIVEAUX.forEach((n, k) => {
+          const li = a(h("li"), "monte", 4 + k * 0.3);
+          const pastille = h("i");
+          pastille.style.setProperty("--c", n.ciel);
+          li.append(pastille, h("span", null, n.nom));
+          legende.append(li);
+        });
+        const vide = a(h("li", "rc-sans"), "monte", 6);
+        vide.append(h("i"), h("span", null, t("carte.vide")));
+        legende.append(vide);
+        c.append(legende);
+        e.resume = t(S.annee ? "carte.sur_annee" : "carte.sur_semaine");
+        return e;
+      },
+    },
+    // ---- 8. L'heure la plus pure ----
+    {
+      si: S => !!S.horloge,
+      faire(S) {
+        const Ho = S.horloge;
+        const e = ecran("horloge", { fond: COULEURS.lilas, encre: COULEURS.encre, transition: "cercle", duree: 9000 });
+        const c = corps(e);
+        c.append(a(h("p", "rc-titre", t("horloge.sur")), "monte", 0));
+        c.append(motGeant(heureTexte(Ho.meilleure.h), "rc-moyen rc-sans-maj", 1));
+        c.append(a(cadran(Ho), "tourne", 2));
+        c.append(a(h("p", "rc-sous", t("horloge.sous", { champ: nomDe(Ho.champ), v: nb(Ho.meilleure.v, 1) })), "monte", 5));
+        c.append(a(h("p", "rc-sous rc-fort", t("horloge.pire", { h: heureTexte(Ho.pire.h), v: nb(Ho.pire.v, 1) })), "monte", 6));
+        if (S.jourSemaine) c.append(a(h("p", "rc-note", t("horloge.jour", { jour: nomJourSemaine(S.jourSemaine.k) })), "monte", 7));
+        e.resume = t("horloge.sur") + " : " + heureTexte(Ho.meilleure.h);
+        return e;
+      },
+    },
+    // ---- 9a. Année : les mois ----
+    {
+      si: S => S.annee && !!S.mois,
+      faire(S) {
+        const M = S.mois;
+        const e = ecran("mois", { fond: COULEURS.jaune, encre: COULEURS.encre, transition: "volet", duree: 8500 });
+        e.el.append(h("div", "rc-deco rc-tache", null, { "aria-hidden": "true" }));
+        const c = corps(e);
+        c.append(a(h("p", "rc-titre", t("mois.sur")), "monte", 0));
+        c.append(motGeant(nomMois(M.annee, M.meilleur.m).toUpperCase(), "rc-moyen", 1));
+        const max = Math.max(...M.liste.map(x => x.v || 0)) || 1;
+        const barres = a(h("div", "rc-barres-mois", null, { "aria-hidden": "true" }), "monte", 3);
+        M.liste.forEach((x, k) => {
+          const col = h("div", "rc-col" + (x.m === M.meilleur.m ? " rc-elu" : ""));
+          const b = h("span", "rc-barre");
+          if (x.v !== null && x.v !== undefined) {
+            b.style.setProperty("--hb", Math.max(4, x.v / max * 100) + "%");
+            b.style.setProperty("--c", NIVEAUX[Math.max(0, x.i)].ciel);
+          } else b.classList.add("vide");
+          b.style.setProperty("--k", k);
+          const court = nomMois(M.annee, k, "narrow");
+          col.append(b, h("span", "rc-col-nom", court.length > 2 ? String(k + 1) : court));   // japonais : « 10月 » trop large
+          barres.append(col);
+        });
+        c.append(barres);
+        c.append(a(h("p", "rc-sous", t("mois.valeur", { champ: nomDe(S.champPm || "pm25"), v: nb(M.meilleur.v, 1) })), "monte", 6));
+        c.append(a(h("p", "rc-sous rc-fort", t("mois.pire", { mois: nomMois(M.annee, M.pire.m), v: nb(M.pire.v, 1) })), "monte", 7));
+        e.resume = t("mois.sur") + " : " + nomMois(M.annee, M.meilleur.m);
+        return e;
+      },
+    },
+    // ---- 9b. Semaine : comparaison avec la semaine d'avant ----
+    {
+      si: S => !S.annee && !!S.compare,
+      faire(S) {
+        const L = S.compare.lignes, p = L[0];
+        const e = ecran("compare", { fond: COULEURS.jaune, encre: COULEURS.encre, transition: "volet", duree: 8500 });
+        const fleche = h("div", "rc-deco rc-fleche" + (p.pct > 0 ? " monte" : ""), null, { "aria-hidden": "true" });
+        e.el.append(fleche);
+        const c = corps(e);
+        c.append(a(h("p", "rc-titre", t("compare.sur")), "monte", 0));
+        const stable = Math.abs(p.pct) < 3;
+        const signe = stable ? "≈ " : p.pct > 0 ? "+" : "−";
+        const chiffre = a(h("p", "rc-chiffre", null, { "data-ajuste": "" }), "zoom", 2);
+        chiffre.append(h("span", "rc-petit", signe), compteur(Math.abs(p.pct), 0), h("span", "rc-petit", t("pct_suffixe")));
+        c.append(chiffre);
+        c.append(a(h("p", "rc-unite", t(stable ? "compare.stable" : p.pct > 0 ? "compare.plus" : "compare.moins", { champ: nomDe(p.k) })), "monte", 3));
+        const table = h("ul", "rc-lignes");
+        L.forEach((l, k) => {
+          const li = a(h("li"), "gauche", 5 + k);
+          const u = l.k === "co2" ? "ppm" : "µg/m³", dec = l.k === "co2" ? 0 : 1;
+          const fl = Math.abs(l.pct) < 3 ? "→" : l.pct > 0 ? "↗" : "↘";
+          li.append(h("span", "rc-l-nom", nomDe(l.k)), h("span", "rc-l-val", nb(l.avant, dec) + " → " + nb(l.apres, dec) + "\u00a0" + u), h("b", "rc-l-fl", fl));
+          table.append(li);
+        });
+        c.append(table);
+        e.resume = t("compare.sur") + " : " + signe + pct(Math.abs(p.pct));
+        return e;
+      },
+    },
+    // ---- 10. Confort (température, humidité) ----
+    {
+      si: S => !!S.confort,
+      faire(S) {
+        const K = S.confort;
+        const e = ecran("confort", { fond: COULEURS.orange, encre: COULEURS.encre, transition: "zoom", duree: 8000 });
+        e.el.append(h("div", "rc-deco rc-soleil", null, { "aria-hidden": "true" }));
+        const c = corps(e);
+        c.append(a(h("p", "rc-titre", t("confort.sur")), "monte", 0));
+        const chiffre = a(h("p", "rc-chiffre rc-moyen-chiffre", null, { "data-ajuste": "" }), "zoom", 2);
+        chiffre.append(compteur(K.min.v, 1), h("span", "rc-petit", "° → "), compteur(K.max.v, 1), h("span", "rc-petit", "°"));
+        c.append(chiffre);
+        const bas = Math.floor(K.min.v) - 2, haut = Math.ceil(K.max.v) + 2;
+        const pos = v => ((v - bas) / (haut - bas) * 100).toFixed(1) + "%";
+        const thermo = a(h("div", "rc-thermo", null, { "aria-hidden": "true" }), "pousse-x", 3);
+        [["min", K.min.v], ["moy", K.moyenne], ["max", K.max.v]].forEach(([cl, v]) => {
+          const m = h("span", "rc-repere " + cl, nb(v, 1) + "°");
+          m.style.setProperty("--p", pos(v));
+          thermo.append(m);
+        });
+        c.append(thermo);
+        c.append(a(h("p", "rc-sous", t("confort.extremes", { froid: dateCourte(K.min.t), chaud: dateCourte(K.max.t) })), "monte", 5));
+        if (K.hum !== null) c.append(a(h("p", "rc-sous rc-fort", t("confort.hum", { v: nb(K.hum, 0) })), "monte", 6));
+        if (K.zone !== null) c.append(a(h("p", "rc-note", t("confort.zone", { pct: nb(K.zone, 0) })), "monte", 7));
+        e.resume = t("confort.sur") + " : " + nb(K.min.v, 1) + " → " + nb(K.max.v, 1) + "\u00a0°C";
+        return e;
+      },
+    },
+    // ---- 11. L'aura ----
+    {
+      si: S => !!S.repartition,
+      faire(S) {
+        const A = S.aura;
+        const e = ecran("aura", { fond: COULEURS.encre, encre: COULEURS.papier, transition: "cercle", duree: 9500 });
+        const halo = h("div", "rc-deco rc-halo", null, { "aria-hidden": "true" });
+        A.couleurs.forEach((col, k) => { const b = h("span"); b.style.setProperty("--c", col); b.style.setProperty("--k", k); halo.append(b); });
+        e.el.append(halo);
+        const c = corps(e, "rc-bas");
+        c.append(a(h("p", "rc-sur", t("aura.sur")), "monte", 0));
+        c.append(motGeant(t("aura." + A.type + ".nom").toUpperCase(), "", 1));
+        c.append(a(h("p", "rc-sous", t("aura." + A.type + ".texte")), "monte", 4));
+        const tags = h("ul", "rc-tags");
+        A.traits.forEach((tr, k) => tags.append(a(h("li", null, t("trait." + tr)), "pop", 6 + k)));
+        c.append(tags);
+        e.resume = t("aura.sur") + " : " + t("aura." + A.type + ".nom");
+        return e;
+      },
+    },
+    // ---- 12. Résumé et partage ----
+    {
+      si: () => true,
+      faire(S) {
+        const e = ecran("resume", { fond: COULEURS.papier, encre: COULEURS.encre, transition: "rideau", duree: 6000 });
+        const c = corps(e);
+        c.append(a(h("p", "rc-titre rc-grand", t("resume.titre")), "monte", 1));
+        const grille = h("div", "rc-tuiles");
+        tuilesResume(S).forEach((tu, k) => {
+          const d = a(h("div", "rc-tuile" + (tu.large ? " large" : "") + (tu.sansMaj ? " sans-maj" : "")), "pop", 2 + k * 0.6);
+          if (tu.fond) { d.style.setProperty("--tf", tu.fond); d.style.setProperty("--te", tu.encre); }
+          d.append(h("span", "rc-tuile-nom", tu.nom), h("b", "rc-tuile-val", tu.val));
+          if (tu.plus) d.append(h("span", "rc-tuile-plus", tu.plus));
+          grille.append(d);
+        });
+        c.append(grille);
+        const actions = a(h("div", "rc-actions"), "monte", 7);
+        const bouton = (cle, classe, action) => {
+          const b = h("button", "rc-action " + (classe || ""), t(cle), { type: "button" });
+          b.addEventListener("click", action);
+          actions.append(b);
+          return b;
+        };
+        bouton("resume.partager", "principal", () => partager(S));
+        bouton("resume.revoir", "", () => aller(0, 1));
+        bouton("resume.autre", "", () => revenirAccueil());
+        c.append(actions);
+        c.append(h("p", "rc-message", "", { role: "status", "aria-live": "polite" }));
+        e.resume = t("resume.titre");
+        return e;
+      },
+    },
+  ];
+
+  // Tuiles du résumé (écran et image de partage)
+  function tuilesResume(S) {
+    const tuiles = [];
+    if (S.repartition) {
+      const N = NIVEAUX[S.repartition.dominant];
+      tuiles.push({ nom: t("resume.niveau"), val: N.nom, fond: N.ciel, encre: N.texte, large: true,
+        plus: t("resume.bon", { pct: nb(S.repartition.rep[0] / S.repartition.total * 100, 0) }) });
+    }
+    tuiles.push({ nom: t("resume.heures"), val: nb(S.couverture.heures, 0), plus: tpl("veille.unite", S.couverture.heures) });
+    if (S.pic) tuiles.push({ nom: t("resume.record", { champ: nomDe(S.pic.champ) }), val: nb(S.pic.v, 1), plus: dateCourte(S.pic.t) });
+    if (S.horloge) tuiles.push({ nom: t("resume.heure"), val: heureTexte(S.horloge.meilleure.h), plus: ug(S.horloge.meilleure.v), sansMaj: true });
+    if (S.annee && S.mois) tuiles.push({ nom: t("resume.mois"), val: nomMois(S.mois.annee, S.mois.meilleur.m), plus: ug(S.mois.meilleur.v) });
+    else if (S.jourMeilleur) tuiles.push({ nom: t("resume.jour"), val: dateCourte(S.jourMeilleur.t), plus: ug(valeurPm(S.jourMeilleur.p)) });
+    if (S.co2) tuiles.push({ nom: t("resume.co2"), val: pct(S.co2.sous800 / S.co2.n * 100), plus: t("resume.co2_plus") });
+    tuiles.push({ nom: t("resume.aura"), val: t("aura." + S.aura.type + ".nom"), fond: S.aura.couleurs[0], encre: COULEURS.encre, large: true,
+      plus: S.aura.traits.map(tr => t("trait." + tr)).join(" ") });
+    const petites = tuiles.filter(x => !x.large);
+    if (petites.length % 2) petites[petites.length - 1].large = true;   // pas de tuile seule sur sa ligne
+    return tuiles;
+  }
+
+  // ---------- Graphiques des écrans ----------
+  // Petite courbe des 24 h autour du record, qui se dessine, avec un point qui pulse sur le record.
+  function courbe(points, tPic, couleur) {
+    const W = 300, Hh = 90;
+    const t0 = points[0].t, t1 = points[points.length - 1].t;
+    const vmax = Math.max(...points.map(p => p.v)) || 1;
+    const X = tt => (t1 > t0 ? (tt - t0) / (t1 - t0) * W : W / 2);
+    const Y = v => Hh - 6 - v / vmax * (Hh - 14);
+    let d = "", aire = "";
+    points.forEach((p, k) => { d += (k ? "L" : "M") + X(p.t).toFixed(1) + " " + Y(p.v).toFixed(1); });
+    aire = d + "L" + X(t1).toFixed(1) + " " + Hh + "L" + X(t0).toFixed(1) + " " + Hh + "Z";
+    const svg = s("svg", { viewBox: "0 0 " + W + " " + Hh, class: "rc-courbe", "aria-hidden": "true" });
+    svg.style.setProperty("--c", couleur);
+    svg.append(s("path", { d: aire, class: "rc-courbe-aire" }));
+    svg.append(s("path", { d, class: "rc-courbe-trait", pathLength: "1" }));
+    const pic = points.reduce((m, p) => (Math.abs(p.t - tPic) < Math.abs(m.t - tPic) ? p : m), points[0]);
+    const g = s("g", { class: "rc-courbe-point" });
+    g.style.setProperty("--px", (X(pic.t) / W * 100).toFixed(2) + "%");
+    g.append(s("circle", { cx: X(pic.t).toFixed(1), cy: Y(pic.v).toFixed(1), r: "9", class: "halo" }));
+    g.append(s("circle", { cx: X(pic.t).toFixed(1), cy: Y(pic.v).toFixed(1), r: "4.5" }));
+    svg.append(g);
+    return svg;
+  }
+
+  // Cadran de 24 h : une barre par heure, longueur = particules moyennes, couleur = niveau ATMO de cette moyenne.
+  function cadran(Ho) {
+    const svg = s("svg", { viewBox: "-100 -100 200 200", class: "rc-cadran", "aria-hidden": "true" });
+    svg.append(s("circle", { r: "30", class: "rc-cadran-centre" }));
+    svg.append(s("circle", { r: "97", class: "rc-cadran-anneau" }));
+    const max = Math.max(...Ho.profil.filter(v => v !== null)) || 1;
+    Ho.profil.forEach((v, hh) => {
+      const g = s("g", { transform: "rotate(" + (hh * 15) + ")" });
+      const long = v === null ? 3 : 8 + v / max * 44;
+      const r = s("rect", { x: "-3.4", y: (-(34 + long)).toFixed(1), width: "6.8", height: long.toFixed(1), rx: "3.4",
+        class: "rc-cadran-barre" + (hh === Ho.meilleure.h ? " elue" : "") + (v === null ? " vide" : "") });
+      if (v !== null) r.style.setProperty("--c", NIVEAUX[Math.max(0, indiceNiveau(Ho.champ, v))].ciel);
+      r.style.setProperty("--k", hh);
+      g.append(r);
+      svg.append(g);
+    });
+    [0, 6, 12, 18].forEach(hh => {
+      const ang = (hh * 15 - 90) * Math.PI / 180;
+      const tx = s("text", { x: (Math.cos(ang) * 88).toFixed(1), y: (Math.sin(ang) * 88 + 3.5).toFixed(1), class: "rc-cadran-h" });
+      tx.textContent = String(hh);
+      svg.append(tx);
+    });
+    return svg;
+  }
+
+  // Année : 12 petits calendriers, un carré par jour, coloré selon l'indice du jour.
+  function grilleAnnee(S) {
+    const an = S.periode.annee, maintenant = Date.now();
+    const parJour = new Map(S.jours.map(j => [j.t, j]));
+    const g = h("div", "rc-annee", null, { "aria-hidden": "true" });
+    let rang = 0;
+    for (let m = 0; m < 12; m++) {
+      const bloc = h("div", "rc-mini");
+      bloc.append(h("span", "rc-mini-nom", nomMois(an, m, "short")));
+      const cases = h("div", "rc-mini-cases");
+      const premier = new Date(an, m, 1);
+      for (let k = 0; k < (premier.getDay() + 6) % 7; k++) cases.append(h("i", "blanc"));
+      const nbJours = new Date(an, m + 1, 0).getDate();
+      for (let jour = 1; jour <= nbJours; jour++) {
+        const tj = new Date(an, m, jour).getTime();
+        const j = parJour.get(tj);
+        const c = h("i");
+        if (tj > maintenant) c.className = "futur";
+        else if (j && j.i >= 0) c.style.setProperty("--c", NIVEAUX[j.i].ciel);
+        else c.className = "vide";
+        c.style.setProperty("--r", rang++);
+        cases.append(c);
+      }
+      bloc.append(cases);
+      g.append(bloc);
+    }
+    return g;
+  }
+  // Semaine : 7 lignes (jours) x 24 colonnes (heures)
+  function grilleSemaine(S) {
+    const parHeure = new Map(S.heures.map(c => [c.t, c]));
+    const g = h("div", "rc-semaine", null, { "aria-hidden": "true" });
+    const tete = h("div", "rc-sem-ligne rc-sem-tete");
+    tete.append(h("span", "rc-sem-jour"));
+    const heuresTete = h("div", "rc-sem-cases");
+    for (let hh = 0; hh < 24; hh++) heuresTete.append(h("b", null, hh % 6 === 0 ? String(hh) : ""));
+    tete.append(heuresTete);
+    g.append(tete);
+    let rang = 0;
+    for (let k = 0; k < 7; k++) {
+      const tj = jourDecale(S.debut, k);
+      const ligne = h("div", "rc-sem-ligne");
+      ligne.append(h("span", "rc-sem-jour", I18N.date(tj, { weekday: "short" })));
+      const cases = h("div", "rc-sem-cases");
+      for (let hh = 0; hh < 24; hh++) {
+        const th = new Date(tj); th.setHours(hh, 0, 0, 0);
+        const c = parHeure.get(th.getTime());
+        const i = h("i");
+        if (th.getTime() > S.fin) i.className = "futur";
+        else if (c && c.i >= 0) i.style.setProperty("--c", NIVEAUX[c.i].ciel);
+        else i.className = "vide";
+        i.style.setProperty("--r", rang++);
+        cases.append(i);
+      }
+      ligne.append(cases);
+      g.append(ligne);
+    }
+    return g;
+  }
+
+  // =====================================================================================================================
+  // LECTEUR
+  // =====================================================================================================================
+  const etat = {
+    ouvert: false, racine: null, cadre: null, accueil: null, scene: null, barres: null, annonce: null,
+    ecrans: [], i: -1, enLecture: false, pause: false, tenu: false, animProg: null, transitions: [],
+    periode: null, donnees: null, jeton: 0, led: null, focusAvant: null, geste: null, minuterieTenu: 0,
+    historique: false, ecouteurs: [],
+  };
+  const html = document.documentElement;
+
+  function ecouter(cible, type, f, o) { cible.addEventListener(type, f, o); etat.ecouteurs.push([cible, type, f, o]); }
+
+  function icone(chemin) {
+    const svg = s("svg", { viewBox: "0 0 24 24", "aria-hidden": "true", focusable: "false" });
+    svg.append(s("path", { d: chemin, fill: "none", stroke: "currentColor", "stroke-width": "2.4", "stroke-linecap": "round", "stroke-linejoin": "round" }));
+    return svg;
+  }
+  const ICONES = {
+    fermer: "M6 6l12 12M18 6L6 18",
+    prec: "M15 5l-7 7 7 7",
+    suiv: "M9 5l7 7-7 7",
+    pause: "M8 5v14M16 5v14",
+    lecture: "M7 5l12 7-12 7z",
+  };
+
+  function construire() {
+    const racine = h("div", "rc", null, { id: "recap", role: "dialog", "aria-modal": "true", "aria-label": t("dialogue") });
+    const cadre = h("div", "rc-cadre");
+    const barres = h("div", "rc-progression", null, { "aria-hidden": "true" });
+    const tete = h("div", "rc-tete");
+    const marque = h("p", "rc-marque", t("nom"));
+    const fermer = h("button", "rc-rond rc-fermer", null, { type: "button", "aria-label": t("fermer"), title: t("fermer") });
+    fermer.append(icone(ICONES.fermer));
+    fermer.addEventListener("click", () => fermerRecap());
+    tete.append(marque, fermer);
+    const scene = h("div", "rc-scene");
+    const commandes = h("div", "rc-commandes");
+    const prec = h("button", "rc-rond rc-prec", null, { type: "button", "aria-label": t("precedent"), title: t("precedent") });
+    prec.append(icone(ICONES.prec));
+    prec.addEventListener("click", () => precedent());
+    const pause = h("button", "rc-rond rc-pause", null, { type: "button", "aria-label": t("pause"), title: t("pause") });
+    pause.append(icone(ICONES.pause));
+    pause.addEventListener("click", () => basculerPause());
+    const suiv = h("button", "rc-rond rc-suiv", null, { type: "button", "aria-label": t("suivant"), title: t("suivant") });
+    suiv.append(icone(ICONES.suiv));
+    suiv.addEventListener("click", () => suivant());
+    commandes.append(prec, pause, suiv);
+    // grandes flèches de part et d'autre du cadre (écrans larges)
+    const cotePrec = h("button", "rc-cote prec", null, { type: "button", "aria-label": t("precedent"), tabindex: "-1" });
+    cotePrec.append(icone(ICONES.prec));
+    cotePrec.addEventListener("click", () => precedent());
+    const coteSuiv = h("button", "rc-cote suiv", null, { type: "button", "aria-label": t("suivant"), tabindex: "-1" });
+    coteSuiv.append(icone(ICONES.suiv));
+    coteSuiv.addEventListener("click", () => suivant());
+    const annonce = h("p", "rc-vh", "", { "aria-live": "polite" });
+    cadre.append(scene, barres, tete, commandes, annonce);
+    racine.append(cotePrec, cadre, coteSuiv);
+    Object.assign(etat, { racine, cadre, scene, barres, annonce, boutonPause: pause, boutonPrec: prec, boutonSuiv: suiv });
+    document.body.append(racine);
+  }
+
+  // ---------- Accueil : choix de la période, chargement, bouton « C'est parti » ----------
+  function construireAccueil(typeVoulu) {
+    const acc = h("section", "rc-ecran rc-accueil");
+    acc.style.setProperty("--f", COULEURS.encre);
+    acc.style.setProperty("--e", COULEURS.papier);
+    const bandes = h("div", "rc-deco rc-bandes", null, { "aria-hidden": "true" });
+    NIVEAUX.forEach((n, k) => { const b = h("span"); b.style.setProperty("--c", n.ciel); b.style.setProperty("--k", k); b.style.setProperty("--hb", (22 + ((k * 29) % 40)) + "%"); bandes.append(b); });
+    acc.append(bandes);
+    const c = h("div", "rc-corps");
+    const led = h("div", "module-led rc-led");
+    const panneau = h("div", "panneau-led");
+    const cv = h("canvas", null, null, { role: "img", "aria-label": "La Bonne M’air" });
+    panneau.append(cv);
+    led.append(panneau);
+    c.append(a(led, "zoom", 0));
+    c.append(a(h("p", "rc-sur", t("acc.sur")), "monte", 1));
+    const titre = motGeant(t("nom").toUpperCase(), "rc-logo", 2);
+    titre.setAttribute("role", "heading");
+    titre.setAttribute("aria-level", "2");
+    c.append(titre);
+    const texte = a(h("p", "rc-sous rc-acc-texte"), "monte", 4);
+    c.append(texte);
+    const choix = a(h("div", "rc-choix", null, { role: "radiogroup", "aria-label": t("acc.choix") }), "monte", 5);
+    const liste = periodes();
+    let voulue = liste.find(p => p.type === typeVoulu) || liste[0];
+    liste.forEach(p => {
+      const b = h("button", "rc-puce", libellePeriode(p), { type: "button", role: "radio", "aria-checked": String(p === voulue) });
+      b.addEventListener("click", () => { choisir(p); });
+      p.bouton = b;
+      choix.append(b);
+    });
+    c.append(choix);
+    const lancer = a(h("button", "rc-lancer", null, { type: "button" }), "monte", 6);
+    const jauge = h("span", "rc-lancer-jauge", null, { "aria-hidden": "true" });
+    const etiquette = h("span", "rc-lancer-texte");
+    lancer.append(jauge, etiquette);
+    lancer.addEventListener("click", e => { if (lancer.dataset.etat === "pret") demarrerStory(e); else if (lancer.dataset.etat === "erreur") choisir(etat.periode, true); });
+    c.append(lancer);
+    c.append(a(h("p", "rc-note", t("acc.astuce")), "monte", 7));
+    c.append(a(h("p", "rc-note rc-source", t("acc.note")), "monte", 8));
+    acc.append(c);
+    etat.scene.append(acc);
+    Object.assign(etat, { accueil: acc, lancer, lancerTexte: etiquette, lancerJauge: jauge, accTexte: texte, choixListe: liste });
+    if (window.LogoLED) {
+      etat.led = LogoLED.creer(cv, { forme: "panneau", scintiller: true });
+      etat.led.eteindre();
+      setTimeout(() => { if (etat.led) etat.led.demarrer(); }, 250);
+    }
+    choisir(voulue);
+  }
+
+  function majLancer(etatBouton, texte, part) {
+    const b = etat.lancer;
+    if (!b) return;
+    b.dataset.etat = etatBouton;
+    b.disabled = etatBouton === "charge" || etatBouton === "vide";
+    etat.lancerTexte.textContent = texte;
+    etat.lancerJauge.style.transform = "scaleX(" + (part === undefined ? (etatBouton === "pret" ? 1 : 0) : part) + ")";
+  }
+
+  function choisir(p, forcer) {
+    if (forcer) memoire.delete(p.cle);
+    etat.periode = p;
+    etat.donnees = null;
+    etat.choixListe.forEach(x => x.bouton.setAttribute("aria-checked", String(x === p)));
+    etat.accTexte.textContent = p.type === "annee" ? t("acc.texte_annee", { annee: p.annee }) : t("acc.texte_semaine");
+    etat.racine.querySelector(".rc-marque").textContent = t("nom") + " · " + etiquettePeriode(p);
+    const jeton = ++etat.jeton;
+    majLancer("charge", t("acc.chargement"), 0.04);
+    charger(p, (i, n) => { if (jeton === etat.jeton) majLancer("charge", t("acc.chargement_n", { i: i + 1, n }), Math.max(0.04, i / n)); })
+      .then(d => {
+        if (jeton !== etat.jeton) return;
+        etat.donnees = d;
+        if (!d.stats) majLancer("vide", t("acc.vide"), 0);
+        else majLancer("pret", t("acc.lancer"), 1);
+      })
+      .catch(err => {
+        if (jeton !== etat.jeton) return;
+        console.warn("[Récap'air]", err);
+        majLancer("erreur", t("acc.erreur"), 0);
+      });
+  }
+
+  function revenirAccueil() {
+    arreterProgression();
+    etat.enLecture = false;
+    etat.racine.classList.remove("rc-lecture");
+    const courant = etat.ecrans[etat.i];
+    etat.i = -1;
+    etat.accueil.hidden = false;
+    etat.accueil.classList.remove("joue");
+    void etat.accueil.offsetWidth;
+    etat.accueil.classList.add("joue");
+    colorer(COULEURS.encre, COULEURS.papier);
+    const anim = transition(etat.accueil, courant ? courant.el : null, "glisse", -1);
+    if (anim) anim.finished.then(() => { if (courant) courant.el.hidden = true; }).catch(() => {});
+    if (etat.led) etat.led.demarrer();
+    if (etat.lancer) etat.lancer.focus({ preventScroll: true });
+  }
+
+  // ---------- Story ----------
+  function demarrerStory(evt) {
+    const S = etat.donnees && etat.donnees.stats;
+    if (!S) return;
+    etat.ecrans.forEach(e => e.el.remove());
+    etat.ecrans = [];
+    ECRANS.forEach(def => {
+      try { if (def.si(S)) etat.ecrans.push(def.faire(S)); } catch (err) { console.warn("[Récap'air] écran ignoré", err); }
+    });
+    etat.ecrans.forEach(e => etat.scene.append(e.el));
+    etat.barres.replaceChildren();
+    etat.ecrans.forEach(() => { const seg = h("span"); seg.append(h("i")); etat.barres.append(seg); });
+    etat.enLecture = true;
+    etat.racine.classList.add("rc-lecture");
+    let origine = null;
+    if (evt && evt.currentTarget) {
+      const r = evt.currentTarget.getBoundingClientRect(), rc = etat.cadre.getBoundingClientRect();
+      origine = { x: (r.left + r.width / 2 - rc.left) / rc.width * 100, y: (r.top + r.height / 2 - rc.top) / rc.height * 100 };
+    }
+    aller(0, 1, origine);
+    etat.cadre.focus({ preventScroll: true });
+  }
+
+  function colorer(fond, encre) {
+    etat.cadre.style.setProperty("--rc-f", fond);
+    etat.cadre.style.setProperty("--rc-e", encre);
+    etat.racine.style.setProperty("--rc-f", fond);
+  }
+
+  function aller(i, sens, origine) {
+    if (!etat.enLecture || i < 0 || i >= etat.ecrans.length) return;
+    // une transition en cours se termine tout de suite (touchers rapides)
+    etat.transitions.forEach(x => { try { x.finish(); } catch (e) { /* déjà finie */ } });
+    etat.transitions = [];
+    const ancien = etat.i >= 0 ? etat.ecrans[etat.i] : null;
+    const ancienEl = ancien ? ancien.el : etat.accueil;
+    const nouveau = etat.ecrans[i];
+    if (ancien === nouveau) return;
+    if (etat.pause) basculerPause(false);   // changer d'écran relance la lecture
+    etat.i = i;
+    nouveau.el.hidden = false;
+    nouveau.el.classList.remove("joue");
+    void nouveau.el.offsetWidth;   // les animations repartent de zéro
+    nouveau.el.classList.add("joue");
+    colorer(nouveau.fond, nouveau.encre);
+    const type = sens < 0 ? "glisse" : nouveau.transition;
+    const anim = transition(nouveau.el, ancienEl, type, sens, origine);
+    const cacher = () => {
+      if (ancienEl && ancienEl !== nouveau.el) {
+        ancienEl.hidden = true;
+        ancienEl.classList.remove("joue");
+        ancienEl.getAnimations().forEach(x => x.cancel());
+      }
+    };
+    if (anim) anim.finished.then(cacher).catch(() => {}); else cacher();
+    requestAnimationFrame(() => {
+      ajuster(nouveau.el);
+      lancerCompteurs(nouveau.el);
+      if (nouveau.entrer) nouveau.entrer();
+    });
+    etat.annonce.textContent = t("ecran", { i: i + 1, n: etat.ecrans.length }) + ". " + nouveau.resume;
+    etat.racine.classList.toggle("rc-fin", i === etat.ecrans.length - 1);
+    etat.boutonPrec.disabled = i === 0;
+    etat.boutonSuiv.disabled = i === etat.ecrans.length - 1;
+    demarrerProgression();
+  }
+  function suivant(origine) { if (etat.enLecture && etat.i < etat.ecrans.length - 1) aller(etat.i + 1, 1, origine); }
+  function precedent() { if (etat.enLecture && etat.i > 0) aller(etat.i - 1, -1); }
+
+  // Transition d'un écran à l'autre. Animations réduites : simple fondu.
+  function transition(entrant, sortant, type, sens, origine) {
+    if (!entrant.animate) return null;
+    const o = origine || { x: 50, y: 60 };
+    let images, options = { duration: TRANSITION_MS, easing: "cubic-bezier(.65, 0, .35, 1)" };
+    if (reduit()) { type = "fondu"; options = { duration: 260, easing: "ease-out" }; }
+    switch (type) {
+      case "cercle": images = [{ clipPath: "circle(0% at " + o.x + "% " + o.y + "%)" }, { clipPath: "circle(150% at " + o.x + "% " + o.y + "%)" }]; break;
+      case "volet": images = [{ clipPath: "polygon(100% 0, 100% 0, 100% 100%, 135% 100%)" }, { clipPath: "polygon(-35% 0, 100% 0, 100% 100%, 0 100%)" }]; break;
+      case "rideau": images = [{ clipPath: "inset(50% 0 50% 0)" }, { clipPath: "inset(0% 0 0% 0)" }]; break;
+      case "zoom": images = [{ transform: "scale(1.4)", opacity: 0 }, { transform: "scale(1)", opacity: 1 }]; options.easing = "cubic-bezier(.2, .75, .15, 1)"; break;
+      case "glisse": images = [{ transform: "translateX(" + (sens < 0 ? -100 : 100) + "%)" }, { transform: "translateX(0)" }]; options.easing = "cubic-bezier(.2, .75, .15, 1)"; options.duration = 560; break;
+      default: images = [{ opacity: 0 }, { opacity: 1 }];
+    }
+    entrant.style.zIndex = 2;
+    if (sortant && sortant !== entrant) {
+      sortant.style.zIndex = 1;
+      if (type !== "fondu") {
+        const fin = type === "glisse" ? { transform: "translateX(" + (sens < 0 ? 30 : -30) + "%)", opacity: 0.4 } : { transform: "scale(.9)", opacity: 0.35 };
+        etat.transitions.push(sortant.animate([{ transform: "none", opacity: 1 }, fin], Object.assign({}, options, { fill: "forwards" })));
+      }
+    }
+    const anim = entrant.animate(images, options);
+    etat.transitions.push(anim);
+    anim.finished.then(() => { entrant.style.zIndex = ""; }).catch(() => {});
+    return anim;
+  }
+
+  // ---------- Progression et pause ----------
+  function demarrerProgression() {
+    arreterProgression();
+    const segs = etat.barres.children;
+    for (let k = 0; k < segs.length; k++) segs[k].firstChild.style.transform = "scaleX(" + (k < etat.i ? 1 : 0) + ")";
+    const barre = segs[etat.i] && segs[etat.i].firstChild;
+    if (!barre || !barre.animate) return;
+    const e = etat.ecrans[etat.i];
+    etat.animProg = barre.animate([{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }], { duration: e.duree, easing: "linear", fill: "forwards" });
+    etat.animProg.onfinish = () => { if (etat.i < etat.ecrans.length - 1) suivant(); };
+    appliquerPause();
+  }
+  function arreterProgression() {
+    if (etat.animProg) { etat.animProg.onfinish = null; etat.animProg.cancel(); etat.animProg = null; }
+  }
+  function appliquerPause() {
+    const p = etat.pause || etat.tenu || document.hidden;
+    if (etat.racine) etat.racine.classList.toggle("rc-en-pause", p);
+    if (etat.animProg) { if (p) etat.animProg.pause(); else if (etat.animProg.playState === "paused") etat.animProg.play(); }
+  }
+  function basculerPause(v) {
+    etat.pause = typeof v === "boolean" ? v : !etat.pause;
+    const b = etat.boutonPause;
+    b.replaceChildren(icone(etat.pause ? ICONES.lecture : ICONES.pause));
+    b.setAttribute("aria-label", t(etat.pause ? "lecture" : "pause"));
+    b.title = t(etat.pause ? "lecture" : "pause");
+    b.setAttribute("aria-pressed", String(etat.pause));
+    appliquerPause();
+  }
+
+  // ---------- Ajustements à l'affichage ----------
+  // Un grand mot ne déborde jamais : sa taille est réduite jusqu'à ce que son mot le plus long tienne.
+  function ajuster(racine) {
+    racine.querySelectorAll("[data-ajuste]").forEach(p => {
+      p.style.fontSize = "";
+      const dispo = p.clientWidth;
+      let besoin = 0;
+      const mots = p.querySelectorAll(".rc-mot");
+      if (mots.length) mots.forEach(m => { besoin = Math.max(besoin, m.scrollWidth); });
+      else besoin = p.scrollWidth;   // grand nombre : mesuré à sa valeur finale (avant le décompte)
+      if (dispo > 0 && besoin > dispo) p.style.fontSize = (parseFloat(getComputedStyle(p).fontSize) * dispo / besoin * 0.97).toFixed(1) + "px";
+    });
+  }
+  function lancerCompteurs(racine) {
+    racine.querySelectorAll(".rc-compte").forEach(e => {
+      const v = Number(e.dataset.v), dec = Number(e.dataset.dec);
+      if (reduit()) { e.textContent = nb(v, dec); return; }
+      const parent = e.closest("[data-a]");
+      const delai = parent ? parseFloat(getComputedStyle(parent).animationDelay) * 1000 || 0 : 0;
+      const debut = performance.now() + delai + 120, duree = 1500;
+      e.textContent = nb(0, dec);
+      const pas = now => {
+        if (!racine.classList.contains("joue")) { e.textContent = nb(v, dec); return; }
+        const x = borne((now - debut) / duree, 0, 1), k = 1 - Math.pow(1 - x, 4);
+        e.textContent = nb(v * k, dec);
+        if (x < 1) requestAnimationFrame(pas);
+      };
+      requestAnimationFrame(pas);
+    });
+  }
+
+  // ---------- Gestes ----------
+  function surAppui(e) {
+    if (!etat.enLecture || (e.pointerType === "mouse" && e.button !== 0)) return;
+    if (e.target.closest("button, a, input, select, .rc-actions")) return;
+    etat.geste = { x: e.clientX, y: e.clientY };
+    clearTimeout(etat.minuterieTenu);
+    etat.minuterieTenu = setTimeout(() => { etat.tenu = true; appliquerPause(); }, 230);
+  }
+  function surRelache(e) {
+    clearTimeout(etat.minuterieTenu);
+    const g = etat.geste;
+    etat.geste = null;
+    if (!g) return;
+    if (etat.tenu) { etat.tenu = false; appliquerPause(); return; }
+    const dx = e.clientX - g.x, dy = e.clientY - g.y;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) { if (dx < 0) suivant(); else precedent(); return; }
+    if (dy > 110 && Math.abs(dy) > 2 * Math.abs(dx)) { fermerRecap(); return; }
+    if (Math.abs(dx) < 14 && Math.abs(dy) < 14) {
+      const r = etat.cadre.getBoundingClientRect();
+      const x = e.clientX - r.left;
+      if (x < r.width * 0.3) precedent();
+      else suivant({ x: x / r.width * 100, y: (e.clientY - r.top) / r.height * 100 });
+    }
+  }
+  function surAnnule() { clearTimeout(etat.minuterieTenu); etat.geste = null; if (etat.tenu) { etat.tenu = false; appliquerPause(); } }
+
+  // Clavier : écouté sur le document (phase de capture) pour que les raccourcis de la page (défilement par crans,
+  // Échap des autres panneaux) ne réagissent pas pendant le récap.
+  function surTouche(e) {
+    if (!etat.ouvert) return;
+    e.stopPropagation();
+    const cible = e.target, surBouton = cible && cible.closest && cible.closest("button");
+    switch (e.key) {
+      case "Escape": e.preventDefault(); fermerRecap(); break;
+      case "ArrowRight": case "PageDown": e.preventDefault(); suivant(); break;
+      case "ArrowLeft": case "PageUp": e.preventDefault(); precedent(); break;
+      case "ArrowUp": case "ArrowDown": case "Home": case "End": e.preventDefault(); break;
+      case " ": case "Spacebar": if (!surBouton) { e.preventDefault(); if (etat.enLecture) basculerPause(); } break;
+      case "Tab": pieger(e); break;
+      default: break;
+    }
+  }
+  function pieger(e) {
+    const f = [...etat.racine.querySelectorAll("button:not([disabled]):not([tabindex='-1']), [href], [tabindex='0']")]
+      .filter(x => x.offsetParent !== null && !x.closest("[hidden]"));
+    if (!f.length) return;
+    const premier = f[0], dernier = f[f.length - 1];
+    if (e.shiftKey && (document.activeElement === premier || !etat.racine.contains(document.activeElement))) { e.preventDefault(); dernier.focus(); }
+    else if (!e.shiftKey && (document.activeElement === dernier || !etat.racine.contains(document.activeElement))) { e.preventDefault(); premier.focus(); }
+  }
+
+  // ---------- Ouverture et fermeture ----------
+  function ouvrir(opts) {
+    opts = opts || {};
+    if (etat.ouvert) return;
+    etat.ouvert = true;
+    etat.focusAvant = document.activeElement;
+    etat.ecouteurs = [];
+    etat.pause = false; etat.tenu = false; etat.i = -1; etat.ecrans = []; etat.enLecture = false;
+    construire();
+    etat.cadre.tabIndex = -1;
+    colorer(COULEURS.encre, COULEURS.papier);
+    construireAccueil(opts.type === "semaine" ? "semaine" : "annee");
+    html.classList.add("rc-ouvert");
+    void etat.racine.offsetWidth;
+    etat.racine.classList.add("visible");
+    clearTimeout(etat.minuterieCache);
+    etat.minuterieCache = setTimeout(() => { if (etat.ouvert) html.classList.add("rc-cache"); }, 420);
+    etat.accueil.hidden = false;
+    etat.accueil.classList.add("joue");
+    requestAnimationFrame(() => ajuster(etat.accueil));
+    // Historique : le bouton « Retour » du téléphone ferme le récap au lieu de quitter la page
+    const hash = opts.type === "semaine" ? "#recap-semaine" : "#recap";
+    try {
+      if (/^#recap/.test(location.hash) && !(history.state && history.state.recap)) history.replaceState(null, "", location.pathname + location.search);
+      history.pushState({ recap: true }, "", hash);
+      etat.historique = true;
+    } catch (e) { etat.historique = false; }
+    ecouter(etat.cadre, "pointerdown", surAppui);
+    ecouter(etat.cadre, "pointerup", surRelache);
+    ecouter(etat.cadre, "pointercancel", surAnnule);
+    ecouter(etat.cadre, "contextmenu", e => { if (etat.enLecture) e.preventDefault(); });
+    ecouter(document, "keydown", surTouche, true);
+    ["wheel", "touchstart", "touchmove", "touchend"].forEach(type => ecouter(etat.racine, type, e => e.stopPropagation(), { passive: true }));
+    ecouter(etat.racine, "wheel", e => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+    ecouter(document, "visibilitychange", appliquerPause);
+    ecouter(window, "popstate", () => { if (etat.ouvert && !(history.state && history.state.recap)) { etat.historique = false; fermerRecap(); } });
+    let minuterie = 0;
+    ecouter(window, "resize", () => {
+      clearTimeout(minuterie);
+      minuterie = setTimeout(() => { const e = etat.ecrans[etat.i]; ajuster(e ? e.el : etat.accueil); }, 120);
+    });
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (etat.ouvert) { const e = etat.ecrans[etat.i]; ajuster(e ? e.el : etat.accueil); } });
+    setTimeout(() => { if (etat.lancer) etat.lancer.focus({ preventScroll: true }); }, 60);
+  }
+
+  function fermerRecap() {
+    if (!etat.ouvert) return;
+    etat.ouvert = false;
+    arreterProgression();
+    clearTimeout(etat.minuterieTenu);
+    etat.ecouteurs.forEach(([c, type, f, o]) => c.removeEventListener(type, f, o));
+    etat.ecouteurs = [];
+    etat.jeton++;
+    if (etat.led) { etat.led.figer(); etat.led = null; }
+    const racine = etat.racine;
+    clearTimeout(etat.minuterieCache);
+    html.classList.remove("rc-cache");
+    const finir = () => { racine.remove(); if (!etat.ouvert) html.classList.remove("rc-ouvert"); };
+    racine.classList.remove("visible");
+    if (racine.animate && !reduit()) {
+      racine.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.97)" }], { duration: 240, easing: "ease-in" }).finished.then(finir, finir);
+    } else finir();
+    if (etat.historique) { etat.historique = false; if (history.state && history.state.recap) history.back(); }
+    else if (/^#recap/.test(location.hash)) { try { history.replaceState(null, "", location.pathname + location.search); } catch (e) { /* tant pis */ } }
+    const f = etat.focusAvant;
+    if (f && f.focus && document.contains(f)) f.focus({ preventScroll: true });
+    Object.assign(etat, { racine: null, cadre: null, accueil: null, scene: null, ecrans: [], i: -1, enLecture: false, donnees: null });
+  }
+
+  // =====================================================================================================================
+  // IMAGE À PARTAGER (1080 x 1920, format story)
+  // =====================================================================================================================
+  async function partager(S) {
+    const message = etat.racine && etat.racine.querySelector(".rc-message");
+    const dire = txt => { if (message) message.textContent = txt; };
+    let blob;
+    try { blob = await dessinerImage(S); } catch (e) { console.warn(e); dire(t("resume.image_err")); return; }
+    if (!blob) { dire(t("resume.image_err")); return; }
+    const nom = "recap-air-" + (S.annee ? S.periode.annee : "semaine") + ".png";
+    try {
+      const fichier = new File([blob], nom, { type: "image/png" });
+      if (navigator.canShare && navigator.canShare({ files: [fichier] })) {
+        await navigator.share({ files: [fichier], title: t("nom") + " " + etiquettePeriode(S.periode), text: t("resume.texte_partage") });
+        return;
+      }
+    } catch (e) { if (e && e.name === "AbortError") return; }
+    const url = URL.createObjectURL(blob);
+    const lien = h("a", null, null, { href: url, download: nom });
+    document.body.append(lien);
+    lien.click();
+    lien.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    dire(t("resume.image_ok"));
+  }
+
+  async function dessinerImage(S) {
+    const W = 1080, Hh = 1920;
+    const cv = document.createElement("canvas");
+    cv.width = W; cv.height = Hh;
+    const ctx = cv.getContext("2d");
+    if (!ctx) return null;
+    try { if (document.fonts) await Promise.all(["900 100px Archivo", "700 40px Archivo", "500 30px 'Chivo Mono'"].map(f => document.fonts.load(f))); } catch (e) { /* polices de secours */ }
+    const sans = "Archivo, 'Noto Sans JP', system-ui, sans-serif", mono = "'Chivo Mono', 'Noto Sans JP', ui-monospace, monospace";
+    const etroit = v => { try { ctx.fontStretch = v; } catch (e) { /* navigateur sans fontStretch */ } };
+    // fond et halos de l'aura
+    ctx.fillStyle = COULEURS.encre;
+    ctx.fillRect(0, 0, W, Hh);
+    S.aura.couleurs.forEach((c, k) => {
+      const x = [880, 160, 760][k], y = [250, 520, 1650][k], r = [620, 520, 560][k];
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, c + "cc"); g.addColorStop(0.55, c + "33"); g.addColorStop(1, c + "00");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, Hh);
+    });
+    // bandes ATMO
+    NIVEAUX.forEach((n, k) => { ctx.fillStyle = n.ciel; ctx.fillRect(80 + k * 50, 96, 36, 36); });
+    ctx.fillStyle = COULEURS.papier;
+    ctx.textBaseline = "alphabetic";
+    ctx.font = "500 30px " + mono;
+    ctx.fillText(t("nom").toUpperCase() + " · LA BONNE M’AIR", 80, 200);
+    etroit("extra-condensed");
+    ctx.font = "900 250px " + sans;
+    ctx.fillText(etiquettePeriode(S.periode).toUpperCase(), 72, 430, W - 150);
+    etroit("normal");
+    ctx.font = "700 46px " + sans;
+    ctx.fillText(t(S.annee ? "intro.titre_annee" : "intro.titre_semaine"), 80, 510, W - 160);
+    // tuiles : hauteur calculée pour que toutes tiennent au-dessus du pied
+    const tuiles = tuilesResume(S).slice(0, 7);
+    let lignes = 0, place = 0;
+    tuiles.forEach(tu => { if (tu.large || place === 0) { lignes++; place = tu.large ? 0 : 1; } else place = 0; });
+    const y0 = 570, Ht = Math.min(230, Math.floor((Hh - 170 - y0 - (lignes - 1) * 24) / lignes));
+    let x = 80, y = y0;
+    const L = (W - 160 - 24) / 2;
+    tuiles.forEach(tu => {
+      const larg = tu.large ? W - 160 : L;
+      if (x + larg > W - 79) { x = 80; y += Ht + 24; }
+      ctx.fillStyle = tu.fond || "rgba(242, 244, 240, .1)";
+      arrondi(ctx, x, y, larg, Ht, 28);
+      ctx.fill();
+      ctx.fillStyle = tu.fond ? tu.encre : COULEURS.papier;
+      ctx.font = "500 26px " + mono;
+      ctx.fillText(tu.nom.toUpperCase(), x + 32, y + 56, larg - 64);
+      etroit("condensed");
+      const taille = Math.round((tu.large ? 92 : 80) * Math.min(1, Ht / 230));
+      ctx.font = "900 " + taille + "px " + sans;
+      ctx.fillText(tu.sansMaj ? tu.val : tu.val.toUpperCase(), x + 30, y + 50 + taille, larg - 60);
+      etroit("normal");
+      if (tu.plus) { ctx.font = "600 28px " + sans; ctx.fillText(tu.plus, x + 32, y + Ht - 30, larg - 64); }
+      x += larg + 24;
+      if (x > W - 100) { x = 80; y += Ht + 24; }
+    });
+    // pied
+    ctx.fillStyle = COULEURS.papier;
+    ctx.font = "500 26px " + mono;
+    ctx.fillText(t("resume.site"), 80, Hh - 110, W - 160);
+    ctx.globalAlpha = 0.7;
+    ctx.fillText((location.host + location.pathname).replace(/\/$/, ""), 80, Hh - 70, W - 160);
+    ctx.globalAlpha = 1;
+    return new Promise(ok => cv.toBlob(ok, "image/png"));
+  }
+  function arrondi(ctx, x, y, w, hh, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + hh, r);
+    ctx.arcTo(x + w, y + hh, x, y + hh, r);
+    ctx.arcTo(x, y + hh, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  window.Recap = { ouvrir, fermer: fermerRecap, calculer, periodes };
+})();
