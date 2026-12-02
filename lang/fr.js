@@ -89,7 +89,7 @@ window.I18N_DICT.fr = {
   "manifeste.texte": "Des capteurs mesurent en continu le CO₂, les particules fines, la température et l’humidité afin d’évaluer la qualité de l’air de votre habitat.",
 
   /* ---------- Ouverture « La Bonne M’air » et points forts ---------- */
-  "ouv.alt": "Notre-Dame de la Garde, la « Bonne Mère » de Marseille, dessinée sous un ciel étoilé, avec le titre La Bonne M’air",
+  "ouv.alt": "Notre-Dame de la Garde, la « Bonne Mère » de Marseille, sous le ciel étoilé",
   "ouv.sur": "Surveillance de la qualité de l'air intérieur",
   "ouv.sous": "Le capteur qui veille sur l’air que vous respirez.",
   "ouv.legende": "Comme la <em>Bonne Mère</em> veille sur Marseille, <em>La Bonne M’air</em> veille sur votre air.",
