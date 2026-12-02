@@ -1378,6 +1378,39 @@
   html.mouvement-reduit :is(.point-story, .p-titre) { transition: none; }
   html.mouvement-reduit .point-story::before { transition: none; }
 
+  /* ---------- Récap'air : boutons d'ouverture (la story elle-même : js/recap.css, chargé au premier clic) ---------- */
+  .hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 22px; margin-top: 16px; }
+  .hero-actions .descendre { margin-top: 0; }
+  .recap-lancer {
+    position: relative; overflow: hidden; isolation: isolate;
+    display: inline-flex; align-items: center; gap: 9px; min-height: 44px; padding: 10px 18px 10px 14px;
+    border: 0; border-radius: 999px; background: var(--ciel-texte); color: var(--ciel); cursor: pointer;
+    font: 700 .85rem/1.1 var(--sans); font-stretch: 112%; letter-spacing: .01em;
+    box-shadow: 0 10px 30px -14px rgba(0, 0, 0, .55); transition: transform .2s var(--courbe), box-shadow .2s;
+  }
+  .recap-lancer::after {   /* reflet qui passe de temps en temps */
+    content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+    background: linear-gradient(105deg, transparent 35%, rgba(80, 240, 230, .45) 50%, transparent 65%);
+    transform: translateX(-120%); animation: recap-reflet 4.5s ease-in-out 2s infinite;
+  }
+  .recap-etoile { display: inline-block; font-size: 1.1em; line-height: 1; animation: recap-etoile 6s linear infinite; }
+  .recap-lancer:focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
+  @media (hover: hover) { .recap-lancer:hover { transform: translateY(-2px) scale(1.03); box-shadow: 0 16px 34px -14px rgba(0, 0, 0, .6); } }
+  .recap-lancer:active { transform: scale(.97); }
+  .bouton-recap {
+    min-height: 40px; padding: 8px 14px;
+    border: 2px solid var(--encre); border-radius: 3px; background: var(--encre); color: var(--fond);
+    font: 600 .85rem/1 var(--sans); font-stretch: 112%; cursor: pointer; white-space: nowrap;
+  }
+  @media (hover: hover) { .bouton-recap:hover { background: #24394a; } }
+  .bouton-recap:focus-visible { outline: 3px solid var(--cobalt); outline-offset: 2px; }
+  @media (pointer: coarse) { .bouton-recap { min-height: 44px; } }
+  @media (max-width: 560px) { .barre-int > .bouton-recap { display: none; } }   /* téléphone : barre compacte, le bouton du bandeau suffit */
+  @keyframes recap-reflet { 0%, 55% { transform: translateX(-120%); } 85%, 100% { transform: translateX(120%); } }
+  @keyframes recap-etoile { to { transform: rotate(360deg); } }
+  html.mouvement-reduit .recap-lancer::after, html.mouvement-reduit .recap-etoile { animation: none; }
+  @media print { .recap-lancer, .bouton-recap { display: none; } }
+
   /* Bouton « Animations » du pied de page */
   .bouton-anim {
     display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 6px 12px;
@@ -1601,7 +1634,13 @@
       <div class="hero-gauche apparait" style="--d:3">
         <p class="intro" data-i18n-html="hero.intro">Cette page affiche les mesures de notre capteur : particules fines, température, humidité et CO₂. Le capteur est installé à Marseille.</p>
 
-        <a class="descendre" href="#mesures" data-i18n-html="hero.voir">Voir les mesures <span aria-hidden="true">↓</span></a>
+        <div class="hero-actions">
+          <a class="descendre" href="#mesures" data-i18n-html="hero.voir">Voir les mesures <span aria-hidden="true">↓</span></a>
+          <!-- Récap'air : bilan de l'année (ou des 7 derniers jours) en story plein écran (js/recap.js, chargé au clic) -->
+          <button type="button" class="recap-lancer" data-recap="annee" aria-label="Ouvrir le Récap’air" data-i18n-attr="aria-label:recap.bouton_aria">
+            <span class="recap-etoile" aria-hidden="true">✦</span><span data-recap-texte>Ton Récap’air</span>
+          </button>
+        </div>
       </div>
 
       <dl class="lecture" id="lecture" hidden></dl>
@@ -1640,6 +1679,8 @@
     </label>
 
     <button type="button" class="bouton-export" id="bouton-export" aria-expanded="false" aria-controls="export" aria-label="Exporter les mesures en CSV" title="Exporter les mesures en CSV" data-i18n-attr="aria-label:export.aria;title:export.aria"><span aria-hidden="true">⤓</span> <span class="long" data-i18n="export.bouton">Export CSV</span><span class="court">CSV</span></button>
+
+    <button type="button" class="bouton-recap" data-recap="annee" aria-label="Ouvrir le Récap’air" title="Ouvrir le Récap’air" data-i18n-attr="aria-label:recap.bouton_aria;title:recap.bouton_aria"><span class="recap-etoile" aria-hidden="true">✦</span> <span class="long" data-recap-texte>Récap’air</span><span class="court" data-i18n="recap.bouton_court">Récap</span></button>
 
     <!-- Nombre de points, pas de la moyenne et mesures rejouées : rangés avec les plages de mesures -->
     <p id="etat" class="etat" role="status">Chargement…</p>
@@ -1996,9 +2037,9 @@
 <!-- Traductions : un fichier par langue, puis le moteur. L'ordre compte (voir js/i18n.js).
      ?v=… : à changer à chaque modification de ces fichiers, sinon le navigateur peut garder l'ancienne version en cache
      (la page affichait alors les noms des clés, « pied.devise »…). -->
-<script src="lang/fr.js?v=20261202e"></script>
-<script src="lang/en.js?v=20261202e"></script>
-<script src="lang/ja.js?v=20261202e"></script>
+<script src="lang/fr.js?v=20261202f"></script>
+<script src="lang/en.js?v=20261202f"></script>
+<script src="lang/ja.js?v=20261202f"></script>
 <script src="js/i18n.js?v=20261124b"></script>
 <!-- Logo LED de la carte : onglet animé, écran d'entrée, introduction, chargement, pied de page (initLogosLed) -->
 <script src="js/logo-led.js?v=20261129a"></script>
@@ -7830,6 +7871,7 @@ function demarrer() {
   securise(initMarquePage);
   securise(initBarreMobile);
   securise(initVersion);
+  securise(initRecap);
   securise(ajusterHero);   // avant même les données : le bandeau tient dans l'écran dès l'arrivée
   securise(() => {   // « Haut de page » : remonte à l'écran d'accueil (le verdict « L'air est… »), pas tout en haut (00).
     // Le bandeau est épinglé (sticky) dans sa piste : on vise le haut de la piste, comme le repère 01 du sommaire.
@@ -7909,6 +7951,52 @@ function demarrer() {
   rafraichir();
   setInterval(rafraichir, RAFRAICHISSEMENT_MS);
   setInterval(majTempsRelatif, 30000);
+}
+
+// ---------- Récap'air : bilan de l'année ou des 7 derniers jours, en story plein écran ----------
+// js/recap.js et js/recap.css ne sont chargés qu'au premier clic sur un bouton [data-recap] (ou à l'arrivée sur la page
+// avec #recap / #recap-semaine dans l'adresse) : la page principale ne s'alourdit pas. Survol ou toucher du bouton :
+// préchargement, pour que la story s'ouvre sans attendre.
+const VERSION_RECAP = "20261202a";
+let promesseRecap = null;
+function chargerRecap() {
+  if (!promesseRecap) {
+    const charger = (balise, attrs) => new Promise((ok, ko) => {
+      const e = document.createElement(balise);
+      Object.assign(e, attrs);
+      e.onload = ok;
+      e.onerror = () => ko(new Error("Récap'air : " + (attrs.src || attrs.href) + " introuvable"));
+      (balise === "link" ? document.head : document.body).append(e);
+    });
+    promesseRecap = Promise.all([
+      charger("link", { rel: "stylesheet", href: "js/recap.css?v=" + VERSION_RECAP }),
+      charger("script", { src: "js/recap.js?v=" + VERSION_RECAP }),
+    ]).then(() => {
+      if (!window.Recap) throw new Error("Récap'air : js/recap.js n'a pas démarré");
+      return window.Recap;
+    });
+    promesseRecap.catch(e => { console.error(e); promesseRecap = null; });
+  }
+  return promesseRecap;
+}
+function ouvrirRecap(type) {
+  chargerRecap().then(R => R.ouvrir({ type })).catch(() => {});
+}
+function initRecap() {
+  const boutons = document.querySelectorAll("[data-recap]");
+  const ecrire = () => {
+    const annee = new Date().getFullYear();
+    document.querySelectorAll("[data-recap-texte]").forEach(e => {
+      e.textContent = e.closest(".bouton-recap") ? trad("recap.nom") + " " + annee : trad("recap.bouton", { annee });
+    });
+  };
+  ecrire();
+  I18N.surChangement(ecrire);
+  boutons.forEach(b => {
+    b.addEventListener("click", () => ouvrirRecap(b.dataset.recap));
+    ["pointerenter", "focus", "touchstart"].forEach(t => b.addEventListener(t, () => { chargerRecap().catch(() => {}); }, { once: true, passive: true }));
+  });
+  if (/^#recap(-semaine)?$/.test(location.hash)) ouvrirRecap(location.hash === "#recap-semaine" ? "semaine" : "annee");
 }
 
 // ---------- Version mise en ligne (pied de page) ----------
