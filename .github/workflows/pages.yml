@@ -19,6 +19,8 @@ on:
   workflow_dispatch:        # bouton « Run workflow » pour republier à la main
   schedule:
     - cron: "17 * * * *"    # toutes les heures : calibrage recalculé, seulement pendant une colocalisation (voir --utile)
+    - cron: "47 * * * *"    # 2e créneau : GitHub retarde ou saute souvent les tâches planifiées (constaté : un passage toutes les
+                            # 2 à 3 h au lieu de chaque heure). Deux créneaux par heure en augmentent les chances.
     - cron: "41 4 * * *"    # chaque nuit (~5 h 41 à Paris) : recalcul (AtmoSud valide ses mesures avec quelques jours de retard)
 
 permissions:

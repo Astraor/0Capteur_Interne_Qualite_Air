@@ -33,7 +33,7 @@ const AGE_MAX_S = 31 * 86400;
 const iso = t => new Date(t).toISOString().replace(/\.\d{3}Z$/, "Z");
 const MARGE_APRES_FIN_MS = 24 * 3600000;   // après la fin d'une colocalisation, encore 24 h de recalculs horaires
 
-// Publication horaire (cron « 17 * * * * ») : utile seulement pendant une colocalisation (le calibrage change à chaque
+// Publication horaire (cron « 17 * * * * » et « 47 * * * * ») : utile seulement pendant une colocalisation (le calibrage change à chaque
 // heure de mesures communes) ; sinon le site n'est pas republié pour rien. Les autres déclenchements publient toujours.
 if (process.argv[2] === "--utile") {
   let active = false;
@@ -45,7 +45,8 @@ if (process.argv[2] === "--utile") {
       return d <= maintenant && maintenant < f + MARGE_APRES_FIN_MS;
     });
   } catch (e) { /* configuration illisible : pas de publication horaire */ }
-  const horaire = process.env.GITHUB_EVENT_NAME === "schedule" && process.env.CRON === "17 * * * *";
+  // créneaux horaires (« 17 * * * * » et « 47 * * * * ») : toute tâche planifiée dont l'heure est « * »
+  const horaire = process.env.GITHUB_EVENT_NAME === "schedule" && /^\d+ \* \* \* \*$/.test(process.env.CRON || "");
   const publier = !horaire || active;
   console.log(horaire ? `Publication horaire : ${publier ? "colocalisation en cours" : "aucune colocalisation, rien à faire"}.`
                       : "Publication demandée.");
@@ -159,7 +160,7 @@ async function calculer() {
       heures_min: C.HEURES_MIN, heures_valide: C.HEURES_VALIDE, gain_min_pct: 100 * C.GAIN_MIN,
       regression: "Huber (IRLS)", validation: `croisée par jour (avant 3 jours : par tranches de ${C.BLOC_COURT_H} h)`,
       correction: "progressive : y = x + w·(f(x) − x), w choisi sur les prédictions validées (coefficients publiés déjà mélangés)",
-      experimental: "enrichi : y = a + b·x + c·(h − h0) + d·x·(f − f0) + e·(T − T0), f = part des particules < 1 µm (classes de taille), T = température du NextPM",
+      experimental: "enrichi : y = b·x + a + c·(h − h0) + d·x·(f − f0) + e·(T − T0), f = part des particules < 1 µm (classes de taille), T = température du NextPM",
     },
     decalage_horloge: C.diagnosticDecalage(quarts),
     mesures,
