@@ -3263,7 +3263,8 @@ function lecturePleine(chart, cadre) {
     if (CHAMPS_PIC.includes(c) && experimentalDisponible()) jeux.push({ ...base, data: [grand * 1.5], exp: true, pics: null });
   });
   if (!jeux.some(d => d.ref)) return null;
-  return { __lecture: cadre, __idx: undefined, data: { labels: ["—"], datasets: jeux }, isDatasetVisible: () => true };
+  const correctionPossible = !!document.querySelector('[data-option="correction"]:not([hidden])');   // en-tête « Capteur corrigé » : plus long
+  return { __lecture: cadre, __idx: undefined, __pire: correctionPossible, data: { labels: ["—"], datasets: jeux }, isDatasetVisible: () => true };
 }
 
 function ecrireLecture(chart, idx) {
@@ -3284,7 +3285,7 @@ function ecrireLecture(chart, idx) {
   // Station ou modèle expérimental affichés : une ligne par mesure, une colonne par source (capteur, station,
   // modèle expérimental). En vrac, une dizaine de valeurs s'entassaient et débordaient du cadre.
   if (affiches.some(d => d.ref || d.exp)) {
-    const sources = [["base", correctionAppliquee() ? "lg.corrige" : "lg.capteur"], ["ref", "lg.station"], ["exp", "lg.exp_court"]]
+    const sources = [["base", (chart.__pire || correctionAppliquee()) ? "lg.corrige" : "lg.capteur"], ["ref", "lg.station"], ["exp", "lg.exp_court"]]
       .filter(([s]) => affiches.some(d => (s === "ref" ? d.ref : s === "exp" ? d.exp : !d.ref && !d.exp)));
     const grille = el("div", "lg-grille");
     grille.style.setProperty("--n", sources.length);
@@ -4566,12 +4567,12 @@ function dessiner(idCanvas, serie, champs, animer, refs, exps) {
     });
   });
 
-  // Modèle expérimental : même couleur que la mesure, trait fin ponctué de RONDS CREUX (une quarantaine sur la période).
+  // Modèle expérimental : même couleur que la mesure, trait fin ponctué de RONDS CREUX (une vingtaine sur la période).
   // Avant : trait large et translucide (gris et flou à l'écran) ; avant encore, pointillés confondus avec les tirets de
   // la station : les ronds se distinguent de l'un comme de l'autre, sans dépendre de la couleur.
   utiles.filter(c => exps && exps[c]).forEach(c => {
     const couleur = CHAMPS[c].couleur;
-    const perle = Math.max(1, Math.round(exps[c].length / 40));
+    const perle = Math.max(1, Math.round(exps[c].length / 24));
     jeux.push({
       label: trad("exp.courbe", { nom: nomChamp(c) }),
       champ: c,
@@ -4586,7 +4587,7 @@ function dessiner(idCanvas, serie, champs, animer, refs, exps) {
       borderWidth: 1.6,
       tension: 0.25,
       pointStyle: "circle",
-      pointRadius: contexte => (contexte.raw != null && contexte.dataIndex % perle === 0 ? 3.4 : pointIsole(contexte)),
+      pointRadius: contexte => (contexte.raw != null && contexte.dataIndex % perle === 0 ? 3.2 : pointIsole(contexte)),
       pointBackgroundColor: "#ffffff",
       pointBorderColor: couleur,
       pointBorderWidth: 1.8,
