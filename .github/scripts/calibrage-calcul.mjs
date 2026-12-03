@@ -6,11 +6,11 @@
 //     (au moins MINUTES_MIN minutes différentes couvertes), puis moyennes HORAIRES (au moins 3 quarts d'heure appariés
 //     sur 4). L'heure lisse le bruit de comptage des deux appareils, comme dans les protocoles de colocalisation.
 //  2. Trois modèles candidats pour chaque taille de particules (y = station, x = capteur, h = humidité interne du NextPM) :
-//       - lineaire      : y = b·x + a
-//       - lineaire_hr   : y = b·x + a + c·(h − h0)                (régression multiple, type correction EPA)
-//       - hygroscopique : y = b·x / (1 + k·aw/(1 − aw)) + a, aw = h/100   (grossissement des particules humides,
+//       - lineaire      : y = ax + b                      (a = pente, b = ordonnée à l'origine)
+//       - lineaire_hr   : y = ax + b + c·(h − h0)                 (régression multiple, type correction EPA)
+//       - hygroscopique : y = a·x / (1 + k·aw/(1 − aw)) + b, aw = h/100   (grossissement des particules humides,
 //                         loi de κ-Köhler ; k est cherché sur une grille)
-//     CO2 : décalage seul, y = x + a. La gamme extérieure (≈ 420-550 ppm) est trop étroite pour estimer une pente
+//     CO2 : décalage seul, y = x + b. La gamme extérieure (≈ 420-550 ppm) est trop étroite pour estimer une pente
 //     qu'on appliquerait ensuite à 1500 ppm en intérieur.
 //  3. Ajustement ROBUSTE (M-estimateur de Huber, moindres carrés repondérés) : un panache local (fumeur, travaux)
 //     ou une valeur aberrante de l'un des deux appareils pèse moins qu'en moindres carrés ordinaires.
@@ -21,14 +21,14 @@
 //     correction, y = x + w·(f(x) − x), avec w ∈ [0, 1] choisi pour minimiser l'erreur des prédictions VALIDÉES
 //     (w = Σ(y − x)(p − x) / Σ(p − x)², p = prédiction validée). Peu de données ou correction instable : w petit, on reste
 //     près de la mesure brute ; avec les heures, w monte vers 1. Pour les modèles linéaires, le mélange reste une droite :
-//     les coefficients publiés sont déjà « repliés » (a' = w·a, b' = 1 − w + w·b, c' = w·c), le site et la carte n'ont
+//     les coefficients publiés sont déjà « repliés » (a' = 1 − w + w·a, b' = w·b, c' = w·c), le site et la carte n'ont
 //     rien à savoir de w. Le modèle hygroscopique (non repliable) n'est pris qu'à pleine confiance (w ≥ W_HYGRO).
 //  6. La correction n'est APPLIQUÉE que si elle réduit l'erreur validée d'au moins GAIN_MIN par rapport à la mesure brute
 //     (sinon elle ferait plus de mal que de bien), avec des coefficients dans des bornes physiques.
 //  7. Indicateurs : R², RMSE, biais, droite orthogonale corrigé/station et incertitude élargie relative au seuil
 //     (formule du guide européen d'équivalence GDE, reprise par la CEN/TS 17660), avant et après correction.
 //  8. MODÈLE EXPÉRIMENTAL « enrichi » (PM), calculé à chaque recalcul sur les heures où la carte envoyait les classes de
-//     taille du NextPM : y = b·x + a + c·(h − h0) + d·x·(f − f0) + e·(T − T0), f = part des particules de moins de 1 µm
+//     taille du NextPM : y = ax + b + c·(h − h0) + d·x·(f − f0) + e·(T − T0), f = part des particules de moins de 1 µm
 //     (en nombre), T = température interne du NextPM. Le terme x·f traduit l'erreur d'un capteur optique qui dépend de
 //     la taille des particules (fumée fine, poussière grosse). Publié pour être VU sur le site (trait « expérimental »)
 //     avec, pour chaque tranche de validation (jour, ou 4 h au début), les coefficients ajustés SANS cette tranche : la
@@ -37,7 +37,7 @@
 //     validation, mêmes heures) d'au moins GAIN_COMPLEXITE, avec au moins JOURS_ENRICHI jours de classes.
 //  9. COMPARAISON (comparaison.json, lu par le Récap'air « Longchamp ») : tous les modèles côte à côte, à pleine
 //     confiance, chacun noté par la même validation croisée (chaque jour prédit par un modèle qui ne l'a jamais vu),
-//     plus une « règle de trois » (y = b·x) comme modèle le plus naïf. Série horaire station / capteur brut /
+//     plus une « règle de trois » (y = ax) comme modèle le plus naïf. Série horaire station / capteur brut /
 //     prédictions validées, duel du modèle enrichi sur les heures qui ont les classes de taille, et apprentissage jour
 //     après jour du modèle retenu. Rien de tout cela ne change le calibrage appliqué.
 
@@ -63,9 +63,9 @@ export const CHAMPS_PM = ["pm1", "pm25", "pm10"];
 export const SEUILS_INCERTITUDE = { pm1: 25, pm25: 25, pm10: 50, co2: 1000 };
 // Bornes physiques des coefficients (les mêmes sont vérifiées par le relais et par la carte)
 export const BORNES = {
-  pm: { a: [-30, 30], b: [0.2, 5], c: [-2, 2], k: [0, 2], h0: [0, 100] },
-  enrichi: { a: [-30, 30], b: [0.2, 5], c: [-2, 2], d: [-10, 10], e: [-2, 2], h0: [0, 100], f0: [0, 1], T0: [-30, 70] },
-  co2: { a: [-300, 300], b: [0.5, 2] },
+  pm: { a: [0.2, 5], b: [-30, 30], c: [-2, 2], k: [0, 2], h0: [0, 100] },
+  enrichi: { a: [0.2, 5], b: [-30, 30], c: [-2, 2], d: [-10, 10], e: [-2, 2], h0: [0, 100], f0: [0, 1], T0: [-30, 70] },
+  co2: { a: [0.5, 2], b: [-300, 300] },
 };
 
 const QUART_MS = 900000, HEURE_MS = 3600000;
@@ -150,7 +150,7 @@ export function huber(X, y, echelleFixe) {
 }
 
 // ---------- modèles ----------
-// Coefficients : { a, b, c, k, h0 } (PM) ou { a, b } (CO2). La même formule est codée dans le site (index.html)
+// Coefficients de y = ax + b + … : { a (pente), b (ordonnée à l'origine), c, k, h0 } (PM) ou { a, b } (CO2). La même formule est codée dans le site (index.html)
 // et dans la carte (corrigerPM / corrigerCO2 du firmware) : à garder identique.
 export function sec(x, h, k) {
   if (!(k > 0) || !Number.isFinite(h)) return x;
@@ -158,10 +158,10 @@ export function sec(x, h, k) {
   return x / (1 + k * aw / (1 - aw));
 }
 export function predire(coef, x, h, f, T) {
-  if (coef.modele === "decalage") return coef.a + (coef.b ?? 1) * x;
+  if (coef.modele === "decalage") return coef.b + (coef.a ?? 1) * x;
   if (coef.modele === "enrichi") return predireEnrichi(coef, x, h, f, T);
   const hh = Number.isFinite(h) ? h : coef.h0;
-  const y = coef.a + coef.b * sec(x, hh, coef.k || 0) + (coef.c || 0) * (hh - coef.h0);
+  const y = coef.a * sec(x, hh, coef.k || 0) + coef.b + (coef.c || 0) * (hh - coef.h0);
   return Math.max(0, y);
 }
 
@@ -169,13 +169,13 @@ export function predire(coef, x, h, f, T) {
 // La même formule est codée dans le site (corrigerEnrichi, index.html) : à garder identique.
 export function predireEnrichi(coef, x, h, f, T) {
   const hh = Number.isFinite(h) ? h : coef.h0, ff = Number.isFinite(f) ? f : coef.f0, TT = Number.isFinite(T) ? T : coef.T0;
-  return Math.max(0, coef.a + coef.b * x + coef.c * (hh - coef.h0) + coef.d * x * (ff - coef.f0) + coef.e * (TT - coef.T0));
+  return Math.max(0, coef.a * x + coef.b + coef.c * (hh - coef.h0) + coef.d * x * (ff - coef.f0) + coef.e * (TT - coef.T0));
 }
 function ajusterEnrichi(d) {
   const h0 = moyenne(d.h), f0 = moyenne(d.f), T0 = moyenne(d.T);
   const r = huber(d.x.map((x, i) => [1, x, d.h[i] - h0, x * (d.f[i] - f0), d.T[i] - T0]), d.y);
   if (!r || !r.beta.every(Number.isFinite)) return null;
-  const [a, b, c, dd, e] = r.beta;
+  const [b, a, c, dd, e] = r.beta;   // colonnes : 1 (ordonnée b), x (pente a), h, x·f, T
   return { modele: "enrichi", a, b, c, d: dd, e, h0, f0, T0 };
 }
 
@@ -184,19 +184,19 @@ function ajusterModele(modele, d) {
   const h0 = moyenne(d.h);
   if (modele === "decalage") {
     const r = huber(d.x.map(() => [1]), d.y.map((v, i) => v - d.x[i]));
-    return r && { modele, a: r.beta[0], b: 1 };
+    return r && { modele, a: 1, b: r.beta[0] };
   }
   if (modele === "ratio") {   // règle de trois, sans ordonnée à l'origine (comparaison seulement, voir 9.)
     const r = huber(d.x.map(x => [x]), d.y);
-    return r && { modele, a: 0, b: r.beta[0], c: 0, k: 0, h0 };
+    return r && { modele, a: r.beta[0], b: 0, c: 0, k: 0, h0 };
   }
   if (modele === "lineaire") {
     const r = huber(d.x.map(x => [1, x]), d.y);
-    return r && { modele, a: r.beta[0], b: r.beta[1], c: 0, k: 0, h0 };
+    return r && { modele, a: r.beta[1], b: r.beta[0], c: 0, k: 0, h0 };
   }
   if (modele === "lineaire_hr") {
     const r = huber(d.x.map((x, i) => [1, x, d.h[i] - h0]), d.y);
-    return r && { modele, a: r.beta[0], b: r.beta[1], c: r.beta[2], k: 0, h0 };
+    return r && { modele, a: r.beta[1], b: r.beta[0], c: r.beta[2], k: 0, h0 };
   }
   if (modele === "hygroscopique") {
     const base = huber(d.x.map(x => [1, x]), d.y);
@@ -206,7 +206,7 @@ function ajusterModele(modele, d) {
       const r = huber(d.x.map((x, i) => [1, sec(x, d.h[i], k)]), d.y, base.echelle);
       if (r && (!meilleur || r.perte < meilleur.perte)) meilleur = { ...r, k };
     }
-    return meilleur && { modele, a: meilleur.beta[0], b: meilleur.beta[1], c: 0, k: meilleur.k, h0 };
+    return meilleur && { modele, a: meilleur.beta[1], b: meilleur.beta[0], c: 0, k: meilleur.k, h0 };
   }
   throw new Error("modèle inconnu : " + modele);
 }
@@ -224,15 +224,15 @@ export function indicateurs(p, r, seuil) {
     sst += (r[i] - mr) ** 2;
     spp += (p[i] - mp) ** 2; srr += (r[i] - mr) ** 2; spr += (p[i] - mp) * (r[i] - mr);
   }
-  // droite orthogonale p = b·r + a (régression de Deming à variances égales, comme le guide GDE)
-  const b = spr !== 0 ? (spp - srr + Math.sqrt((spp - srr) ** 2 + 4 * spr * spr)) / (2 * spr) : NaN;
-  const a = mp - b * mr;
+  // droite orthogonale p = a·r + b (régression de Deming à variances égales, comme le guide GDE)
+  const a = spr !== 0 ? (spp - srr + Math.sqrt((spp - srr) ** 2 + 4 * spr * spr)) / (2 * spr) : NaN;
+  const b = mp - a * mr;
   let incertitude = null;
-  if (Number.isFinite(b) && seuil && n > 2) {
+  if (Number.isFinite(a) && seuil && n > 2) {
     let rss = 0;
-    for (let i = 0; i < n; i++) rss += (p[i] - a - b * r[i]) ** 2;
-    // u²(seuil) = RSS/(n−2) + (a + (b − 1)·seuil)²  (incertitude de la référence négligée : estimation prudente)
-    const u = Math.sqrt(rss / (n - 2) + (a + (b - 1) * seuil) ** 2);
+    for (let i = 0; i < n; i++) rss += (p[i] - a * r[i] - b) ** 2;
+    // u²(seuil) = RSS/(n−2) + (b + (a − 1)·seuil)²  (incertitude de la référence négligée : estimation prudente)
+    const u = Math.sqrt(rss / (n - 2) + (b + (a - 1) * seuil) ** 2);
     incertitude = 200 * u / seuil;
   }
   return {
@@ -242,8 +242,8 @@ export function indicateurs(p, r, seuil) {
     rmse: arrondi(Math.sqrt(sse / n), 2),
     mae: arrondi(sae / n, 2),
     biais: arrondi(mp - mr, 2),
-    pente: arrondi(b, 3),
-    ordonnee: arrondi(a, 2),
+    pente: arrondi(a, 3),
+    ordonnee: arrondi(b, 2),
     incertitude_pct: arrondi(incertitude, 0),
   };
 }
@@ -300,9 +300,9 @@ const melanger = (x, p, w) => x.map((xi, i) => xi + w * (p[i] - xi));
 
 // Coefficients « repliés » : y = x + w·(f(x) − x) écrit avec la même formule que f (modèles linéaires et décalage).
 function replier(coef, w) {
-  if (coef.modele === "decalage") return { ...coef, a: w * coef.a, b: 1 - w + w * coef.b };
-  if (coef.modele === "enrichi") return { ...coef, a: w * coef.a, b: 1 - w + w * coef.b, c: w * coef.c, d: w * coef.d, e: w * coef.e };
-  return { ...coef, a: w * coef.a, b: 1 - w + w * coef.b, c: w * (coef.c || 0) };
+  if (coef.modele === "decalage") return { ...coef, a: 1 - w + w * coef.a, b: w * coef.b };
+  if (coef.modele === "enrichi") return { ...coef, a: 1 - w + w * coef.a, b: w * coef.b, c: w * coef.c, d: w * coef.d, e: w * coef.e };
+  return { ...coef, a: 1 - w + w * coef.a, b: w * coef.b, c: w * (coef.c || 0) };
 }
 
 // Calibre une grandeur. d = { x: [], y: [], h: [], f: [], T: [], jour: [], t: [] } (heures appariées). Renvoie le bilan
@@ -359,10 +359,10 @@ function calibrerStandard(champ, d) {
   Object.assign(bilan, {
     modele: choix,
     poids: w,
-    a: arrondi(coef.a, 3), b: arrondi(coef.b, 4),
+    a: arrondi(coef.a, 4), b: arrondi(coef.b, 3),
     ...(co2 ? {} : { c: arrondi(coef.c, 4), k: arrondi(coef.k, 3), h0: arrondi(coef.h0, 1) }),
-    complet: co2 ? { a: arrondi(complet.a, 3), b: arrondi(complet.b, 4) }
-                 : { a: arrondi(complet.a, 3), b: arrondi(complet.b, 4), c: arrondi(complet.c, 4), k: arrondi(complet.k, 3) },
+    complet: co2 ? { a: arrondi(complet.a, 4), b: arrondi(complet.b, 3) }
+                 : { a: arrondi(complet.a, 4), b: arrondi(complet.b, 3), c: arrondi(complet.c, 4), k: arrondi(complet.k, 3) },
     apres: evals[choix].vc,   // erreur VALIDÉE (tranches non vues par l'ajustement), part w de la correction
     apres_ajuste: indicateurs(d.x.map((x, i) => predire(coef, x, d.h[i])), d.y, seuil),
   });
@@ -378,7 +378,7 @@ function calibrerStandard(champ, d) {
 // ---------- modèle expérimental enrichi (voir 8.) ----------
 const rmse = (p, r) => (p.length ? Math.sqrt(p.reduce((s, v, i) => s + (v - r[i]) ** 2, 0) / p.length) : NaN);
 const sousEnsemble = (d, idx) => Object.fromEntries(Object.entries(d).filter(([, v]) => Array.isArray(v)).map(([k, v]) => [k, idx.map(i => v[i])]));
-const arrondiCoef = c => ({ a: arrondi(c.a, 3), b: arrondi(c.b, 4), c: arrondi(c.c, 4), d: arrondi(c.d, 4), e: arrondi(c.e, 4),
+const arrondiCoef = c => ({ a: arrondi(c.a, 4), b: arrondi(c.b, 3), c: arrondi(c.c, 4), d: arrondi(c.d, 4), e: arrondi(c.e, 4),
   h0: arrondi(c.h0, 1), f0: arrondi(c.f0, 4), T0: arrondi(c.T0, 1) });
 
 function calibrerEnrichi(champ, d, standard) {
@@ -632,15 +632,16 @@ export function diagnosticDecalage(quarts, champ = "pm25") {
 }
 
 // Bloc compact envoyé à la carte (par le relais) : seulement les grandeurs dont la correction est appliquée.
+// Ordre des tableaux = celui que la carte déjà installée sait lire : [b (ordonnée), a (pente), c, k, h0] et [b, a] pour le CO2.
 // v : empreinte des coefficients sur 31 bits (change seulement quand ils changent ; entier positif que la carte lit sans
 // perte), 0 = aucune correction.
 export function blocCarte(mesures, date) {
   const bloc = {};
   for (const champ of CHAMPS_PM) {
     const m = mesures[champ];
-    if (m && m.applique) bloc[champ] = [m.a, m.b, m.c, m.k, m.h0];
+    if (m && m.applique) bloc[champ] = [m.b, m.a, m.c, m.k, m.h0];
   }
-  if (mesures.co2 && mesures.co2.applique) bloc.co2 = [mesures.co2.a, mesures.co2.b];
+  if (mesures.co2 && mesures.co2.applique) bloc.co2 = [mesures.co2.b, mesures.co2.a];
   const texte = JSON.stringify(bloc);
   let v = 0;
   if (texte !== "{}") {
