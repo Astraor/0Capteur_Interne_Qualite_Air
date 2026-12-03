@@ -663,7 +663,20 @@
   /* La barre reste collée, mais se range quand on descend (place pour les courbes et la lecture) et revient dès qu'on
      remonte, comme la barre d'adresse du navigateur (voir initBarreMobile). Téléphone comme ordinateur. */
   .barre { transition: transform .3s var(--courbe); }
-  .barre.barre-rangee { transform: translateY(calc(-100% - 6px)); }
+  .barre.barre-rangee { transform: translateY(calc(-100% + 2px)); }   /* il reste un filet de 2 px, sous la barre de progression, d'où pend la languette */
+  /* Languette accrochée sous le bandeau (visible quand il est collé en haut) : flèche vers le haut = replier, vers le bas =
+     déplier. Elle se range avec lui mais reste visible sous la barre de progression, donc plus besoin de remonter la page. */
+  .barre-pliage { position: absolute; z-index: 2; top: calc(100% + 2px); right: clamp(12px, 3vw, 32px); display: none; width: 56px; height: 28px; padding: 0; cursor: pointer;
+    border: 2px solid var(--encre); border-top: 0; border-radius: 0 0 9px 9px; background: var(--fond); color: var(--encre); }
+  .barre.barre-collee .barre-pliage { display: block; }
+  .barre-pliage::before { content: ""; position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; border-left: 2.5px solid currentColor; border-top: 2.5px solid currentColor;
+    transform: translate(-50%, -25%) rotate(45deg); transition: transform .25s var(--courbe); }
+  .barre.barre-rangee .barre-pliage::before { transform: translate(-50%, -75%) rotate(225deg); }
+  .barre-pliage::after { content: ""; position: absolute; inset: -6px -10px -10px; }   /* zone de toucher plus large */
+  .barre-pliage:hover { background: var(--encre); color: var(--fond); }
+  .barre-pliage:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  html.mouvement-reduit .barre-pliage::before { transition: none; }
+  @media print { .barre-pliage { display: none !important; } }
   html.mouvement-reduit .barre { transition: none; }
   .barre > .export { max-height: calc(100vh - 120px); max-height: calc(100svh - 120px); overflow-y: auto; overscroll-behavior: contain; }
 
@@ -1812,6 +1825,9 @@
       <p class="perso-aide" id="export-aide" role="status"></p>
     </div>
   </form>
+
+  <!-- Languette sous le bandeau : le replie ou le déplie à la main (voir initBarreMobile) -->
+  <button type="button" class="barre-pliage" id="barre-pliage" aria-controls="mesures" aria-expanded="true" aria-label="Replier le bandeau" title="Replier le bandeau" data-i18n-attr="aria-label:barre.replier;title:barre.replier"></button>
 </div>
 
 <main class="conteneur">
@@ -2119,9 +2135,9 @@
 <!-- Traductions : un fichier par langue, puis le moteur. L'ordre compte (voir js/i18n.js).
      ?v=… : à changer à chaque modification de ces fichiers, sinon le navigateur peut garder l'ancienne version en cache
      (la page affichait alors les noms des clés, « pied.devise »…). -->
-<script src="lang/fr.js?v=20261203i"></script>
-<script src="lang/en.js?v=20261203i"></script>
-<script src="lang/ja.js?v=20261203i"></script>
+<script src="lang/fr.js?v=20261203j"></script>
+<script src="lang/en.js?v=20261203j"></script>
+<script src="lang/ja.js?v=20261203j"></script>
 <script src="js/i18n.js?v=20261124b"></script>
 <!-- Logo LED de la carte : onglet animé, écran d'entrée, introduction, chargement, pied de page (initLogosLed) -->
 <script src="js/logo-led.js?v=20261129a"></script>
@@ -8173,39 +8189,64 @@ function revoirIntro() {
   allumerIntro();
 }
 
-// Téléphone (< 600 px) : la barre reste collée en haut, se range quand on descend et revient quand on remonte.
+// La barre reste collée en haut ; elle se range toute seule quand on descend et revient quand on remonte. La languette
+// (flèche) sous la barre la replie ou la déplie à la main, sans avoir à remonter la page :
+//   - « fermé »  : la barre reste rangée, même en remontant, jusqu'à ce qu'on la déplie ;
+//   - « ouvert » : elle ne se range plus toute seule en descendant ;
+//   (les deux choix sont oubliés au retour en haut de la page)
+//   - sinon (automatique) : comportement d'avant.
 // Elle reste affichée tant qu'un de ses panneaux (durée personnalisée, export) est ouvert.
 function initBarreMobile() {
   const barre = document.getElementById("mesures");
   if (!barre) return;
+  const bouton = document.getElementById("barre-pliage");
   const panneaux = [document.getElementById("perso"), document.getElementById("export")].filter(Boolean);
-  let yAvant = window.scrollY, rangee = false;
-  const ranger = r => { if (r !== rangee) { rangee = r; barre.classList.toggle("barre-rangee", r); } };
+  let yAvant = window.scrollY, rangee = false, rangeAuto = false, choix = null, colle = false;
+  // Met la classe de la barre en accord avec l'état voulu (une barre qui n'est pas encore collée n'est jamais rangée : elle
+  // est à sa place dans la page, la ranger la ferait déborder sur l'en-tête).
+  const appliquer = () => {
+    const r = colle && (choix === "ferme" || (choix === null && rangeAuto));
+    if (r !== rangee) { rangee = r; barre.classList.toggle("barre-rangee", r); }
+    barre.classList.toggle("barre-collee", colle);
+    if (bouton) {
+      const texte = trad(r ? "barre.deplier" : "barre.replier");
+      bouton.setAttribute("aria-expanded", String(!r));
+      bouton.setAttribute("aria-label", texte);
+      bouton.title = texte;
+    }
+  };
   // « La barre est épinglée en haut » : avant, getBoundingClientRect() à chaque événement de défilement, juste après les
   // écritures des scènes de l'introduction, ce qui forçait le navigateur à recalculer la mise en page en plein défilement
   // (jusqu'à ~2 ms par image au téléphone, autant que tout le calcul des scènes). Un repère invisible de 1 px posé juste
   // avant la barre (là où elle serait sans « sticky ») est suivi par un IntersectionObserver : la barre est épinglée dès
   // que ce repère passe au-dessus des 8 premiers pixels de l'écran. Plus aucune lecture pendant le défilement.
-  let colle = false;
   if ("IntersectionObserver" in window) {
     const repere = document.createElement("div");
     repere.setAttribute("aria-hidden", "true");
     repere.style.cssText = "height:1px;margin:0 0 -1px;padding:0;pointer-events:none;visibility:hidden";
     barre.before(repere);
-    new IntersectionObserver(([e]) => { colle = !e.isIntersecting && e.boundingClientRect.top < 8; }, { rootMargin: "-8px 0px 0px 0px" }).observe(repere);
+    new IntersectionObserver(([e]) => { colle = !e.isIntersecting && e.boundingClientRect.top < 8; appliquer(); }, { rootMargin: "-8px 0px 0px 0px" }).observe(repere);
   }
   window.addEventListener("scroll", () => {
     const y = window.scrollY, dy = y - yAvant;
+    if (y <= 40 && choix !== null) { choix = null; rangeAuto = false; appliquer(); }   // retour en haut : le mode automatique revient
     if (Math.abs(dy) < 8) return;          // petits tremblements du doigt : ignorés
     yAvant = y;
     if (!("IntersectionObserver" in window)) colle = barre.getBoundingClientRect().bottom <= barre.offsetHeight + 8;
-    const ouvert = panneaux.some(p => !p.hidden);
-    ranger(dy > 0 && colle && !ouvert && y > 40);
+    rangeAuto = dy > 0 && !panneaux.some(p => !p.hidden) && y > 40;
+    appliquer();
   }, { passive: true });
-  const montrer = () => ranger(false);
-  barre.addEventListener("focusin", montrer);   // navigation au clavier : la barre revient
-  // souris : la barre revient quand le pointeur s'approche du haut de la fenêtre
-  window.addEventListener("mousemove", e => { if (rangee && e.clientY < 48) montrer(); }, { passive: true });
+  if (bouton) bouton.addEventListener("click", () => {
+    choix = rangee ? "ouvert" : "ferme";
+    if (choix === "ouvert") rangeAuto = false;
+    appliquer();
+  });
+  const montrer = () => { choix = null; rangeAuto = false; appliquer(); };
+  barre.addEventListener("focusin", e => { if (e.target !== bouton) montrer(); });   // navigation au clavier : la barre revient
+  // souris : en mode automatique, la barre revient quand le pointeur s'approche du haut de la fenêtre
+  // (sauf au-dessus de la languette : sinon le bandeau se déplierait juste avant le clic, qui le replierait aussitôt)
+  window.addEventListener("mousemove", e => { if (rangee && choix === null && e.clientY < 48 && !(bouton && bouton.contains(e.target))) montrer(); }, { passive: true });
+  appliquer();
 }
 
 function initControles() {

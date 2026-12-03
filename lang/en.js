@@ -264,6 +264,8 @@ window.I18N_DICT.en = {
   "carte.v_aria_ref": " Longchamp station: {v} {unite}.",
   "carte.pin_ref": "Longchamp",
   "jauges.outils": "Gauge display",
+  "barre.replier": "Collapse the bar",
+  "barre.deplier": "Expand the bar",
   "lg.ecart_titre": "Difference from the Longchamp station value at the same time",
   "carte.aria_plage": "Over the period: minimum {min}, maximum {max} {unite}.",
   "carte.incert": "uncertainty ± {u} {unite}",
