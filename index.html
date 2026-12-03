@@ -3951,8 +3951,8 @@ let correctionVoulue = lireMemoire("correction-mesures") !== false;
 
 // ---------- correction des mesures ----------
 // Même formule que le script de calibrage (predire) et que la carte (corrigerPM / corrigerCO2) :
-//   PM  : y = b·x_sec + a + c·(h − h0), x_sec = x / (1 + k·aw/(1 − aw)), aw = h/100 (humidité interne du NextPM)
-//   CO2 : y = b·x + a
+//   PM  : y = a·x_sec + b + c·(h − h0), x_sec = x / (1 + k·aw/(1 − aw)), aw = h/100 (humidité interne du NextPM)
+//   CO2 : y = a·x + b   (a = pente, b = ordonnée à l'origine)
 function coefCorrection(champ, p) {
   if (!correctionVoulue || !calibrage || !calibrage.mesures) return null;
   const m = calibrage.mesures[champ];
@@ -3964,20 +3964,20 @@ function coefCorrection(champ, p) {
 function corrigerMesure(champ, x, p) {
   const m = coefCorrection(champ, p);
   if (!m) return x;
-  if (champ === "co2") return m.a + m.b * x;
+  if (champ === "co2") return m.a * x + m.b;
   const h0 = estNombre(m.h0) ? m.h0 : 50;
   const hum = p ? Number(p.x_hum_pm) : NaN;
   const h = Number.isFinite(hum) && hum >= 0 && hum <= 100 ? hum : h0;
   let xs = x;
   if (m.k > 0) { const aw = Math.min(Math.max(h, 0), 95) / 100; xs = x / (1 + m.k * aw / (1 - aw)); }
-  return Math.max(0, m.a + m.b * xs + (m.c || 0) * (h - h0));
+  return Math.max(0, m.a * xs + m.b + (m.c || 0) * (h - h0));
 }
 const correctionAppliquee = () => !!(correctionVoulue && calibrage && calibrage.mesures
   && Object.values(calibrage.mesures).some(m => m && (m.applique || (m.experimental && m.experimental.applique))));
 
 // ---------- Modèle expérimental (calibrage enrichi par les classes de taille du NextPM) ----------
 // Le script de calibrage (calibrage-calcul.mjs, « 8. ») ajuste aussi, à chaque recalcul, un modèle qui tient compte de
-// la taille des particules : y = b·x + a + c·(h − h0) + d·x·(f − f0) + e·(T − T0), f = part des particules < 1 µm
+// la taille des particules : y = ax + b + c·(h − h0) + d·x·(f − f0) + e·(T − T0), f = part des particules < 1 µm
 // (classes x_n… de la carte, une mesure par minute : chaque mesure prend la part de la plus proche, à 2 min au plus),
 // T = température du NextPM. Interrupteur « Modèle expérimental » : un trait pointillé par mesure montre ce que donnerait
 // ce modèle si on lui faisait confiance. Sur la colocalisation, chaque tranche (jour, ou 4 h au début) est prédite avec
@@ -4023,7 +4023,7 @@ function completerClasses(lus) {
 // Même formule que le script de calibrage (predireEnrichi) : une variable absente prend sa valeur de référence.
 function corrigerEnrichi(c, x, h, f, T) {
   const hh = Number.isFinite(h) ? h : c.h0, ff = Number.isFinite(f) ? f : c.f0, TT = Number.isFinite(T) ? T : c.T0;
-  return Math.max(0, c.a + c.b * x + c.c * (hh - c.h0) + c.d * x * (ff - c.f0) + c.e * (TT - c.T0));
+  return Math.max(0, c.a * x + c.b + c.c * (hh - c.h0) + c.d * x * (ff - c.f0) + c.e * (TT - c.T0));
 }
 const coefsEnrichiOk = c => !!c && ["a", "b", "c", "d", "e", "h0", "f0", "T0"].every(k => estNombre(c[k]));
 function experimentalDe(champ, p) {
@@ -4136,7 +4136,7 @@ async function chargerCalibrage() {
     if (rep.ok) lu = await rep.json();
   } catch (e) { /* pas encore publié, ou hors ligne : mesures brutes */ }
   const avant = JSON.stringify(calibrage && calibrage.mesures);
-  calibrage = (lu && lu.format === 1) ? lu : null;
+  calibrage = (lu && lu.format === 1 && lu.forme === "y = ax + b") ? lu : null;   // a = pente, b = ordonnée (ancienne forme : ignorée)
   majOptionCorrection();
   majOptionExp();
   if (JSON.stringify(calibrage && calibrage.mesures) !== avant) relireMesures();

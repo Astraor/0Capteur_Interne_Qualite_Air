@@ -60,7 +60,7 @@ export function normaliser(cmd) {
 // remis à la carte dans la réponse de /carte/sync seulement quand sa version (en-tête X-Cal) diffère. Il ne corrige que
 // l'AFFICHAGE de la carte : ses envois restent bruts.
 const CAL_RELIRE_MS = 3600000;
-const BORNES_CAL_PM = [[-30, 30], [0.2, 5], [-2, 2], [0, 2], [0, 100]];   // a, b, c, k, h0 : mêmes bornes que la carte
+const BORNES_CAL_PM = [[-30, 30], [0.2, 5], [-2, 2], [0, 2], [0, 100]];   // b (ordonnée), a (pente), c, k, h0 : mêmes bornes que la carte
 // Bloc « carte » de calibration.json vérifié (nombres, bornes physiques) ; null = fichier inutilisable (on garde l'ancien).
 export function blocCalibrage(j) {
   if (!j || j.format !== 1 || j.indisponible || !j.carte || typeof j.carte !== "object") return null;

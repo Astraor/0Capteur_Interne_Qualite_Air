@@ -146,6 +146,7 @@ async function calculer() {
   const date = iso(maintenant);
   const resultat = {
     format: 1,
+    forme: "y = ax + b",   // a = pente, b = ordonnée à l'origine (le site ignore un fichier d'une autre forme)
     calcule_le: date,
     station: { id: cfg.station, nom: cfg.nom_station || cfg.station, source: "AtmoSud", licence: "ODbL" },
     capteur: carte || null,
@@ -160,7 +161,7 @@ async function calculer() {
       heures_min: C.HEURES_MIN, heures_valide: C.HEURES_VALIDE, gain_min_pct: 100 * C.GAIN_MIN,
       regression: "Huber (IRLS)", validation: `croisée par jour (avant 3 jours : par tranches de ${C.BLOC_COURT_H} h)`,
       correction: "progressive : y = x + w·(f(x) − x), w choisi sur les prédictions validées (coefficients publiés déjà mélangés)",
-      experimental: "enrichi : y = b·x + a + c·(h − h0) + d·x·(f − f0) + e·(T − T0), f = part des particules < 1 µm (classes de taille), T = température du NextPM",
+      experimental: "enrichi : y = ax + b + c·(h − h0) + d·x·(f − f0) + e·(T − T0), f = part des particules < 1 µm (classes de taille), T = température du NextPM",
     },
     decalage_horloge: C.diagnosticDecalage(quarts),
     mesures,

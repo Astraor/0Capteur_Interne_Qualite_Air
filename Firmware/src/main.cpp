@@ -947,17 +947,19 @@ uint8_t statutPM = 0;
 // « cal », seulement quand la version change ; la carte annonce la sienne par l'en-tête X-Cal). Ils corrigent ce que
 // l'ÉCRAN montre (valeurs, niveaux, indice ATMO, alertes, AÉRER, courbe CO2). Les mesures ENVOYÉES restent BRUTES :
 // le site applique le même calibrage, et un calibrage meilleur plus tard s'applique ainsi à tout l'historique.
-//   PM  : y = a + b·x_sec + c·(h − h0), x_sec = x / (1 + k·aw/(1 − aw)), aw = h/100 (humidité interne du NextPM)
-//   CO2 : y = a + b·x
+//   PM  : y = a·x_sec + b + c·(h − h0), x_sec = x / (1 + k·aw/(1 − aw)), aw = h/100 (humidité interne du NextPM)
+//   CO2 : y = a·x + b
+//   (a = pente, b = ordonnée à l'origine ; le relais envoie [b, a, c, k, h0] et [b, a] : ordre inchangé, donc compatible
+//   avec les cartes déjà installées, et mêmes champs en mémoire.)
 // Mêmes formules et mêmes bornes que le script de calibrage (calibrage-calcul.mjs), le site et le relais.
-struct CoefPM { bool actif; float a, b, c, k, h0; };
+struct CoefPM { bool actif; float b, a, c, k, h0; };   // même ordre en mémoire que le tableau reçu : b (ordonnée), a (pente)…
 struct CalibrageCarte {
   uint8_t format;          // CAL_FORMAT : une structure d'une autre version, gardée en mémoire, est ignorée
   uint32_t version;        // empreinte des coefficients (0 = aucun calibrage)
   char date[11];           // date du calcul, "AAAA-MM-JJ"
   CoefPM pm1, pm25, pm10;
   bool co2Actif;
-  float co2A, co2B;
+  float co2B, co2A;        // CO2 : y = co2A·x + co2B (ordre en mémoire inchangé)
 };
 static const uint8_t CAL_FORMAT = 1;
 CalibrageCarte calEcran = {};      // celui de l'écran (lu et changé par loop() seulement)
@@ -970,12 +972,12 @@ portMUX_TYPE verrouCal = portMUX_INITIALIZER_UNLOCKED;
 
 static bool dansBornes(float v, float bas, float haut) { return !isnan(v) && v >= bas && v <= haut; }
 bool coefPMValide(const CoefPM &c) {
-  return !c.actif || (dansBornes(c.a, -30, 30) && dansBornes(c.b, 0.2f, 5) && dansBornes(c.c, -2, 2) &&
+  return !c.actif || (dansBornes(c.b, -30, 30) && dansBornes(c.a, 0.2f, 5) && dansBornes(c.c, -2, 2) &&
                       dansBornes(c.k, 0, 2) && dansBornes(c.h0, 0, 100));
 }
 bool calibrageValide(const CalibrageCarte &k) {
   return k.format == CAL_FORMAT && coefPMValide(k.pm1) && coefPMValide(k.pm25) && coefPMValide(k.pm10) &&
-         (!k.co2Actif || (dansBornes(k.co2A, -300, 300) && dansBornes(k.co2B, 0.5f, 2)));
+         (!k.co2Actif || (dansBornes(k.co2B, -300, 300) && dansBornes(k.co2A, 0.5f, 2)));
 }
 
 float corrigerPM(const CoefPM &c, float x) {
@@ -986,12 +988,12 @@ float corrigerPM(const CoefPM &c, float x) {
     float aw = constrain(h, 0.0f, 95.0f) / 100.0f;
     xs = x / (1.0f + c.k * aw / (1.0f - aw));
   }
-  float y = c.a + c.b * xs + c.c * (h - c.h0);
+  float y = c.a * xs + c.b + c.c * (h - c.h0);
   return y > 0 ? y : 0;
 }
 float corrigerCO2(float x) {
   if (!calEcran.co2Actif || correctionCoupee || x <= 0) return x;   // 0 = « pas de mesure » (courbe) : reste 0
-  return calEcran.co2A + calEcran.co2B * x;
+  return calEcran.co2A * x + calEcran.co2B;
 }
 // Valeur à AFFICHER d'une mesure (corrigée) ; m.valeur, brute, reste celle qui est moyennée et envoyée.
 float valeurCorrigee(const Mesure &m) {
@@ -4070,7 +4072,7 @@ static bool ouvrirRequete(HTTPClient& http, const char* chemin) {
   return true;
 }
 
-// Calibrage reçu du relais (champ « cal » de la réponse) : { v, d, pm1: [a,b,c,k,h0], pm25: [...], pm10: [...], co2: [a,b] }.
+// Calibrage reçu du relais (champ « cal » de la réponse) : { v, d, pm1: [b,a,c,k,h0], pm25: [...], pm10: [...], co2: [b,a] }.
 // Grandeur absente = pas de correction pour elle ; v = 0 : aucun calibrage. Vérifié ici (nombres, bornes), puis confié
 // à loop(), qui l'applique entre deux dessins et le range en mémoire (appliquerCalibrageRecu).
 static bool lireCoefPM(JsonVariantConst t, CoefPM &c) {
@@ -4080,7 +4082,7 @@ static bool lireCoefPM(JsonVariantConst t, CoefPM &c) {
   if (a.isNull() || a.size() != 5) return false;
   for (JsonVariantConst x : a) if (!x.is<float>()) return false;
   c.actif = true;
-  c.a = a[0].as<float>(); c.b = a[1].as<float>(); c.c = a[2].as<float>(); c.k = a[3].as<float>(); c.h0 = a[4].as<float>();
+  c.b = a[0].as<float>(); c.a = a[1].as<float>(); c.c = a[2].as<float>(); c.k = a[3].as<float>(); c.h0 = a[4].as<float>();
   return true;
 }
 static void recevoirCalibrage(JsonVariantConst cal) {
@@ -4093,7 +4095,7 @@ static void recevoirCalibrage(JsonVariantConst cal) {
   JsonArrayConst c = cal["co2"].as<JsonArrayConst>();
   if (ok && !c.isNull()) {
     ok = c.size() == 2 && c[0].is<float>() && c[1].is<float>();
-    if (ok) { k.co2Actif = true; k.co2A = c[0].as<float>(); k.co2B = c[1].as<float>(); }
+    if (ok) { k.co2Actif = true; k.co2B = c[0].as<float>(); k.co2A = c[1].as<float>(); }
   }
   calVersionVue = k.version;   // même refusé : le relais ne le renverra plus à chaque échange
   if (!ok || !calibrageValide(k)) {
@@ -7012,15 +7014,15 @@ void afficherCorrection() {
     {"PM1", &calEcran.pm1, &mPM1}, {"PM2.5", &calEcran.pm25, &mPM25}, {"PM10", &calEcran.pm10, &mPM10}};
   for (auto &p : pm) {
     if (!p.c->actif) { Console.printf("  %-5s : pas de correction (la mesure brute était meilleure)\n", p.nom); continue; }
-    Console.printf("  %-5s : %.3f + %.4f x brut", p.nom, p.c->a, p.c->b);
+    Console.printf("  %-5s : %.4f x brut %+.3f", p.nom, p.c->a, p.c->b);
     if (p.c->k > 0) Console.printf(" (séché, k = %.2f)", p.c->k);
     if (p.c->c != 0) Console.printf(" %+.4f x (HR - %.0f)", p.c->c, p.c->h0);
     if (p.m->etat == CAPTEUR_OK) Console.printf("  | maintenant %.1f -> %.1f ug/m3", p.m->valeur, valeurCorrigee(*p.m));
     Console.println();
   }
   if (calEcran.co2Actif) {
-    Console.printf("  CO2   : %+.1f ppm", calEcran.co2A);
-    if (calEcran.co2B != 1.0f) Console.printf(" + %.4f x brut", calEcran.co2B);
+    if (calEcran.co2A != 1.0f) Console.printf("  CO2   : %.4f x brut %+.1f ppm", calEcran.co2A, calEcran.co2B);
+    else Console.printf("  CO2   : brut %+.1f ppm", calEcran.co2B);
     if (mCO2.etat == CAPTEUR_OK) Console.printf("  | maintenant %.0f -> %.0f ppm", mCO2.valeur, valeurCorrigee(mCO2));
     Console.println();
   } else {
