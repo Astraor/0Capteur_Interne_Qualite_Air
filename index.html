@@ -2044,9 +2044,9 @@
 <!-- Traductions : un fichier par langue, puis le moteur. L'ordre compte (voir js/i18n.js).
      ?v=… : à changer à chaque modification de ces fichiers, sinon le navigateur peut garder l'ancienne version en cache
      (la page affichait alors les noms des clés, « pied.devise »…). -->
-<script src="lang/fr.js?v=20261203b"></script>
-<script src="lang/en.js?v=20261203b"></script>
-<script src="lang/ja.js?v=20261203b"></script>
+<script src="lang/fr.js?v=20261203g"></script>
+<script src="lang/en.js?v=20261203g"></script>
+<script src="lang/ja.js?v=20261203g"></script>
 <script src="js/i18n.js?v=20261124b"></script>
 <!-- Logo LED de la carte : onglet animé, écran d'entrée, introduction, chargement, pied de page (initLogosLed) -->
 <script src="js/logo-led.js?v=20261129a"></script>
@@ -7977,7 +7977,7 @@ function demarrer() {
 // js/recap.js et js/recap.css ne sont chargés qu'au premier clic sur un bouton [data-recap] (ou à l'arrivée sur la page
 // avec #recap / #recap-semaine dans l'adresse) : la page principale ne s'alourdit pas. Survol ou toucher du bouton :
 // préchargement, pour que la story s'ouvre sans attendre.
-const VERSION_RECAP = "20261203b";
+const VERSION_RECAP = "20261203g";
 let promesseRecap = null;
 function chargerRecap() {
   if (!promesseRecap) {
