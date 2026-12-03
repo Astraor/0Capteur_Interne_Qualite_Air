@@ -4317,7 +4317,10 @@ async function chargerRef(debut, fin, res) {
   let derniere = 0;
   (json.mesures || []).forEach(m => {
     const champ = CODES_REF[m.polluant_id];
-    const t = Date.parse(m.date_debut);
+    // L'API d'AtmoSud date chaque moyenne par la FIN de sa période (malgré le nom « date_debut ») : la moyenne horaire
+    // « 20:00 » est celle des quarts d'heure datés 19:15 à 20:00. t = début de l'intervalle, comme les cases du capteur.
+    // Sans ce décalage, la station semblait en retard d'un intervalle sur le capteur (jusqu'à +100 % d'écart en montée de pic).
+    const t = Date.parse(m.date_debut) - res;
     if (!champ || m.valeur === null || m.valeur === undefined || !Number.isFinite(t) || /invalid/i.test(m.validation || "")) return;
     const v = Number(m.valeur);
     if (!plausible(champ, v)) return;

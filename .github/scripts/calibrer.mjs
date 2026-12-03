@@ -25,6 +25,7 @@ const API_ATMOSUD = "https://api.atmosud.org/observations/stations/mesures";
 const API_AIRCARTO = "https://api.aircarto.fr/iut-amu/data";
 const CODES = { "68": "pm1", "39": "pm25", "24": "pm10", "17": "co2" };   // codes ISO des polluants (AtmoSud)
 const JOUR_MS = 86400000;
+const QUART_MS = 900000;
 const TRANCHE_REF_MS = 7 * JOUR_MS;
 const TRANCHE_CAPTEUR_MS = JOUR_MS;
 const REJEU_MAX_MS = 4 * JOUR_MS;   // une mesure rejouée après une coupure arrive jusqu'à ~4 j plus tard au serveur
@@ -87,7 +88,9 @@ async function mesuresStation(station, debut, fin) {
     const json = await lireJson(API_ATMOSUD + "?" + params);
     for (const m of json.mesures || []) {
       const champ = CODES[m.polluant_id];
-      const t = Date.parse(m.date_debut);
+      // L'API d'AtmoSud date chaque moyenne par la FIN de sa période (malgré le nom « date_debut ») : la moyenne horaire
+      // « 20:00 » est celle des quarts d'heure datés 19:15 à 20:00. t = début du quart d'heure, comme les cases du capteur.
+      const t = Date.parse(m.date_debut) - QUART_MS;
       // valeurs « validée » et « non encore validée » (pré-validation automatique) ; les invalidées sont écartées
       if (!champ || m.valeur === null || !Number.isFinite(t) || /invalid/i.test(m.validation || "")) continue;
       sortie.push({ t, champ, valeur: Number(m.valeur) });
