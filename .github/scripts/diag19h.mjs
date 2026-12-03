@@ -23,6 +23,7 @@ for (let a = debut; a < fin; a += J) {
 }
 let cal = null;
 try { cal = await lire("https://astraor.github.io/0Capteur_Interne_Qualite_Air/calibration.json"); } catch (e) { console.log("calibration.json illisible : " + e.message); }
+if (cal) console.log("decalage_horloge publié :", JSON.stringify(cal.decalage_horloge), JSON.stringify(cal.colocation));
 console.log("points capteur:", pts.length, "valeurs station:", ref.length);
 if (cal) for (const k of ["pm1", "pm25", "pm10"]) { const m = cal.mesures[k]; console.log(k, JSON.stringify({ modele: m.modele, applique: m.applique, poids: m.poids, a: m.a, b: m.b, c: m.c, k: m.k, h0: m.h0, etat: m.etat })); }
 for (const champ of ["pm25", "pm10", "pm1"]) {
@@ -41,4 +42,27 @@ for (const champ of ["pm25", "pm10", "pm1"]) {
   }
   console.log(`--- ${champ} : moyennes horaires de la station`);
   for (const r of ref.filter(x => x.temp === "horaire" && x.champ === champ && x.t >= fin - 30 * 3600000).sort((a, b) => a.t - b.t)) console.log(paris(r.t), r.v, r.val);
+}
+
+// Effet d'un décalage d'horloge : sur les 2 jours, corrigé(t) comparé à station(t + L) pour L de -60 à +60 min
+for (const champ of ["pm25", "pm10", "pm1"]) {
+  const m = cal.mesures[champ], Q = new Map();
+  for (let q = Math.floor(debut / 900000) * 900000; q < fin; q += 900000) {
+    const ps = pts.filter(p => p.t >= q && p.t < q + 900000 && Number.isFinite(p[champ]) && p.st == 0);
+    if (ps.length < 30) continue;
+    const mo = k => ps.reduce((s, p) => s + (Number.isFinite(p[k]) ? p[k] : 0), 0) / ps.length;
+    Q.set(q, C.predire({ modele: m.modele, a: m.a, b: m.b, c: m.c, k: m.k, h0: m.h0 }, mo(champ), mo("hum"), NaN, mo("temp")));
+  }
+  const R = new Map(ref.filter(x => x.temp === "quart-horaire" && x.champ === champ && x.v !== null).map(x => [x.t, x.v]));
+  console.log(`\n--- ${champ} : erreur selon le décalage L (station à t+L, minutes) : n, RMSE, écart relatif médian |%|`);
+  for (let L = -4; L <= 4; L++) {
+    const e = [], r = [];
+    for (const [t, y] of Q) { const v = R.get(t + L * 900000); if (v === undefined) continue; e.push((y - v) ** 2); if (v > 3) r.push(Math.abs(100 * (y - v) / v)); }
+    r.sort((a, b) => a - b);
+    console.log(`L=${L * 15} min : n=${e.length} RMSE=${Math.sqrt(e.reduce((a, b) => a + b, 0) / e.length).toFixed(2)} médian|%|=${r[Math.floor(r.length / 2)]?.toFixed(1)} part>50 %=${(100 * r.filter(v => v > 50).length / r.length).toFixed(1)} %`);
+  }
+  const gros = [];
+  for (const [t, y] of Q) { const v = R.get(t); if (v > 0) gros.push({ t, y, v, e: Math.round(100 * (y - v) / v) }); }
+  gros.sort((a, b) => Math.abs(b.e) - Math.abs(a.e));
+  console.log("plus gros écarts relatifs :", gros.slice(0, 8).map(g => `${paris(g.t)} st=${g.v} corr=${g.y.toFixed(1)} ${g.e}%`).join(" ; "));
 }
