@@ -35,6 +35,11 @@
 //     courbe affichée sur la colocalisation est donc une vraie prédiction. Courbe d'apprentissage : erreur sur le jour
 //     suivant d'un modèle appris sur les jours précédents. Appliqué seulement s'il bat le calibrage retenu (même
 //     validation, mêmes heures) d'au moins GAIN_COMPLEXITE, avec au moins JOURS_ENRICHI jours de classes.
+//  9. COMPARAISON (comparaison.json, lu par le Récap'air « Longchamp ») : tous les modèles côte à côte, à pleine
+//     confiance, chacun noté par la même validation croisée (chaque jour prédit par un modèle qui ne l'a jamais vu),
+//     plus une « règle de trois » (y = b·x) comme modèle le plus naïf. Série horaire station / capteur brut /
+//     prédictions validées, duel du modèle enrichi sur les heures qui ont les classes de taille, et apprentissage jour
+//     après jour du modèle retenu. Rien de tout cela ne change le calibrage appliqué.
 
 export const MINUTES_MIN = 10;        // minutes couvertes sur 15 pour qu'un quart d'heure du capteur compte
 export const QUARTS_MIN = 3;          // quarts d'heure appariés sur 4 pour qu'une heure compte
@@ -180,6 +185,10 @@ function ajusterModele(modele, d) {
   if (modele === "decalage") {
     const r = huber(d.x.map(() => [1]), d.y.map((v, i) => v - d.x[i]));
     return r && { modele, a: r.beta[0], b: 1 };
+  }
+  if (modele === "ratio") {   // règle de trois, sans ordonnée à l'origine (comparaison seulement, voir 9.)
+    const r = huber(d.x.map(x => [x]), d.y);
+    return r && { modele, a: 0, b: r.beta[0], c: 0, k: 0, h0 };
   }
   if (modele === "lineaire") {
     const r = huber(d.x.map(x => [1, x]), d.y);
@@ -518,12 +527,90 @@ export function apparier(pointsCapteur, ref, periodes) {
   }
   // humidité (et température) manquante sur une heure : moyenne de la grandeur (les modèles en ont besoin)
   for (const H of Object.values(heures)) {
+    H.hok = H.h.map(Number.isFinite);   // humidité réellement mesurée sur l'heure (comparaison : effet de l'humidité)
     const hs = H.h.filter(Number.isFinite), hm = hs.length ? moyenne(hs) : 50;
     H.h = H.h.map(v => (Number.isFinite(v) ? v : hm));
     const Ts = H.T.filter(Number.isFinite), Tm = Ts.length ? moyenne(Ts) : 20;
     H.T = H.T.map(v => (Number.isFinite(v) ? v : Tm));
   }
   return { quarts, heures };
+}
+
+// ---------- comparaison des modèles (voir 9.) ----------
+export const MODELES_COMPARES = { pm: ["ratio", "lineaire", "lineaire_hr", "hygroscopique"], co2: ["decalage", "lineaire"] };
+const coefCompact = c => Object.fromEntries(Object.entries(c).filter(([k, v]) => k !== "modele" && Number.isFinite(v)).map(([k, v]) => [k, arrondi(v, 4)]));
+
+// d : heures appariées d'une grandeur (apparier) ; bilan : son calibrage (calibrerGrandeur), pour savoir quel modèle
+// le site applique. Renvoie null s'il n'y a pas assez d'heures pour une validation croisée.
+export function comparerModeles(champ, d, bilan) {
+  const co2 = champ === "co2";
+  const seuil = SEUILS_INCERTITUDE[champ];
+  const heures = d.y.length, jours = new Set(d.jour).size;
+  if (heures < HEURES_MIN) return null;
+  const blocs = tranches(d);
+  if (new Set(blocs).size < BLOCS_MIN) return null;
+  const dec = co2 ? 0 : 1;
+  const r = v => arrondi(v, dec);
+  const retenu = bilan && bilan.applique ? bilan.modele : null;
+  const sortie = {
+    heures, jours,
+    validation: typeof blocs[0] === "string" ? "jour" : `${BLOC_COURT_H} h`,
+    retenu, poids: retenu ? bilan.poids : null,
+    serie: {
+      t0: new Date(d.t[0]).toISOString(),
+      t: d.t.map(t => Math.round((t - d.t[0]) / HEURE_MS)),   // heures depuis t0
+      y: d.y.map(r), x: d.x.map(r),
+      ...(co2 ? {} : {
+        h: d.h.map((v, i) => (d.hok && !d.hok[i] ? null : arrondi(v, 0))),
+        f: d.f.map(v => (Number.isFinite(v) ? arrondi(v, 3) : null)),
+      }),
+    },
+    modeles: { brut: indicateurs(d.x, d.y, seuil) },
+  };
+  for (const m of co2 ? MODELES_COMPARES.co2 : MODELES_COMPARES.pm) {
+    const pred = validationCroisee(m, d, blocs);
+    const coef = ajusterModele(m, d);
+    if (!pred || !coef || !pred.every(Number.isFinite)) continue;
+    sortie.modeles[m] = { ...indicateurs(pred, d.y, seuil), coef: coefCompact(coef), pred: pred.map(r) };
+  }
+  const base = retenu && sortie.modeles[retenu] ? retenu : (co2 ? "decalage" : "lineaire");
+
+  // Duel du modèle enrichi (taille des particules), sur les seules heures qui ont les classes : même validation pour
+  // le modèle enrichi, le modèle de base et la mesure brute.
+  if (!co2) {
+    const idx = d.y.map((_, i) => i).filter(i => Number.isFinite(d.f && d.f[i]));
+    if (idx.length >= HEURES_MIN) {
+      const s = sousEnsemble(d, idx), bl = tranches(s);
+      if (new Set(bl).size >= BLOCS_MIN) {
+        const pe = validationCroisee("enrichi", s, bl), pb = validationCroisee(base, s, bl);
+        if (pe && pb && pe.every(Number.isFinite) && pb.every(Number.isFinite)) {
+          sortie.enrichi = {
+            heures: idx.length, jours: new Set(s.jour).size, base, idx,
+            applique: !!(bilan && bilan.experimental && bilan.experimental.applique),
+            brut: indicateurs(s.x, s.y, seuil), simple: indicateurs(pb, s.y, seuil), enrichi: indicateurs(pe, s.y, seuil),
+            pred: pe.map(r),
+          };
+        }
+      }
+    }
+  }
+
+  // Apprentissage jour après jour : chaque jour prédit par le modèle de base appris sur les jours d'AVANT seulement.
+  const listeJours = [...new Set(d.jour)].sort();
+  sortie.apprentissage = [];
+  for (let k = 1; k < listeJours.length; k++) {
+    const avant = d.jour.map((j, i) => (j < listeJours[k] ? i : -1)).filter(i => i >= 0);
+    const ce = d.jour.map((j, i) => (j === listeJours[k] ? i : -1)).filter(i => i >= 0);
+    if (avant.length < HEURES_MIN || ce.length < 6) continue;
+    const coef = ajusterModele(base, sousEnsemble(d, avant));
+    if (!coef) continue;
+    const test = sousEnsemble(d, ce);
+    const p = test.x.map((x, i) => predire(coef, x, test.h[i]));
+    const rb = rmse(test.x, test.y), rm = rmse(p, test.y);
+    sortie.apprentissage.push({ jour: listeJours[k], jours_appris: k, heures: ce.length, modele: base,
+      rmse_brut: arrondi(rb, 2), rmse_modele: arrondi(rm, 2), gain_pct: rb > 0 ? arrondi(100 * (1 - rm / rb), 0) : null });
+  }
+  return sortie;
 }
 
 // Décalage d'horloge entre capteur et station : corrélation des PM2.5 au quart d'heure pour des décalages de

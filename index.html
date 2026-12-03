@@ -675,6 +675,8 @@
   .comparer { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; }
   .comparer .option { font-size: .85rem; gap: 10px; }
   .comparer .option[hidden] { display: none; }
+  .comparer .recap-station { margin-left: auto; min-height: 36px; padding: 6px 12px; font-size: .8rem; }
+  @media (max-width: 560px) { .comparer .recap-station { margin-left: 0; } }
   .ref-etat { flex: 1 1 100%; margin: 0; font: 500 .74rem/1.5 var(--mono); color: var(--doux); }
   .ref-etat:empty { display: none; }
   .ref-etat .trait { display: inline-block; width: 18px; margin-right: 6px; vertical-align: middle; border-top: 2px dashed currentColor; }
@@ -1814,6 +1816,8 @@
             <span class="interrupteur" aria-hidden="true"></span>
             <span data-i18n="exp.interrupteur">Modèle expérimental</span>
           </label>
+          <!-- Récap'air de la colocalisation (comparaison.json, calculé avec le calibrage) -->
+          <button type="button" class="bouton-recap recap-station" data-recap="station" aria-label="Ouvrir le Récap’air de la colocalisation avec la station Longchamp" data-i18n-attr="aria-label:recap.st.bouton_aria"><span class="recap-etoile" aria-hidden="true">✦</span> <span data-i18n="recap.st.bouton">Récap’air Longchamp</span></button>
           <p class="ref-etat" id="ref-etat" aria-live="polite"></p>
           <p class="ref-etat" id="cal-etat"></p>
           <p class="ref-etat" id="exp-etat" hidden></p>
@@ -2040,9 +2044,9 @@
 <!-- Traductions : un fichier par langue, puis le moteur. L'ordre compte (voir js/i18n.js).
      ?v=… : à changer à chaque modification de ces fichiers, sinon le navigateur peut garder l'ancienne version en cache
      (la page affichait alors les noms des clés, « pied.devise »…). -->
-<script src="lang/fr.js?v=20261202g"></script>
-<script src="lang/en.js?v=20261202g"></script>
-<script src="lang/ja.js?v=20261202g"></script>
+<script src="lang/fr.js?v=20261203a"></script>
+<script src="lang/en.js?v=20261203a"></script>
+<script src="lang/ja.js?v=20261203a"></script>
 <script src="js/i18n.js?v=20261124b"></script>
 <!-- Logo LED de la carte : onglet animé, écran d'entrée, introduction, chargement, pied de page (initLogosLed) -->
 <script src="js/logo-led.js?v=20261129a"></script>
@@ -7973,7 +7977,7 @@ function demarrer() {
 // js/recap.js et js/recap.css ne sont chargés qu'au premier clic sur un bouton [data-recap] (ou à l'arrivée sur la page
 // avec #recap / #recap-semaine dans l'adresse) : la page principale ne s'alourdit pas. Survol ou toucher du bouton :
 // préchargement, pour que la story s'ouvre sans attendre.
-const VERSION_RECAP = "20261202c";
+const VERSION_RECAP = "20261203a";
 let promesseRecap = null;
 function chargerRecap() {
   if (!promesseRecap) {
@@ -8015,7 +8019,8 @@ function initRecap() {
     b.addEventListener("click", () => ouvrirRecap(b.dataset.recap, b));
     ["pointerenter", "focus", "touchstart"].forEach(t => b.addEventListener(t, () => { chargerRecap().catch(() => {}); }, { once: true, passive: true }));
   });
-  if (/^#recap(-semaine)?$/.test(location.hash)) ouvrirRecap(location.hash === "#recap-semaine" ? "semaine" : "annee");
+  const lien = /^#recap(?:-(semaine|station))?$/.exec(location.hash);
+  if (lien) ouvrirRecap(lien[1] || "annee");
 }
 
 // ---------- Version mise en ligne (pied de page) ----------
