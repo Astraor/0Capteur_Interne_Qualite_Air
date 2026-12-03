@@ -269,6 +269,8 @@ window.I18N_DICT.fr = {
   "carte.v_aria_ref": " Station Longchamp : {v} {unite}.",
   "carte.pin_ref": "Longchamp",
   "jauges.outils": "Affichage des jauges",
+  "barre.replier": "Replier le bandeau",
+  "barre.deplier": "Déplier le bandeau",
   "lg.ecart_titre": "Écart avec la valeur de la station Longchamp au même instant",
   "carte.aria_plage": "Sur la période : minimum {min}, maximum {max} {unite}.",
   "carte.incert": "incertitude ± {u} {unite}",

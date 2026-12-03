@@ -262,6 +262,8 @@ window.I18N_DICT.ja = {
   "carte.v_aria_ref": " ロンシャン観測局：{v} {unite}。",
   "carte.pin_ref": "ロンシャン",
   "jauges.outils": "ゲージの表示",
+  "barre.replier": "バーをたたむ",
+  "barre.deplier": "バーを開く",
   "lg.ecart_titre": "同じ時刻のロンシャン観測局の値との差",
   "carte.aria_plage": "期間中:最小 {min}、最大 {max} {unite}。",
   "carte.incert": "不確かさ ± {u} {unite}",
