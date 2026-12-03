@@ -101,7 +101,7 @@ html.rc-cache body > :not(.rc) { visibility: hidden; }   /* rien à repeindre de
 .rc-ecran[hidden] { display: none; }
 /* voile de transition (js : transition) : animé en transform seulement */
 .rc-voile { position: absolute; z-index: 4; pointer-events: none; will-change: transform, opacity; }
-.rc-voile-cercle { width: 120px; height: 120px; border-radius: 50%; transform: scale(0); }
+.rc-voile-cercle { inset: 0; clip-path: circle(0px at 50% 62%); will-change: clip-path, opacity; }
 .rc-voile-volet { top: 0; bottom: 0; left: -25%; right: -25%; }
 .rc-voile-rideau { inset: 0; transform-origin: center; }
 .rc-corps { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
@@ -169,17 +169,22 @@ html.rc-cache body > :not(.rc) { visibility: hidden; }   /* rien à repeindre de
   animation: rc-lettre .9s var(--courbe-rc) both;
   animation-delay: calc(var(--d, 0) * 120ms + var(--i) * 45ms + 220ms);
 }
-@keyframes rc-monte { from { opacity: 0; transform: translateY(34px); } }
-@keyframes rc-zoom { from { opacity: 0; transform: scale(.35); } }
+/* Firefox (et Safari) arrondit au pixel entier la position et la taille d'un élément dont la transformation n'est
+   qu'un déplacement ou un agrandissement : un titre qui monte de 34 px avance par marches, un rond qui grossit saute de
+   taille en taille. Une rotation infime (0,02°, invisible) lui fait dessiner les positions intermédiaires, comme Chrome
+   (même astuce que sur la page, voir « respire » et « bat » dans index.html). Pour les entrées, elle est retirée à 99 %
+   de l'animation : l'élément revient ensuite à « transform: none » (texte net, pas de calque gardé pour rien). */
+@keyframes rc-monte { from { opacity: 0; transform: translateY(34px) rotate(.02deg); } 99% { transform: translateY(0) rotate(.02deg); } }
+@keyframes rc-zoom { from { opacity: 0; transform: scale(.35) rotate(.02deg); } 99% { transform: scale(1) rotate(.02deg); } }
 @keyframes rc-pop { 0% { opacity: 0; transform: scale(.5) rotate(-6deg); } 70% { opacity: 1; transform: scale(1.06) rotate(1deg); } }
-@keyframes rc-gauche { from { transform: translateX(-105%); } }
-@keyframes rc-droite { from { transform: translateX(105%); } }
+@keyframes rc-gauche { from { transform: translateX(-105%) rotate(.02deg); } 99% { transform: translateX(0) rotate(.02deg); } }
+@keyframes rc-droite { from { transform: translateX(105%) rotate(.02deg); } 99% { transform: translateX(0) rotate(.02deg); } }
 @keyframes rc-tourne { from { opacity: 0; transform: rotate(-140deg) scale(.4); } }
-@keyframes rc-pousse-x { from { transform: scaleX(0); } }
-@keyframes rc-pousse-y { from { transform: scaleY(0); } }
+@keyframes rc-pousse-x { from { transform: scaleX(0) rotate(.02deg); } 99% { transform: scaleX(1) rotate(.02deg); } }
+@keyframes rc-pousse-y { from { transform: scaleY(0) rotate(.02deg); } 99% { transform: scaleY(1) rotate(.02deg); } }
 @keyframes rc-lettre { from { opacity: 0; transform: translateY(.45em) rotate(10deg) scale(.7); } }
 @keyframes rc-apparait { from { opacity: 0; } }
-@keyframes rc-pulse { from { transform: scale(.6); opacity: .6; } to { transform: scale(2.6); opacity: 0; } }
+@keyframes rc-pulse { from { transform: scale(.6) rotate(.02deg); opacity: .6; } to { transform: scale(2.6) rotate(.02deg); opacity: 0; } }
 
 /* Pause (bouton, appui long, onglet caché) : tout se fige */
 .rc-en-pause .rc-ecran, .rc-en-pause .rc-ecran *, .rc-en-pause .rc-ecran *::before, .rc-en-pause .rc-ecran *::after { animation-play-state: paused !important; }
@@ -195,7 +200,7 @@ html.rc-cache body > :not(.rc) { visibility: hidden; }   /* rien à repeindre de
 }
 .rc-defile-ligne span { padding-right: .25em; }
 .rc-defile-ligne.inverse { animation-direction: reverse; animation-duration: 36s; }
-@keyframes rc-defile { to { transform: translateX(-50%); } }
+@keyframes rc-defile { from { transform: translateX(0) rotate(.02deg); } to { transform: translateX(-50%) rotate(.02deg); } }
 
 /* six bandes aux couleurs de l'indice ATMO */
 .rc-bandes { display: flex; align-items: flex-end; }
@@ -204,19 +209,30 @@ html.rc-cache body > :not(.rc) { visibility: hidden; }   /* rien à repeindre de
   animation: rc-pousse-y 1.2s var(--courbe-rc) both, rc-ondule 3.2s ease-in-out infinite alternate;
   animation-delay: calc(var(--k) * 90ms + 120ms), calc(1.4s + var(--k) * -.55s);
 }
-@keyframes rc-ondule { from { transform: scaleY(1); } to { transform: scaleY(.62); } }
+@keyframes rc-ondule { from { transform: scaleY(1) rotate(.02deg); } to { transform: scaleY(.62) rotate(.02deg); } }
 .rc-accueil .rc-bandes { opacity: .2; }
 
-/* ondes (le capteur « respire ») */
+/* ondes (le capteur « respire »)
+   Chaque onde est dessinée à sa taille FINALE (diamètre --o × 4,4) puis seulement réduite (scale ≤ 1) : l'image n'est
+   jamais étirée. L'anneau est un dégradé radial, pas une bordure : une bordure de 2 px réduite à 9 % se réduisait à un
+   trait sous le pixel, que Firefox dessinait par morceaux (la « croix » qui apparaissait et disparaissait à l'origine).
+   Rotation infime : voir rc-monte. --o est borné par la hauteur : sur un cadre en paysage, 34cqw donnait un disque de
+   1 600 px qui recouvrait tout l'écran (et coûtait cher à dessiner à chaque image). */
+.rc-ondes { --o: min(34cqw, 30cqh); }
 .rc-ondes span {
-  position: absolute; left: 74%; top: 80%; width: 34cqw; height: 34cqw; margin: -17cqw 0 0 -17cqw;
-  border-radius: 50%; border: 2px solid var(--x); opacity: 0;
+  position: absolute; left: 74%; top: 80%; width: calc(var(--o) * 4.4); height: calc(var(--o) * 4.4);
+  margin: calc(var(--o) * -2.2) 0 0 calc(var(--o) * -2.2);
+  border-radius: 50%; opacity: 0; will-change: transform, opacity;
+  background: radial-gradient(closest-side, transparent calc(100% - 9px), var(--x) calc(100% - 8px), var(--x) calc(100% - 1px), transparent 100%);
   animation: rc-onde 5s cubic-bezier(.2, .6, .3, 1) infinite; animation-delay: calc(var(--k) * 1s);
 }
-.rc-ondes span:first-child { background: var(--x); }
-/* l'onde naît transparente et déjà assez grande : à très petite échelle, le trait de 2 px se réduit à un point qui
-   clignote (une « croix » sur certains écrans) ; on la fait donc apparaître en fondu, sans partir de presque rien */
-@keyframes rc-onde { 0% { transform: scale(.4); opacity: 0; } 10% { opacity: .9; } 100% { transform: scale(4.4); opacity: 0; } }
+.rc-ondes span:first-child { background: radial-gradient(closest-side, var(--x) calc(100% - 1px), transparent 100%); }
+/* échelle de départ : 0,4 / 4,4 de la taille finale (comme avant) ; naît transparente, en fondu */
+@keyframes rc-onde {
+  0% { transform: scale(.0909) rotate(.02deg); opacity: 0; }
+  10% { opacity: .9; }
+  100% { transform: scale(1) rotate(.02deg); opacity: 0; }
+}
 
 /* grains qui jaillissent (record) */
 .rc-eclats span {
@@ -225,9 +241,9 @@ html.rc-cache body > :not(.rc) { visibility: hidden; }   /* rien à repeindre de
 }
 .rc-ecran.joue .rc-eclats span { animation: rc-eclat 2.2s cubic-bezier(.1, .8, .2, 1) both; animation-delay: calc(.55s + var(--r)); }
 @keyframes rc-eclat {
-  0% { opacity: 0; transform: translate(0, 0) scale(.2); }
+  0% { opacity: 0; transform: translate(0, 0) scale(.2) rotate(.02deg); }
   12% { opacity: .9; }
-  100% { opacity: .55; transform: translate(var(--dx), var(--dy)) scale(var(--t)); }
+  100% { opacity: .55; transform: translate(var(--dx), var(--dy)) scale(var(--t)) rotate(.02deg); }
 }
 
 /* bulles (CO₂) */
@@ -237,7 +253,7 @@ html.rc-cache body > :not(.rc) { visibility: hidden; }   /* rien à repeindre de
   background: radial-gradient(circle at 32% 30%, rgba(255, 255, 255, .4), transparent 60%);
   animation: rc-bulle var(--t) linear infinite; animation-delay: var(--r);
 }
-@keyframes rc-bulle { to { transform: translate(22px, calc(-100cqh - 120px)); } }
+@keyframes rc-bulle { from { transform: translate(0, 0) rotate(.02deg); } to { transform: translate(22px, calc(-100cqh - 120px)) rotate(.02deg); } }
 
 /* tache (mois), soleil (confort), flèche (comparaison) */
 .rc-tache::before {
@@ -264,7 +280,7 @@ html.rc-cache body > :not(.rc) { visibility: hidden; }   /* rien à repeindre de
   animation: rc-balance 3s ease-in-out infinite alternate;
 }
 .rc-fleche.monte::before { content: "↗"; bottom: auto; top: 6cqh; }
-@keyframes rc-balance { to { transform: translate(-3cqw, -2cqh); } }
+@keyframes rc-balance { from { transform: translate(0, 0) rotate(.02deg); } to { transform: translate(-3cqw, -2cqh) rotate(.02deg); } }
 
 /* aura : trois halos de couleur qui se mélangent */
 .rc-halo span {
@@ -277,9 +293,9 @@ html.rc-cache body > :not(.rc) { visibility: hidden; }   /* rien à repeindre de
 .rc-halo span:nth-child(2) { right: -40cqw; top: 14cqh; animation-name: rc-aura-b; animation-duration: 13s; }
 .rc-halo span:nth-child(3) { left: -6cqw; top: 34cqh; width: 90cqw; height: 90cqw; animation-name: rc-aura-c; animation-duration: 9s; }
 .rc-ecran.joue .rc-halo { animation: rc-apparait 1.6s ease both; }
-@keyframes rc-aura-a { to { transform: translate(18cqw, 10cqh) scale(1.25); } }
-@keyframes rc-aura-b { to { transform: translate(-22cqw, 8cqh) scale(.85); } }
-@keyframes rc-aura-c { to { transform: translate(12cqw, -14cqh) scale(1.2); } }
+@keyframes rc-aura-a { from { transform: translate(0, 0) scale(1) rotate(.02deg); } to { transform: translate(18cqw, 10cqh) scale(1.25) rotate(.02deg); } }
+@keyframes rc-aura-b { from { transform: translate(0, 0) scale(1) rotate(.02deg); } to { transform: translate(-22cqw, 8cqh) scale(.85) rotate(.02deg); } }
+@keyframes rc-aura-c { from { transform: translate(0, 0) scale(1) rotate(.02deg); } to { transform: translate(12cqw, -14cqh) scale(1.2) rotate(.02deg); } }
 
 /* ---------- Verdict : 100 cases, une par pour cent du temps (ou des jours) ---------- */
 .rc-gaufre { display: grid; gap: 3px; width: 100%; margin: 2.6cqh 0 2cqh; padding: 9px; border-radius: 14px; background: #0e1b24; }
@@ -447,7 +463,7 @@ html.rc-cache body > :not(.rc) { visibility: hidden; }   /* rien à repeindre de
 .rc-lancer[data-etat="vide"] { cursor: default; opacity: .75; }
 .rc-lancer[data-etat="erreur"] { color: #0e1b24; }
 .rc-lancer[data-etat="erreur"] .rc-lancer-jauge { background: #ff5050; transform: scaleX(1); }
-@keyframes rc-appel { 50% { transform: scale(1.03); } }
+@keyframes rc-appel { 0%, 100% { transform: scale(1) rotate(.02deg); } 50% { transform: scale(1.03) rotate(.02deg); } }
 .rc-accueil .rc-source { opacity: .6; }
 
 /* =====================================================================================================================
@@ -563,7 +579,7 @@ html.rc-cache body > :not(.rc) { visibility: hidden; }   /* rien à repeindre de
   border: 2px solid rgba(242, 244, 240, .32);
   animation: rc-flotte 6s ease-in-out infinite alternate; animation-delay: var(--r);
 }
-@keyframes rc-flotte { to { transform: translate(3cqw, -3cqh); } }
+@keyframes rc-flotte { from { transform: translate(0, 0) rotate(.02deg); } to { transform: translate(3cqw, -3cqh) rotate(.02deg); } }
 
 /* ---------- Animations réduites (bouton du pied de page) : tout est affiché directement ---------- */
 html.mouvement-reduit .rc *, html.mouvement-reduit .rc *::before, html.mouvement-reduit .rc *::after { animation: none !important; }
@@ -579,14 +595,14 @@ html.mouvement-reduit .rc *, html.mouvement-reduit .rc *::before, html.mouvement
     border-radius: 22px; box-shadow: 0 40px 120px -30px rgba(0, 0, 0, .85), 0 0 0 1px rgba(255, 255, 255, .07);
   }
   @supports (height: 100dvh) { .rc-cadre { height: auto; } }
-  .rc-ecran { padding: calc(env(safe-area-inset-top, 0px) + 54px) 5cqw 78px; }
+  .rc-ecran { padding: calc(env(safe-area-inset-top, 0px) + 64px) 5cqw 80px; }
   .rc-progression { left: 24px; right: 24px; }
   .rc-tete { left: 24px; right: 16px; }
   .rc-corps.rc-deux {
     display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); gap: 4cqw; align-items: stretch;
     width: 100%; height: 100%;
   }
-  .rc-col { container-type: size; min-width: 0; min-height: 0; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; }
+  .rc-col { position: relative; container-type: size; min-width: 0; min-height: 0; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; transform-origin: 0 50%; }
   .rc-col-v { align-items: stretch; }
   /* accueil : une colonne, à gauche ; les bandes colorées occupent le reste du cadre */
   .rc-accueil { padding-top: 64px; }

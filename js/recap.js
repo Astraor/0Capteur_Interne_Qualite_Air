@@ -467,8 +467,8 @@
     // Indice ATMO heure par heure (même seuils que la page), station / brut / corrigé
     const niv = v => indiceNiveau(champ, v);
     const nY = ser.y.map(niv), nX = ser.x.map(niv), nC = corr.pred.map(niv);
-    let okX = 0, okC = 0, hautX = 0;
-    for (let i = 0; i < n; i++) { if (nX[i] === nY[i]) okX++; if (nC[i] === nY[i]) okC++; if (nX[i] > nY[i]) hautX++; }
+    let okX = 0, okC = 0, hautX = 0, basX = 0;
+    for (let i = 0; i < n; i++) { if (nX[i] === nY[i]) okX++; if (nC[i] === nY[i]) okC++; if (nX[i] > nY[i]) hautX++; if (nX[i] < nY[i]) basX++; }
 
     // Effet de l'humidité (mesurée dans le capteur de particules) : capteur brut / station par tranche d'humidité
     let humidite = null;
@@ -510,7 +510,7 @@
       poids: M.poids, validation: M.validation, moyY, moyX,
       surplus: moyY > 0 ? (moyX / moyY - 1) * 100 : null,
       gain: brut.rmse > 0 ? (1 - corr.rmse / brut.rmse) * 100 : 0,
-      accord: { brut: okX / n * 100, corr: okC / n * 100, haut: hautX / n * 100, nY, nX, nC },
+      accord: { brut: okX / n * 100, corr: okC / n * 100, haut: hautX / n * 100, bas: basX / n * 100, nY, nX, nC },
       humidite, pic: { t: T[iPic], y: ser.y[iPic], x: ser.x[iPic], c: corr.pred[iPic] },
       enrichi: E,
       apprentissage: (M.apprentissage || []).filter(x => Number.isFinite(x.rmse_brut) && Number.isFinite(x.rmse_modele) && x.rmse_brut > 0),
@@ -936,7 +936,9 @@
   const COUL_BRUT = "#ff5050", COUL_BRUT_CLAIR = "#e2530f";   // capteur brut (sur fond sombre / sur fond clair)
   const COUL_CORR = COULEURS.cyan, COUL_CORR_CLAIR = COULEURS.cobalt;
   const valeurU = (S, v, k) => nb(v, decDe(k || S.champ)) + "\u00a0" + uniteDe(k || S.champ);
-  const erreurU = (v, k) => "±\u00a0" + nb(v, decDe(k)) + "\u00a0" + uniteDe(k);
+  // Erreur typique (RMSE) : une décimale de plus que la mesure sous 10, pour départager des modèles proches
+  // (ex. 1,45 et 1,49 µg/m³ s'affichaient tous deux « ± 1,5 »)
+  const erreurU = (v, k) => "±\u00a0" + nb(v, decDe(k) === 0 ? (v < 100 ? 1 : 0) : (v < 10 ? 2 : 1)) + "\u00a0" + uniteDe(k);
   // Six bandes aux couleurs de l'indice ATMO (décor)
   function bandesAtmo(base) {
     const bandes = h("div", "rc-deco rc-bandes", null, { "aria-hidden": "true" });
@@ -1150,8 +1152,13 @@
         const g = S.brut.rmse > 0 ? (1 - S.meilleur.rmse / S.brut.rmse) * 100 : 0;
         c.append(a(h("p", "rc-sous rc-fort", t("st.tournoi.gagnant", { nom: nomModele(S.meilleur.id), g: nb(g, 0) })), "monte", 6));
         const notes = [t(S.validation === "jour" ? "st.tournoi.note_jour" : "st.tournoi.note_tranche")];
-        if (S.retenu && S.retenu.id !== S.meilleur.id) notes.push(t("st.tournoi.prudence", { nom: nomModele(S.retenu.id) }));
-        else if (!S.retenu) notes.push(t("st.tournoi.aucun"));
+        // Corrections au coude à coude (écart relatif entre la meilleure et la moins bonne sous 5 %) : on le dit, à la
+        // place de la note sur le choix du site (l'écran n'a pas la place pour les trois)
+        const pire = S.candidats[S.candidats.length - 1];
+        const egalite = S.candidats.length >= 2 && S.meilleur.rmse > 0 && (pire.rmse - S.meilleur.rmse) / S.meilleur.rmse < 0.05;
+        if (egalite) notes.splice(0, notes.length, t("st.tournoi.egalite", { p: 5 }));
+        else if (S.retenu && S.retenu.id !== S.meilleur.id) notes.push(t("st.tournoi.prudence", { nom: nomModele(S.retenu.id) }));
+        if (!S.retenu) notes.push(t("st.tournoi.aucun"));
         c.append(a(h("p", "rc-note", notes.join(" ")), "monte", 7));
         e.resume = t("st.tournoi.titre") + " : " + t("st.tournoi.gagnant", { nom: nomModele(S.meilleur.id), g: nb(g, 0) });
         return e;
@@ -1254,7 +1261,7 @@
           codes.append(ligne);
         });
         c.append(codes);
-        c.append(a(h("p", "rc-sous rc-fort", t("st.couleurs.brut_pct", { pct: nb(A.brut, 0), haut: nb(A.haut, 0) })), "monte", 6));
+        c.append(a(h("p", "rc-sous rc-fort", t("st.couleurs.brut_pct", { pct: nb(A.brut, 0), haut: nb(A.haut, 0), bas: nb(A.bas, 0) })), "monte", 6));
         const presents = new Set([...A.nY, ...A.nX, ...A.nC].filter(i => i >= 0));
         const legende = h("ul", "rc-legende rc-legende-ligne");
         NIVEAUX.forEach((n, k) => {
@@ -1865,17 +1872,18 @@
       voile.style.background = fond;
       let images;
       if (type === "cercle") {
-        // petit disque agrandi (une grande surface coûterait trop de mémoire graphique au téléphone)
+        // Disque qui s'ouvre : découpe circulaire (clip-path) d'un voile qui couvre le cadre. Avant : un disque de 120 px
+        // agrandi jusqu'à ×20 par transform, que Firefox redessinait flou et par à-coups (taille arrondie au pixel).
+        // La découpe est recalculée exactement à chaque image ; le voile est d'une seule couleur, donc peu coûteux.
         const r = etat.cadre.getBoundingClientRect(), o = origine || { x: 50, y: 62 };
         const ox = o.x / 100 * r.width, oy = o.y / 100 * r.height;
-        const rayon = Math.hypot(Math.max(ox, r.width - ox), Math.max(oy, r.height - oy));
-        voile.style.left = (ox - 60) + "px";
-        voile.style.top = (oy - 60) + "px";
-        images = [{ transform: "scale(0)" }, { transform: "scale(" + (rayon / 60 * 1.05).toFixed(2) + ")" }];
+        const rayon = Math.hypot(Math.max(ox, r.width - ox), Math.max(oy, r.height - oy)) * 1.02;
+        const centre = " at " + ox.toFixed(1) + "px " + oy.toFixed(1) + "px)";
+        images = [{ clipPath: "circle(0px" + centre }, { clipPath: "circle(" + rayon.toFixed(1) + "px" + centre }];
       } else if (type === "volet") {
         images = [{ transform: "translateX(118%) skewX(-12deg)" }, { transform: "translateX(0) skewX(-12deg)" }];
       } else {
-        images = [{ transform: "scaleY(0)" }, { transform: "scaleY(1)" }];
+        images = [{ transform: "scaleY(0) rotate(.02deg)" }, { transform: "scaleY(1) rotate(.02deg)" }];
       }
       entrant.style.opacity = 0;
       etat.scene.append(voile);
@@ -1909,7 +1917,8 @@
     const barre = segs[etat.i] && segs[etat.i].firstChild;
     if (!barre || !barre.animate) return;
     const e = etat.ecrans[etat.i];
-    etat.animProg = barre.animate([{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }], { duration: e.duree, easing: "linear", fill: "forwards" });
+    // rotation infime : sans elle, Firefox arrondit la largeur au pixel et la barre avance par saccades (voir rc-monte)
+    etat.animProg = barre.animate([{ transform: "scaleX(0) rotate(.02deg)" }, { transform: "scaleX(1) rotate(.02deg)" }], { duration: e.duree, easing: "linear", fill: "forwards" });
     etat.animProg.onfinish = () => { if (etat.i < etat.ecrans.length - 1) suivant(); };
     appliquerPause();
   }
@@ -1942,6 +1951,17 @@
       if (mots.length) mots.forEach(m => { besoin = Math.max(besoin, m.scrollWidth); });
       else besoin = p.scrollWidth;   // grand nombre : mesuré à sa valeur finale (avant le décompte)
       if (dispo > 0 && besoin > dispo) p.style.fontSize = (parseFloat(getComputedStyle(p).fontSize) * dispo / besoin * 0.97).toFixed(1) + "px";
+    });
+    // Ordinateur : une colonne trop haute pour le cadre (écran peu haut, texte long) est réduite d'un bloc autour de
+    // son milieu vertical. Mesure en offsetTop / offsetHeight : sans les décalages des animations d'entrée.
+    racine.querySelectorAll(".rc-col").forEach(col => {
+      col.style.transform = "";
+      const enfants = Array.from(col.children).filter(x => x.offsetParent === col);
+      if (!enfants.length) return;
+      const haut = Math.min(...enfants.map(x => x.offsetTop));
+      const bas = Math.max(...enfants.map(x => x.offsetTop + x.offsetHeight));
+      const besoin = bas - haut, dispo = col.clientHeight;
+      if (dispo > 0 && besoin > dispo) col.style.transform = "scale(" + Math.max(0.6, dispo / besoin * 0.98).toFixed(3) + ")";
     });
   }
   function lancerCompteurs(racine) {
@@ -1999,7 +2019,15 @@
       case "ArrowRight": case "PageDown": e.preventDefault(); suivant(); break;
       case "ArrowLeft": case "PageUp": e.preventDefault(); precedent(); break;
       case "ArrowUp": case "ArrowDown": case "Home": case "End": e.preventDefault(); break;
-      case " ": case "Spacebar": if (!surBouton) { e.preventDefault(); if (etat.enLecture) basculerPause(); } break;
+      // Barre d'espace : pause / reprise pendant la story, même si le focus est resté sur un bouton de navigation
+      // (après un clic sur « suivant », la barre d'espace « recliquait » ce bouton au lieu de mettre en pause).
+      // Seuls les boutons d'action (accueil, partage, revoir…) gardent leur comportement normal.
+      case " ": case "Spacebar": {
+        const action = surBouton && surBouton.closest(".rc-accueil, .rc-actions");
+        if (etat.enLecture && !action) { e.preventDefault(); basculerPause(); }
+        else if (!surBouton) e.preventDefault();
+        break;
+      }
       case "Tab": pieger(e); break;
       default: break;
     }
@@ -2047,6 +2075,12 @@
     ecouter(etat.cadre, "pointercancel", surAnnule);
     ecouter(etat.cadre, "contextmenu", e => { if (etat.enLecture) e.preventDefault(); });
     ecouter(document, "keydown", surTouche, true);
+    // un bouton est activé par la barre d'espace au RELÂCHEMENT : on l'en empêche aussi quand elle sert de pause
+    ecouter(document, "keyup", e => {
+      if (!etat.ouvert || (e.key !== " " && e.key !== "Spacebar")) return;
+      const b = e.target && e.target.closest && e.target.closest("button");
+      if (b && etat.enLecture && !b.closest(".rc-accueil, .rc-actions")) { e.preventDefault(); e.stopPropagation(); }
+    }, true);
     ["wheel", "touchstart", "touchmove", "touchend"].forEach(type => ecouter(etat.racine, type, e => e.stopPropagation(), { passive: true }));
     ecouter(etat.racine, "wheel", e => { if (e.cancelable) e.preventDefault(); }, { passive: false });
     ecouter(document, "visibilitychange", appliquerPause);

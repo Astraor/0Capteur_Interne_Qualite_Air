@@ -660,12 +660,10 @@
   .export button[type="submit"][disabled] { opacity: .55; cursor: wait; }
   @media (pointer: coarse) { .bouton-export { min-height: 44px; } }
   /* Le panneau d'export peut être long (calendrier) : dans la barre collante, il défile sur lui-même */
-  /* Téléphone : la barre reste collée, mais se range quand on descend (place pour les courbes)
-     et revient dès qu'on remonte, comme la barre d'adresse du navigateur (voir initBarreMobile). */
-  @media (max-width: 599px) {
-    .barre { transition: transform .3s var(--courbe); }
-    .barre.barre-rangee { transform: translateY(calc(-100% - 6px)); }
-  }
+  /* La barre reste collée, mais se range quand on descend (place pour les courbes et la lecture) et revient dès qu'on
+     remonte, comme la barre d'adresse du navigateur (voir initBarreMobile). Téléphone comme ordinateur. */
+  .barre { transition: transform .3s var(--courbe); }
+  .barre.barre-rangee { transform: translateY(calc(-100% - 6px)); }
   html.mouvement-reduit .barre { transition: none; }
   .barre > .export { max-height: calc(100vh - 120px); max-height: calc(100svh - 120px); overflow-y: auto; overscroll-behavior: contain; }
 
@@ -675,9 +673,9 @@
   .comparer { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; }
   .comparer .option { font-size: .85rem; gap: 10px; }
   .comparer .option[hidden] { display: none; }
-  .comparer .recap-station { margin-left: auto; min-height: 36px; padding: 6px 12px; font-size: .8rem; }
-  @media (max-width: 560px) { .comparer .recap-station { margin-left: 0; } }
   .ref-etat { flex: 1 1 100%; margin: 0; font: 500 .74rem/1.5 var(--mono); color: var(--doux); }
+  .notes-graphe { display: grid; gap: 8px; margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--filet); }
+  .notes-graphe:not(:has(.ref-etat:not(:empty):not([hidden]))) { display: none; }
   .ref-etat:empty { display: none; }
   .ref-etat .trait { display: inline-block; width: 18px; margin-right: 6px; vertical-align: middle; border-top: 2px dashed currentColor; }
   .ref-etat a { color: inherit; }
@@ -975,6 +973,23 @@
   .loupe .incert-bande { top: 32px; height: 18px; }
   .loupe .incert-bande[hidden] { display: none; }
   .loupe .graduation { top: 58px; }
+  /* Repères des mesures corrigées (voir majCarte) : losange cobalt = corrigé, anneau = modèle expérimental, centrés
+     sur la barre ; le repère noir (trait + point) montre alors la mesure brute. */
+  .repere-v { position: absolute; z-index: 2; top: 45px; left: var(--pos, 0%); width: 0; height: 0; transition: left 1.7s var(--courbe); pointer-events: none; }
+  .repere-v[hidden] { display: none; }
+  .repere-v::before { content: ""; position: absolute; left: 0; top: 0; box-sizing: border-box; }
+  .repere-v.cor::before { width: 13px; height: 13px; transform: translate(-50%, -50%) rotate(45deg); background: var(--cobalt); border: 2px solid var(--fond); }
+  .repere-v.exp::before { width: 15px; height: 15px; transform: translate(-50%, -50%); border-radius: 50%; background: var(--fond); border: 3.5px solid #7a4fd6; }
+  .loupe .repere-v { top: 41px; transition: none; }
+  .js .bloc:not(.vu) .repere-v { left: 0%; transition: none; }
+  .reperes-legende { display: flex; flex-wrap: wrap; gap: 3px 12px; margin-top: 4px; font: 500 .72rem/1.3 var(--mono); color: var(--doux); }
+  .reperes-legende[hidden] { display: none; }
+  .reperes-legende .rl { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .reperes-legende b { font-weight: 700; color: var(--encre); }
+  .reperes-legende i { flex: none; display: inline-block; box-sizing: border-box; }
+  .reperes-legende .brut i { width: 3px; height: 12px; background: var(--encre); border-radius: 1px; }
+  .reperes-legende .cor i { width: 9px; height: 9px; margin: 0 1px; transform: rotate(45deg); background: var(--cobalt); }
+  .reperes-legende .exp i { width: 11px; height: 11px; border-radius: 50%; border: 2.5px solid #7a4fd6; }
   .loupe .plage, .loupe .repere, .loupe .incert-bande { transition: none; }   /* l'échelle change à chaque mise à jour */
   .loupe-titre {
     position: absolute; z-index: 3; top: 0; right: 0; padding: 2px 0 2px 8px; background: var(--fond);
@@ -1014,6 +1029,26 @@
   .lg-niv { align-self: center; padding: 3px 7px; border-radius: 2px; font: 700 .68rem/1 var(--sans); font-style: normal; text-transform: uppercase; letter-spacing: .04em; }
   .lg-niv.pic { color: #4f5755; background: #e3e6e4; }   /* mesure d'un pic local (voir « Pics locaux » dans le script) */
   .lg-pic { margin: 6px 0 0; font: 500 .74rem/1.4 var(--mono); color: var(--doux); }
+  /* Lecture en tableau (station ou modèle expérimental affichés) : une ligne par mesure, une colonne par source */
+  .lg-grille { display: grid; grid-template-columns: minmax(84px, auto) repeat(var(--n, 1), minmax(0, 1fr)); gap: 5px 18px; align-items: center; margin-top: 8px; }
+  .lg-col { display: inline-flex; align-items: center; gap: 7px; font: 600 .7rem/1.2 var(--mono); color: var(--doux); text-transform: uppercase; letter-spacing: .04em; }
+  .lg-trait { flex: none; width: 22px; height: 0; border-top: 2.5px solid var(--encre); }
+  .lg-trait.ref { border-top-style: dashed; border-top-width: 2px; }
+  .lg-trait.exp { height: 6px; border: 0; border-radius: 3px; background: rgba(14, 27, 36, .32); }
+  .lg-ligne { display: inline-flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+  .lg-ligne i { width: 10px; height: 10px; border-radius: 50%; align-self: center; flex: none; }
+  .lg-ligne b { font-weight: 600; font-size: .85rem; }
+  .lg-ligne small { font: 500 .7rem/1 var(--mono); color: var(--doux); }
+  .lg-cellule { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; min-width: 0; }
+  .lg-cellule b { font: 700 1.15rem/1.1 var(--mono); }
+  @media (max-width: 560px) {
+    .lg-grille { grid-template-columns: auto repeat(var(--n, 1), minmax(0, 1fr)); gap: 5px 10px; }
+    .lg-col { font-size: .62rem; gap: 4px; }
+    .lg-trait { width: 14px; }
+    .lg-ligne small { display: none; }
+    .lg-cellule b { font-size: 1rem; }
+    .lg-niv { padding: 2px 5px; font-size: .6rem; }
+  }
   /* Légende des seuils, sous le graphe (les seuils n'ont plus d'étiquette dans le graphe) */
   .seuils-legende { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; margin: 8px 0 0; font: 500 .74rem/1.5 var(--mono); color: var(--doux); }
   .seuils-legende[hidden] { display: none; }
@@ -1399,22 +1434,12 @@
   .recap-lancer:focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
   @media (hover: hover) { .recap-lancer:hover { transform: translateY(-2px) scale(1.03); box-shadow: 0 16px 34px -14px rgba(0, 0, 0, .6); } }
   .recap-lancer:active { transform: scale(.97); }
-  .bouton-recap {
-    min-height: 40px; padding: 8px 14px;
-    border: 2px solid var(--encre); border-radius: 3px; background: var(--encre); color: var(--fond);
-    font: 600 .85rem/1 var(--sans); font-stretch: 112%; cursor: pointer; white-space: nowrap;
-  }
-  @media (hover: hover) { .bouton-recap:hover { background: #24394a; } }
-  .bouton-recap:focus-visible { outline: 3px solid var(--cobalt); outline-offset: 2px; }
-  @media (pointer: coarse) { .bouton-recap { min-height: 44px; } }
-  @media (max-width: 560px) { .barre-int > .bouton-recap { display: none; } }   /* téléphone : barre compacte, le bouton du bandeau suffit */
   @keyframes recap-reflet { 0%, 55% { transform: translateX(-120%); } 85%, 100% { transform: translateX(120%); } }
   @keyframes recap-etoile { to { transform: rotate(360deg); } }
-  .recap-lancer[aria-busy="true"], .bouton-recap[aria-busy="true"] { cursor: progress; opacity: .85; }
-  .recap-lancer[aria-busy="true"] .recap-etoile, .bouton-recap[aria-busy="true"] .recap-etoile { animation: recap-etoile .7s linear infinite; }
-  .bouton-recap .recap-etoile { animation: none; }
+  .recap-lancer[aria-busy="true"] { cursor: progress; opacity: .85; }
+  .recap-lancer[aria-busy="true"] .recap-etoile { animation: recap-etoile .7s linear infinite; }
   html.mouvement-reduit .recap-lancer::after, html.mouvement-reduit .recap-etoile { animation: none; }
-  @media print { .recap-lancer, .bouton-recap { display: none; } }
+  @media print { .recap-lancer { display: none; } }
 
   /* Bouton « Animations » du pied de page */
   .bouton-anim {
@@ -1685,8 +1710,6 @@
 
     <button type="button" class="bouton-export" id="bouton-export" aria-expanded="false" aria-controls="export" aria-label="Exporter les mesures en CSV" title="Exporter les mesures en CSV" data-i18n-attr="aria-label:export.aria;title:export.aria"><span aria-hidden="true">⤓</span> <span class="long" data-i18n="export.bouton">Export CSV</span><span class="court">CSV</span></button>
 
-    <button type="button" class="bouton-recap" data-recap="annee" aria-label="Ouvrir le Récap’air" title="Ouvrir le Récap’air" data-i18n-attr="aria-label:recap.bouton_aria;title:recap.bouton_aria"><span class="recap-etoile" aria-hidden="true">✦</span> <span class="long" data-recap-texte>Récap’air</span><span class="court" data-i18n="recap.bouton_court">Récap</span></button>
-
     <!-- Nombre de points, pas de la moyenne et mesures rejouées : rangés avec les plages de mesures -->
     <p id="etat" class="etat" role="status">Chargement…</p>
   </div>
@@ -1816,11 +1839,6 @@
             <span class="interrupteur" aria-hidden="true"></span>
             <span data-i18n="exp.interrupteur">Modèle expérimental</span>
           </label>
-          <!-- Récap'air de la colocalisation (comparaison.json, calculé avec le calibrage) -->
-          <button type="button" class="bouton-recap recap-station" data-recap="station" aria-label="Ouvrir le Récap’air de la colocalisation avec la station Longchamp" data-i18n-attr="aria-label:recap.st.bouton_aria"><span class="recap-etoile" aria-hidden="true">✦</span> <span data-i18n="recap.st.bouton">Récap’air Longchamp</span></button>
-          <p class="ref-etat" id="ref-etat" aria-live="polite"></p>
-          <p class="ref-etat" id="cal-etat"></p>
-          <p class="ref-etat" id="exp-etat" hidden></p>
         </div>
       </div>
       <div class="zone-graphe">
@@ -1847,6 +1865,13 @@
         <p class="zoom-etat" aria-live="polite"></p>
         <div class="panneau-echelle" id="echelle-graphe-air" hidden></div>
         <p class="aide-zoom"></p>
+      </div>
+      <!-- Notes de la comparaison (station, calibrage, modèle expérimental) : sous le graphe, pour qu'il reste près des
+           interrupteurs et de la lecture des valeurs -->
+      <div class="notes-graphe">
+        <p class="ref-etat" id="ref-etat" aria-live="polite"></p>
+        <p class="ref-etat" id="cal-etat"></p>
+        <p class="ref-etat" id="exp-etat" hidden></p>
       </div>
     </div>
   </section>
@@ -2044,9 +2069,9 @@
 <!-- Traductions : un fichier par langue, puis le moteur. L'ordre compte (voir js/i18n.js).
      ?v=… : à changer à chaque modification de ces fichiers, sinon le navigateur peut garder l'ancienne version en cache
      (la page affichait alors les noms des clés, « pied.devise »…). -->
-<script src="lang/fr.js?v=20261203g"></script>
-<script src="lang/en.js?v=20261203g"></script>
-<script src="lang/ja.js?v=20261203g"></script>
+<script src="lang/fr.js?v=20261203h"></script>
+<script src="lang/en.js?v=20261203h"></script>
+<script src="lang/ja.js?v=20261203h"></script>
 <script src="js/i18n.js?v=20261124b"></script>
 <!-- Logo LED de la carte : onglet animé, écran d'entrée, introduction, chargement, pied de page (initLogosLed) -->
 <script src="js/logo-led.js?v=20261129a"></script>
@@ -2867,6 +2892,38 @@ function statistiques(lus) {
   return stats;
 }
 
+// Mesures corrigées actives : pour chaque jauge, la mesure brute (dernière moyenne, min et max de la période, pics
+// locaux exclus, comme statistiques()) et la valeur du modèle expérimental sur les mêmes dernières minutes.
+// null quand rien n'est corrigé (la jauge reste comme avant, un seul repère).
+function variantesDerniere(lus, stats) {
+  if (!correctionAppliquee()) return null;
+  const out = {};
+  Object.keys(stats).forEach(k => {
+    if (!SEUILS[k]) return;
+    let min = Infinity, max = -Infinity, tDer = 0;
+    for (const l of lus) {
+      const x = estPic(l, k) ? undefined : l.b[k];
+      if (x === undefined) continue;
+      if (x < min) min = x;
+      if (x > max) max = x;
+      tDer = l.t;
+    }
+    if (!tDer) return;
+    let sb = 0, nbB = 0, se = 0, nbE = 0;
+    for (let i = lus.length - 1; i >= 0 && lus[i].t >= tDer - FENETRE_DERNIERE_MS; i--) {
+      const l = lus[i];
+      if (estPic(l, k)) continue;
+      if (l.b[k] !== undefined) { sb += l.b[k]; nbB++; }
+      if (l.e && estNombre(l.e[k])) { se += l.e[k]; nbE++; }
+    }
+    const brut = sb / nbB, cor = stats[k].derniere.valeur;
+    // rien de corrigé pour cette mesure (autre carte, pas de calibrage) : pas de variante
+    if (!nbB || Math.abs(brut - cor) < 1e-9 && !nbE) return;
+    out[k] = { brut: { valeur: brut, min, max }, exp: nbE ? se / nbE : null };
+  });
+  return Object.keys(out).length ? out : null;
+}
+
 // ---------- Pas de la moyenne (menu « Pas ») ----------
 // Pas proposés pour une période : pas plus fins que les données reçues, et un nombre de points raisonnable.
 function pasPossibles(periode) {
@@ -3151,8 +3208,50 @@ function ecrireLecture(chart, idx) {
     return;
   }
   cadre.append(el("div", "lg-titre", chart.data.labels[idx]));
-  const liste = el("div", "lg-valeurs");
   let picVu = false;
+  // Station ou modèle expérimental affichés : une ligne par mesure, une colonne par source (capteur, station,
+  // modèle expérimental). En vrac, une dizaine de valeurs s'entassaient et débordaient du cadre.
+  if (affiches.some(d => d.ref || d.exp)) {
+    const sources = [["base", correctionAppliquee() ? "lg.corrige" : "lg.capteur"], ["ref", "lg.station"], ["exp", "lg.exp_court"]]
+      .filter(([s]) => affiches.some(d => (s === "ref" ? d.ref : s === "exp" ? d.exp : !d.ref && !d.exp)));
+    const grille = el("div", "lg-grille");
+    grille.style.setProperty("--n", sources.length);
+    grille.append(el("span", "lg-coin"));
+    sources.forEach(([s, cle]) => {
+      const tete = el("span", "lg-col");
+      tete.append(el("i", "lg-trait " + s), document.createTextNode(trad(cle)));
+      grille.append(tete);
+    });
+    const champs = [];
+    affiches.forEach(d => { if (d.champ && !champs.includes(d.champ)) champs.push(d.champ); });
+    champs.forEach(c => {
+      const nom = el("span", "lg-ligne");
+      const pastille = el("i");
+      pastille.style.background = CHAMPS[c].couleur;
+      nom.append(pastille, el("b", "", nomChamp(c)), el("small", "", CHAMPS[c].unite));
+      grille.append(nom);
+      sources.forEach(([s]) => {
+        const d = affiches.find(x => x.champ === c && (s === "ref" ? x.ref : s === "exp" ? x.exp : !x.ref && !x.exp));
+        const cellule = el("span", "lg-cellule");
+        const v = d ? d.data[idx] : null;
+        if (v == null) cellule.append(el("span", "lg-unite", d ? "—" : ""));
+        else {
+          cellule.append(el("b", "", nb(v, d.decimales)));
+          if (d.pics && d.pics[idx]) { picVu = true; cellule.append(el("em", "lg-niv pic", trad("pic.badge"))); }
+          else {
+            const n = niveau(c, v);
+            if (n) { const badge = el("em", "lg-niv", n.nom); badge.style.color = n.couleur; badge.style.background = n.fond; cellule.append(badge); }
+          }
+        }
+        grille.append(cellule);
+      });
+    });
+    cadre.append(grille);
+    if (picVu) cadre.append(el("p", "lg-pic", trad("pic.lecture")));
+    rehausserLecture(cadre);
+    return;
+  }
+  const liste = el("div", "lg-valeurs");
   affiches.forEach(d => {
     const v = d.data[idx];
     const item = el("div", "lg-val");
@@ -3487,7 +3586,7 @@ function dessinerApercu(chart, nav) {
   const n = chart.__temps.length;
   if (n < 2) return;
   chart.data.datasets.forEach((d, k) => {
-    if (!chart.isDatasetVisible(k) || d.ref) return;   // l'aperçu ne montre que le capteur
+    if (!chart.isDatasetVisible(k) || d.ref || d.exp) return;   // l'aperçu ne montre que le capteur
     let mini = Infinity, maxi = -Infinity;
     d.data.forEach(v => { if (v != null) { if (v < mini) mini = v; if (v > maxi) maxi = v; } });
     if (!Number.isFinite(mini)) return;
@@ -3852,8 +3951,8 @@ let correctionVoulue = lireMemoire("correction-mesures") !== false;
 
 // ---------- correction des mesures ----------
 // Même formule que le script de calibrage (predire) et que la carte (corrigerPM / corrigerCO2) :
-//   PM  : y = a + b·x_sec + c·(h − h0), x_sec = x / (1 + k·aw/(1 − aw)), aw = h/100 (humidité interne du NextPM)
-//   CO2 : y = a + b·x
+//   PM  : y = b·x_sec + a + c·(h − h0), x_sec = x / (1 + k·aw/(1 − aw)), aw = h/100 (humidité interne du NextPM)
+//   CO2 : y = b·x + a
 function coefCorrection(champ, p) {
   if (!correctionVoulue || !calibrage || !calibrage.mesures) return null;
   const m = calibrage.mesures[champ];
@@ -3878,7 +3977,7 @@ const correctionAppliquee = () => !!(correctionVoulue && calibrage && calibrage.
 
 // ---------- Modèle expérimental (calibrage enrichi par les classes de taille du NextPM) ----------
 // Le script de calibrage (calibrage-calcul.mjs, « 8. ») ajuste aussi, à chaque recalcul, un modèle qui tient compte de
-// la taille des particules : y = a + b·x + c·(h − h0) + d·x·(f − f0) + e·(T − T0), f = part des particules < 1 µm
+// la taille des particules : y = b·x + a + c·(h − h0) + d·x·(f − f0) + e·(T − T0), f = part des particules < 1 µm
 // (classes x_n… de la carte, une mesure par minute : chaque mesure prend la part de la plus proche, à 2 min au plus),
 // T = température du NextPM. Interrupteur « Modèle expérimental » : un trait pointillé par mesure montre ce que donnerait
 // ce modèle si on lui faisait confiance. Sur la colocalisation, chaque tranche (jour, ou 4 h au début) est prédite avec
@@ -3900,6 +3999,7 @@ function partFines(p) {
 function donneesBrutes(p) {
   const b = {};
   CHAMPS_PIC.forEach(k => { if (plausible(k, p[k])) b[k] = Number(p[k]); });
+  if (plausible("co2", p.co2)) b.co2 = Number(p.co2);   // CO₂ brut : seulement pour la jauge (repère « brut »)
   return { b, h: nombreOuNaN(p.x_hum_pm), T: nombreOuNaN(p.x_temp_pm), f: partFines(p) };
 }
 // Une mesure sur six porte les classes : les autres prennent la part de fines de la plus proche (2 min au plus).
@@ -4054,15 +4154,29 @@ function majOptionCorrection() {
 // ---------- mesures de la station ----------
 const isoRef = t => new Date(t).toISOString().replace(/\.\d{3}Z$/, "+00:00");
 
+// Délai maximal d'une requête : sans lui, une réponse qui ne venait jamais (réseau, serveur d'AtmoSud) laissait la
+// requête « en cours » pour toujours, et la station n'était plus jamais rechargée jusqu'au rechargement de la page.
+// Une année d'heures demande ~50 s à l'API (35 000 valeurs) : délai plus long au-delà de 30 jours.
+const refDelai = (debut, fin) => (fin - debut > 30 * 86400000 ? 120000 : 30000);
 async function chargerRef(debut, fin, res) {
+  const depart = Math.floor(debut / res) * res - res;
   const params = new URLSearchParams({
     station_id: STATION_REF.id, polluant_id: Object.keys(CODES_REF).join(","), format: "json",
     temporalite: res === 900000 ? "quart-horaire" : "horaire",
-    date_debut: isoRef(Math.floor(debut / res) * res - res), date_fin: isoRef(fin),
+    date_debut: isoRef(depart), date_fin: isoRef(fin),
   });
-  const rep = await fetch(API_REF + "?" + params, { cache: "no-cache" });
-  if (!rep.ok) throw new Error("AtmoSud : HTTP " + rep.status);
-  const json = await rep.json();
+  const arret = typeof AbortController === "function" ? new AbortController() : null;
+  const minuterie = arret ? setTimeout(() => arret.abort(), refDelai(debut, fin)) : 0;
+  let rep, json;
+  try {
+    rep = await fetch(API_REF + "?" + params, { cache: "no-cache", signal: arret ? arret.signal : undefined });
+    if (!rep.ok) throw new Error("AtmoSud : HTTP " + rep.status);
+    json = await rep.json();
+  } catch (e) {
+    throw new Error(e && e.name === "AbortError" ? "AtmoSud : pas de réponse" : (e && e.message) || "AtmoSud");
+  } finally {
+    clearTimeout(minuterie);
+  }
   const series = {};
   let derniere = 0;
   (json.mesures || []).forEach(m => {
@@ -4075,7 +4189,24 @@ async function chargerRef(debut, fin, res) {
     if (t > derniere) derniere = t;
   });
   Object.values(series).forEach(s => s.sort((a, b) => a.t - b.t));
-  return { debut, fin, res, quand: Date.now(), series, derniere };
+  return { debut, fin, res, quand: Date.now(), series, derniere, depart };
+}
+
+// Rafraîchissement : seules les dernières heures sont redemandées et raccordées aux données déjà reçues. Avant, toute
+// la période l'était toutes les 5 minutes (sur un an : ~50 s de requête, pendant laquelle un échec effaçait la station).
+function fusionnerRef(ancien, neuf, debut) {
+  const series = {};
+  let derniere = 0;
+  new Set([...Object.keys(ancien.series), ...Object.keys(neuf.series)]).forEach(champ => {
+    // par instant : une valeur reçue de nouveau remplace l'ancienne (l'API renvoie parfois un peu avant date_debut,
+    // et une valeur « non encore validée » peut avoir changé)
+    const parT = new Map();
+    (ancien.series[champ] || []).forEach(p => { if (p.t >= debut - ancien.res) parT.set(p.t, p); });
+    (neuf.series[champ] || []).forEach(p => parT.set(p.t, p));
+    const s = Array.from(parT.values()).sort((x, y) => x.t - y.t);
+    if (s.length) { series[champ] = s; derniere = Math.max(derniere, s[s.length - 1].t); }
+  });
+  return { debut: Math.max(ancien.debut, debut - ancien.res), fin: neuf.fin, res: neuf.res, quand: neuf.quand, series, derniere, depart: ancien.depart };
 }
 
 // Données de la station pour [debut, fin] : celles en mémoire si elles couvrent la plage et sont fraîches, sinon une
@@ -4087,8 +4218,11 @@ function donneesRef(debut, fin) {
   const frais = d && Date.now() - d.quand < REF_FRAICHEUR_MS;
   if (couvre && frais) return d;
   if (!refEnCours && !(refEchec && Date.now() - refEchec.quand < REF_REESSAI_MS)) {
-    refEnCours = chargerRef(debut, fin, res)
-      .then(r => { refDonnees = r; refEchec = null; })
+    // données qui couvrent déjà la période mais un peu anciennes : on ne redemande que les 2 derniers intervalles
+    // (et ce qui a suivi), raccordés au reste
+    const depuis = couvre && d.derniere ? Math.max(debut, d.derniere - 2 * res) : null;
+    refEnCours = chargerRef(depuis || debut, fin, res)
+      .then(r => { refDonnees = depuis ? fusionnerRef(d, r, debut) : r; refEchec = null; })
       .catch(e => { refEchec = { quand: Date.now(), message: e.message }; })
       .finally(() => {
         refEnCours = null;
@@ -4333,7 +4467,8 @@ function dessiner(idCanvas, serie, champs, animer, refs, exps) {
     });
   });
 
-  // Modèle expérimental : même couleur que la mesure, en pointillés fins (points), sans remplissage
+  // Modèle expérimental : même couleur que la mesure, en trait LARGE et TRANSLUCIDE (un ruban), sans remplissage.
+  // Avant : pointillés fins, trop proches des tirets de la station et des seuils pour être distingués.
   utiles.filter(c => exps && exps[c]).forEach(c => {
     const couleur = CHAMPS[c].couleur;
     jeux.push({
@@ -4343,12 +4478,13 @@ function dessiner(idCanvas, serie, champs, animer, refs, exps) {
       unite: CHAMPS[c].unite,
       decimales: CHAMPS[c].decimales,
       data: exps[c],
-      borderColor: couleur,
+      couleur,
+      borderColor: hexVersRgba(couleur, .38),
       backgroundColor: couleur,
-      borderDash: [2, 4],
       borderCapStyle: "round",
+      borderJoinStyle: "round",
       fill: false,
-      borderWidth: 2,
+      borderWidth: 6,
       tension: 0.25,
       pointRadius: pointIsole,
       pointHoverRadius: 4,
@@ -4548,7 +4684,11 @@ function creerEchelle(champ) {
   const plageTexte = el("span", "plage-texte");
   const bande = el("span", "incert-bande");   // incertitude du capteur autour de la dernière mesure
   const repere = el("span", "repere");
-  echelle.append(plageTexte, plage, bande, repere);
+  // Mesures corrigées actives : le repère noir montre la mesure BRUTE ; deux repères d'une autre forme montrent la
+  // valeur corrigée (losange cobalt) et celle du modèle expérimental (anneau). Voir variantesDerniere().
+  const repCor = el("span", "repere-v cor"), repExp = el("span", "repere-v exp");
+  repCor.hidden = repExp.hidden = true;
+  echelle.append(plageTexte, plage, bande, repere, repCor, repExp);
 
   // Loupe : seconde jauge, agrandie et linéaire, qui n'apparaît que lorsque la mesure, son incertitude et le min/max
   // tiennent dans un petit bout de la jauge (ou en débordent, ex. CO₂ sous 400 ppm). Voir majLoupe().
@@ -4568,10 +4708,12 @@ function creerEchelle(champ) {
   const loupeBande = el("span", "incert-bande");
   const loupeRepere = el("span", "repere");
   const loupeGrad = el("div", "loupe-graduations");
-  loupe.append(loupeTitre, loupePlage, loupeBarre, loupeBande, loupeRepere, loupeGrad);
+  const loupeCor = el("span", "repere-v cor"), loupeExp = el("span", "repere-v exp");
+  loupeCor.hidden = loupeExp.hidden = true;
+  loupe.append(loupeTitre, loupePlage, loupeBarre, loupeBande, loupeRepere, loupeCor, loupeExp, loupeGrad);
   echelle.append(fenetre, lien, loupe);
-  echelle.loupe = { boite: loupe, titre: loupeTitre, barre: loupeBarre, plage: loupePlage, bande: loupeBande, repere: loupeRepere, grad: loupeGrad, fenetre, lien };
-  return { echelle, repere, graduations, plage, plageTexte, bande };
+  echelle.loupe = { boite: loupe, titre: loupeTitre, barre: loupeBarre, plage: loupePlage, bande: loupeBande, repere: loupeRepere, cor: loupeCor, exp: loupeExp, grad: loupeGrad, fenetre, lien };
+  return { echelle, repere, graduations, plage, plageTexte, bande, repCor, repExp };
 }
 
 // Pas « rond » (1, 2, 2,5 ou 5 × 10^k) pour découper une étendue en environ n intervalles.
@@ -4588,11 +4730,12 @@ function pasRond(etendue, n) {
 // Quand la zone utile (min, max, mesure ± incertitude) occupe moins de 30 % de la jauge ou en déborde, une seconde
 // jauge apparaît dessous : linéaire, bornée à cette zone (+ marge, bornes rondes), avec les mêmes couleurs de niveaux
 // et ses propres graduations. Un cadre pointillé et deux traits montrent quelle partie de la jauge est agrandie.
-function majLoupe(carte, s, v, u) {
+function majLoupe(carte, s, v, u, autres) {
   const L = carte.echelleEl.loupe;
   if (!L) return;
   const champ = carte.champ, S = SEUILS[champ], info = CHAMPS[champ];
-  const bas = Math.min(s.min, v - u), haut = Math.max(s.max, v + u);
+  const extra = [autres && autres.cor, autres && autres.exp].filter(estNombre);
+  const bas = Math.min(s.min, v - u, ...extra), haut = Math.max(s.max, v + u, ...extra);
   const plein = S.plafond - S.plancher;
   const etendue = Math.max(haut - bas, plein / 60);   // jamais plus de ~×60 : une loupe trop forte ne montre que du bruit
   let a = bas - etendue * 0.18, b = haut + etendue * 0.18;
@@ -4600,7 +4743,8 @@ function majLoupe(carte, s, v, u) {
   a = Math.max(0, Math.floor(a / pas) * pas);
   b = Math.ceil(b / pas) * pas;
   const pa = positionJauge(champ, a), pb = positionJauge(champ, b);
-  const deborde = v - u < S.plancher || s.min < S.plancher || v + u > S.plafond || s.max > S.plafond;
+  const deborde = v - u < S.plancher || s.min < S.plancher || v + u > S.plafond || s.max > S.plafond
+    || extra.some(x => x < S.plancher || x > S.plafond);
   const utile = deborde || pb - pa < 30;
   L.boite.hidden = !utile;
   L.fenetre.hidden = !utile;
@@ -4623,6 +4767,11 @@ function majLoupe(carte, s, v, u) {
   L.barre.style.background = "linear-gradient(90deg, " + arrets.join(", ") + ")";
 
   L.repere.style.setProperty("--pos", borne(v));
+  [["cor", L.cor], ["exp", L.exp]].forEach(([k, r]) => {
+    const x = autres && autres[k];
+    r.hidden = !estNombre(x);
+    if (estNombre(x)) r.style.setProperty("--pos", borne(x));
+  });
   L.bande.style.setProperty("--a", borne(v - u));
   L.bande.style.setProperty("--b", borne(v + u));
   L.bande.hidden = !(u > 0);
@@ -4662,6 +4811,9 @@ function creerCarte(champ) {
     tete.append(nom, chiffre);
     if (carte.incertEl) tete.append(carte.incertEl);
     tete.append(carte.badgeEl, carte.detailEl);
+    carte.variantesEl = el("span", "reperes-legende");
+    carte.variantesEl.hidden = true;
+    tete.append(carte.variantesEl);
     const jauge = creerEchelle(champ);
     carte.echelleEl = jauge.echelle;
     carte.repereEl = jauge.repere;
@@ -4669,6 +4821,8 @@ function creerCarte(champ) {
     carte.plageEl = jauge.plage;
     carte.plageTexteEl = jauge.plageTexte;
     carte.bandeEl = jauge.bande;
+    carte.repCorEl = jauge.repCor;
+    carte.repExpEl = jauge.repExp;
     carte.racine = el("div", "rangee");
     carte.racine.append(tete, jauge.echelle);
   } else {
@@ -4679,7 +4833,11 @@ function creerCarte(champ) {
 }
 
 // s : statistiques du champ ({ min, max, derniere: { valeur, t } }).
-function majCarte(carte, s, perime) {
+// va : variantes (mesures corrigées actives) { brut: { valeur, min, max }, exp } ou null : voir variantesDerniere().
+// Le chiffre et le niveau restent ceux de la mesure affichée (corrigée) ; sur la jauge, le repère noir, le trait
+// min–max et l'incertitude du capteur portent sur la mesure BRUTE, et deux repères montrent la valeur corrigée et
+// celle du modèle expérimental.
+function majCarte(carte, s, perime, va) {
   const info = CHAMPS[carte.champ];
   const d = s.derniere;
   animerNombre(carte, d.valeur, info.decimales);
@@ -4688,35 +4846,51 @@ function majCarte(carte, s, perime) {
     carte.badgeEl.textContent = niv.nom;
     carte.badgeEl.style.background = niv.fond;
     carte.badgeEl.style.color = niv.couleur;
-    carte.repereEl.style.setProperty("--pos", positionJauge(carte.champ, d.valeur) + "%");
-    const pMin = positionJauge(carte.champ, s.min), pMax = positionJauge(carte.champ, s.max);
-    const valMin = nb(s.min, info.decimales), valMax = nb(s.max, info.decimales);
+    const base = va ? va.brut.valeur : d.valeur;
+    const sj = va ? { min: va.brut.min, max: va.brut.max } : s;
+    carte.repereEl.style.setProperty("--pos", positionJauge(carte.champ, base) + "%");
+    const pMin = positionJauge(carte.champ, sj.min), pMax = positionJauge(carte.champ, sj.max);
+    const valMin = nb(sj.min, info.decimales), valMax = nb(sj.max, info.decimales);
     carte.plageEl.style.setProperty("--min", pMin.toFixed(2) + "%");
     carte.plageEl.style.setProperty("--max", pMax.toFixed(2) + "%");
     carte.plageTexteEl.style.setProperty("--c", ((pMin + pMax) / 2).toFixed(2) + "%");
     carte.plageTexteEl.textContent = trad("carte.plage", { min: valMin, max: valMax });
     carte.echelleEl.setAttribute("aria-label", trad("carte.aria", {
       nom: nomChamp(carte.champ), val: nb(d.valeur, info.decimales), unite: info.unite, niveau: niv.nom.toLowerCase() })
-      + " " + trad("carte.aria_plage", { min: valMin, max: valMax, unite: info.unite }));
+      + " " + trad("carte.aria_plage", { min: valMin, max: valMax, unite: info.unite })
+      + (va ? " " + trad("carte.v_aria", { brut: nb(base, info.decimales), cor: nb(d.valeur, info.decimales), unite: info.unite,
+        exp: estNombre(va.exp) ? trad("carte.v_aria_exp", { v: nb(va.exp, info.decimales) }) : "" }) : ""));
+    // repères « corrigé » et « modèle expérimental », et leur légende sous le chiffre
+    carte.repCorEl.hidden = !va;
+    carte.repExpEl.hidden = !(va && estNombre(va.exp));
+    if (va) carte.repCorEl.style.setProperty("--pos", positionJauge(carte.champ, d.valeur) + "%");
+    if (va && estNombre(va.exp)) carte.repExpEl.style.setProperty("--pos", positionJauge(carte.champ, va.exp) + "%");
+    carte.variantesEl.hidden = !va;
+    carte.variantesEl.replaceChildren();
+    if (va) {
+      const item = (classe, cle, v) => { const x = el("span", "rl " + classe); x.append(el("i"), trad(cle) + " ", el("b", "", nb(v, info.decimales))); return x; };
+      carte.variantesEl.append(item("brut", "carte.v_brut", base), item("cor", "carte.v_corrige", d.valeur));
+      if (estNombre(va.exp)) carte.variantesEl.append(item("exp", "carte.v_exp", va.exp));
+    }
     SEUILS[carte.champ].limites.forEach((limite, i) => { carte.graduationsEls[i].textContent = nb(limite); });
     const inc = INCERTITUDES[carte.champ];
     if (inc && carte.incertEl) {
-      const u = incertitude(carte.champ, d.valeur);
+      const u = incertitude(carte.champ, base);
       carte.incertEl.textContent = trad("carte.incert", { u: nb(u, info.decimales), unite: info.unite });
       carte.incertEl.title = trad("carte.incert_titre." + inc.cle);
-      carte.bandeEl.style.setProperty("--a", positionJauge(carte.champ, d.valeur - u).toFixed(2) + "%");
-      carte.bandeEl.style.setProperty("--b", positionJauge(carte.champ, d.valeur + u).toFixed(2) + "%");
+      carte.bandeEl.style.setProperty("--a", positionJauge(carte.champ, base - u).toFixed(2) + "%");
+      carte.bandeEl.style.setProperty("--b", positionJauge(carte.champ, base + u).toFixed(2) + "%");
       carte.bandeEl.title = carte.incertEl.title;
       carte.echelleEl.setAttribute("aria-label", carte.echelleEl.getAttribute("aria-label") + " " + carte.incertEl.textContent + ".");
     }
-    majLoupe(carte, s, d.valeur, inc ? incertitude(carte.champ, d.valeur) : 0);
+    majLoupe(carte, sj, base, inc ? incertitude(carte.champ, base) : 0, va ? { cor: d.valeur, exp: va.exp } : null);
   }
   carte.nomEl.textContent = nomChamp(carte.champ);
   carte.detailEl.textContent = perime ? trad("carte.derniere", { depuis: depuis(Date.now() - d.t) }) : detailChamp(carte.champ);
 }
 
 // Blocs « dernière mesure ». Renvoie l'heure de la mesure la plus récente.
-function afficherDerniere(stats, pasMs) {
+function afficherDerniere(stats, pasMs, variantes) {
   const rangees = document.getElementById("rangees");
   const autres = document.getElementById("autres");
   let plusRecent = 0;
@@ -4734,7 +4908,7 @@ function afficherDerniere(stats, pasMs) {
       (SEUILS[c] ? rangees : autres).append(cartes[c].racine);
       void cartes[c].racine.offsetWidth;   // le repère part de 0 puis glisse jusqu'à sa place
     }
-    majCarte(cartes[c], s, plusRecent - s.derniere.t > perime);
+    majCarte(cartes[c], s, plusRecent - s.derniere.t > perime, variantes && variantes[c]);
   });
 
   document.getElementById("note-derniere").textContent = texteNote(plusRecent);
@@ -5105,7 +5279,15 @@ function afficherTout() {
 
   document.getElementById("squelette").hidden = true;
   finChargement();
-  const plusRecent = afficherDerniere(stats, pasRef);
+  // Mesures corrigées : jauges avec la mesure brute, la valeur corrigée et celle du modèle expérimental
+  if (correctionAppliquee() && experimentalDisponible() && (cache.expLus !== lus || cache.expCal !== calibrage)) {
+    predireExperimental(lus); cache.expLus = lus; cache.expCal = calibrage;
+  }
+  if (cache.varLus !== lus || cache.varStats !== stats || cache.varCor !== correctionAppliquee() || cache.varCal !== calibrage) {
+    cache.variantes = variantesDerniere(lus, stats);
+    cache.varLus = lus; cache.varStats = stats; cache.varCor = correctionAppliquee(); cache.varCal = calibrage;
+  }
+  const plusRecent = afficherDerniere(stats, pasRef, cache.variantes);
   tDerniere = plusRecent;
   pasAffiche = pasRef;
   majStatut(plusRecent, pasRef);
@@ -7802,8 +7984,7 @@ function revoirIntro() {
 // Elle reste affichée tant qu'un de ses panneaux (durée personnalisée, export) est ouvert.
 function initBarreMobile() {
   const barre = document.getElementById("mesures");
-  if (!barre || !window.matchMedia) return;
-  const etroit = window.matchMedia("(max-width: 599px)");
+  if (!barre) return;
   const panneaux = [document.getElementById("perso"), document.getElementById("export")].filter(Boolean);
   let yAvant = window.scrollY, rangee = false;
   const ranger = r => { if (r !== rangee) { rangee = r; barre.classList.toggle("barre-rangee", r); } };
@@ -7820,12 +8001,7 @@ function initBarreMobile() {
     barre.before(repere);
     new IntersectionObserver(([e]) => { colle = !e.isIntersecting && e.boundingClientRect.top < 8; }, { rootMargin: "-8px 0px 0px 0px" }).observe(repere);
   }
-  // etroit.matches relu à chaque événement de défilement pouvait forcer un recalcul des styles : gardé en mémoire
-  let estEtroit = etroit.matches;
-  const majEtroit = () => { estEtroit = etroit.matches; };
-  if (etroit.addEventListener) etroit.addEventListener("change", majEtroit); else if (etroit.addListener) etroit.addListener(majEtroit);
   window.addEventListener("scroll", () => {
-    if (!estEtroit) { if (rangee) ranger(false); return; }   // ordinateur, tablette : jamais rangée, rien à calculer
     const y = window.scrollY, dy = y - yAvant;
     if (Math.abs(dy) < 8) return;          // petits tremblements du doigt : ignorés
     yAvant = y;
@@ -7834,8 +8010,9 @@ function initBarreMobile() {
     ranger(dy > 0 && colle && !ouvert && y > 40);
   }, { passive: true });
   const montrer = () => ranger(false);
-  if (etroit.addEventListener) etroit.addEventListener("change", montrer);
   barre.addEventListener("focusin", montrer);   // navigation au clavier : la barre revient
+  // souris : la barre revient quand le pointeur s'approche du haut de la fenêtre
+  window.addEventListener("mousemove", e => { if (rangee && e.clientY < 48) montrer(); }, { passive: true });
 }
 
 function initControles() {
@@ -7977,7 +8154,7 @@ function demarrer() {
 // js/recap.js et js/recap.css ne sont chargés qu'au premier clic sur un bouton [data-recap] (ou à l'arrivée sur la page
 // avec #recap / #recap-semaine dans l'adresse) : la page principale ne s'alourdit pas. Survol ou toucher du bouton :
 // préchargement, pour que la story s'ouvre sans attendre.
-const VERSION_RECAP = "20261203g";
+const VERSION_RECAP = "20261203h";
 let promesseRecap = null;
 function chargerRecap() {
   if (!promesseRecap) {
@@ -8010,7 +8187,7 @@ function initRecap() {
   const ecrire = () => {
     const annee = new Date().getFullYear();
     document.querySelectorAll("[data-recap-texte]").forEach(e => {
-      e.textContent = e.closest(".bouton-recap") ? trad("recap.nom") + " " + annee : trad("recap.bouton", { annee });
+      e.textContent = trad("recap.bouton", { annee });
     });
   };
   ecrire();

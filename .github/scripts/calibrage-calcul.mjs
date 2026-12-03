@@ -6,9 +6,9 @@
 //     (au moins MINUTES_MIN minutes différentes couvertes), puis moyennes HORAIRES (au moins 3 quarts d'heure appariés
 //     sur 4). L'heure lisse le bruit de comptage des deux appareils, comme dans les protocoles de colocalisation.
 //  2. Trois modèles candidats pour chaque taille de particules (y = station, x = capteur, h = humidité interne du NextPM) :
-//       - lineaire      : y = a + b·x
-//       - lineaire_hr   : y = a + b·x + c·(h − h0)                (régression multiple, type correction EPA)
-//       - hygroscopique : y = a + b·x / (1 + k·aw/(1 − aw)), aw = h/100   (grossissement des particules humides,
+//       - lineaire      : y = b·x + a
+//       - lineaire_hr   : y = b·x + a + c·(h − h0)                (régression multiple, type correction EPA)
+//       - hygroscopique : y = b·x / (1 + k·aw/(1 − aw)) + a, aw = h/100   (grossissement des particules humides,
 //                         loi de κ-Köhler ; k est cherché sur une grille)
 //     CO2 : décalage seul, y = x + a. La gamme extérieure (≈ 420-550 ppm) est trop étroite pour estimer une pente
 //     qu'on appliquerait ensuite à 1500 ppm en intérieur.
@@ -28,7 +28,7 @@
 //  7. Indicateurs : R², RMSE, biais, droite orthogonale corrigé/station et incertitude élargie relative au seuil
 //     (formule du guide européen d'équivalence GDE, reprise par la CEN/TS 17660), avant et après correction.
 //  8. MODÈLE EXPÉRIMENTAL « enrichi » (PM), calculé à chaque recalcul sur les heures où la carte envoyait les classes de
-//     taille du NextPM : y = a + b·x + c·(h − h0) + d·x·(f − f0) + e·(T − T0), f = part des particules de moins de 1 µm
+//     taille du NextPM : y = b·x + a + c·(h − h0) + d·x·(f − f0) + e·(T − T0), f = part des particules de moins de 1 µm
 //     (en nombre), T = température interne du NextPM. Le terme x·f traduit l'erreur d'un capteur optique qui dépend de
 //     la taille des particules (fumée fine, poussière grosse). Publié pour être VU sur le site (trait « expérimental »)
 //     avec, pour chaque tranche de validation (jour, ou 4 h au début), les coefficients ajustés SANS cette tranche : la
@@ -224,7 +224,7 @@ export function indicateurs(p, r, seuil) {
     sst += (r[i] - mr) ** 2;
     spp += (p[i] - mp) ** 2; srr += (r[i] - mr) ** 2; spr += (p[i] - mp) * (r[i] - mr);
   }
-  // droite orthogonale p = a + b·r (régression de Deming à variances égales, comme le guide GDE)
+  // droite orthogonale p = b·r + a (régression de Deming à variances égales, comme le guide GDE)
   const b = spr !== 0 ? (spp - srr + Math.sqrt((spp - srr) ** 2 + 4 * spr * spr)) / (2 * spr) : NaN;
   const a = mp - b * mr;
   let incertitude = null;
