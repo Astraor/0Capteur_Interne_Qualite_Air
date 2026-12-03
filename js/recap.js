@@ -1738,6 +1738,34 @@
     if (etat.lancer) etat.lancer.focus({ preventScroll: true });
   }
 
+  // ---------- Ordinateur : écrans en deux colonnes ----------
+  // Sur grand écran en paysage, le texte reste à gauche et le visuel (graphique, classement, tuiles…) passe à droite.
+  // Chaque colonne est un conteneur : les tailles en cqw / cqh s'y calent, comme sur téléphone dans le cadre vertical.
+  // L'ordre d'origine est mémorisé (data-ordre) pour revenir à une seule colonne si la fenêtre redevient étroite.
+  const MQ_PAYSAGE = "(min-width: 900px) and (min-aspect-ratio: 7 / 5)";
+  const CLASSES_TEXTE = /(?:^|\s)rc-(?:sur|titre|geant|chiffre|unite|sous|note|bulle-info|actions|message)(?:\s|$)/;
+  function colonnes(el, actif) {
+    const corps = el.querySelector(":scope > .rc-corps");
+    if (!corps || corps.querySelector(":scope > .rc-moitie")) return;
+    if (actif && !corps.classList.contains("rc-deux")) {
+      const gauche = h("div", "rc-col rc-col-t"), droite = h("div", "rc-col rc-col-v");
+      Array.from(corps.children).forEach((c, i) => {
+        c.dataset.ordre = i;
+        (CLASSES_TEXTE.test(c.getAttribute("class") || "") ? gauche : droite).append(c);
+      });
+      corps.append(gauche, droite);
+      corps.classList.add("rc-deux");
+      if (!droite.children.length) corps.classList.add("rc-seul");
+    } else if (!actif && corps.classList.contains("rc-deux")) {
+      const tous = Array.from(corps.querySelectorAll(":scope > .rc-col > *")).sort((a, b) => a.dataset.ordre - b.dataset.ordre);
+      corps.replaceChildren(...tous);
+      corps.classList.remove("rc-deux", "rc-seul");
+    }
+  }
+  function colonnesTout(actif) {
+    etat.ecrans.forEach(e => colonnes(e.el, actif));
+  }
+
   // ---------- Story ----------
   function demarrerStory(evt) {
     const S = etat.donnees && etat.donnees.stats;
@@ -1748,6 +1776,7 @@
       try { if (def.si(S)) etat.ecrans.push(def.faire(S)); } catch (err) { console.warn("[Récap'air] écran ignoré", err); }
     });
     etat.ecrans.forEach(e => etat.scene.append(e.el));
+    colonnesTout(window.matchMedia(MQ_PAYSAGE).matches);
     etat.barres.replaceChildren();
     etat.ecrans.forEach(() => { const seg = h("span"); seg.append(h("i")); etat.barres.append(seg); });
     etat.enLecture = true;
@@ -2022,6 +2051,12 @@
     ecouter(etat.racine, "wheel", e => { if (e.cancelable) e.preventDefault(); }, { passive: false });
     ecouter(document, "visibilitychange", appliquerPause);
     ecouter(window, "popstate", () => { if (etat.ouvert && !(history.state && history.state.recap)) { etat.historique = false; fermerRecap(); } });
+    const paysage = window.matchMedia(MQ_PAYSAGE);
+    ecouter(paysage, "change", () => {
+      colonnesTout(paysage.matches);
+      const e = etat.ecrans[etat.i];
+      ajuster(e ? e.el : etat.accueil);
+    });
     let minuterie = 0;
     ecouter(window, "resize", () => {
       clearTimeout(minuterie);

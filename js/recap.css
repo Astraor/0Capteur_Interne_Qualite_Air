@@ -567,3 +567,50 @@ html.rc-cache body > :not(.rc) { visibility: hidden; }   /* rien à repeindre de
 
 /* ---------- Animations réduites (bouton du pied de page) : tout est affiché directement ---------- */
 html.mouvement-reduit .rc *, html.mouvement-reduit .rc *::before, html.mouvement-reduit .rc *::after { animation: none !important; }
+
+/* =====================================================================================================================
+   Ordinateur (grand écran en paysage) : cadre 16:9, écrans en deux colonnes — texte à gauche, visuel à droite.
+   js : colonnes() range les éléments dans .rc-col-t / .rc-col-v ; chaque colonne est un conteneur (cqw / cqh).
+   ===================================================================================================================== */
+@media (min-width: 900px) and (min-aspect-ratio: 7 / 5) {
+  .rc::before { display: block; }
+  .rc-cadre {
+    width: min(calc(100vw - 200px), calc(min(100vh - 48px, 860px) * 16 / 9)); height: auto; aspect-ratio: 16 / 9;
+    border-radius: 22px; box-shadow: 0 40px 120px -30px rgba(0, 0, 0, .85), 0 0 0 1px rgba(255, 255, 255, .07);
+  }
+  @supports (height: 100dvh) { .rc-cadre { height: auto; } }
+  .rc-ecran { padding: calc(env(safe-area-inset-top, 0px) + 54px) 5cqw 78px; }
+  .rc-progression { left: 24px; right: 24px; }
+  .rc-tete { left: 24px; right: 16px; }
+  .rc-corps.rc-deux {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); gap: 4cqw; align-items: stretch;
+    width: 100%; height: 100%;
+  }
+  .rc-col { container-type: size; min-width: 0; min-height: 0; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; }
+  .rc-col-v { align-items: stretch; }
+  /* accueil : une colonne, à gauche ; les bandes colorées occupent le reste du cadre */
+  .rc-accueil { padding-top: 64px; }
+  .rc-accueil .rc-corps { width: 39cqw; height: 100%; margin: 0; container-type: size; justify-content: center; }
+  /* accueil sur écran peu haut : logo et boutons plus compacts pour tenir sous l'en-tête */
+  @container (max-height: 520px) {
+    .rc-accueil .rc-led { width: 104px; margin-bottom: 1.2cqh; }
+    .rc-accueil .rc-puce { min-height: 36px; padding: 6px 12px; }
+    .rc-accueil .rc-choix { margin: 1.4cqh 0 1.4cqh; }
+    .rc-accueil .rc-lancer { min-height: 50px; padding: 10px 18px; }
+  }
+  /* jours : les deux moitiés côte à côte, chacune dans son propre conteneur */
+  .rc-corps.rc-plein { flex-direction: row; }
+  .rc-moitie, .rc-moitie.bas, .rc-moitie:only-child { container-type: size; min-width: 0; padding: 54px 5cqw 80px; }
+  .rc-accueil .rc-led { width: min(44cqw, 170px); }
+  /* visuels : la colonne de droite leur est réservée, ils peuvent donc occuper toute sa hauteur */
+  .rc-col-v .rc-nuage { width: min(88cqw, 68cqh); margin: 6cqh auto 7cqh; }
+  .rc-col-v .rc-barres, .rc-col-v .rc-duel { height: 50cqh; margin-top: 3cqh; margin-bottom: 4cqh; }
+  .rc-col-v .rc-barres-mois { height: 54cqh; }
+  .rc-col-v .rc-courbe { max-height: 34cqh; }
+  .rc-col-v .rc-cadran { width: min(90cqw, 78cqh); }
+  .rc-col-v .rc-codes { gap: 3cqh; }
+  .rc-col-v .rc-code { height: 8cqh; }
+  .rc-col-v .rc-classement { gap: 1.8cqh; }
+  .rc-col-v .rc-cl { padding-top: 1.7cqh; padding-bottom: 2.4cqh; }
+  .rc-col-v .rc-gaufre { margin-top: 0; }
+}
