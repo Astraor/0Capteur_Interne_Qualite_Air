@@ -4,6 +4,8 @@
 # recalculé à chaque publication, TOUTES LES HEURES pendant une colocalisation (correction progressive : elle se précise
 # à chaque heure de mesures communes) et chaque nuit sinon. Hors colocalisation, le passage horaire s'arrête à la
 # première étape (rien n'est republié). Lu par le site et, via le relais, par la carte. Voir .github/scripts/calibrer.mjs.
+# Le même script écrit comparaison.json (tous les modèles de correction comparés sur la colocalisation), lu par le
+# Récap'air « Longchamp » du site.
 #
 # À faire UNE fois dans GitHub : Settings > Pages > Build and deployment > Source = « GitHub Actions ».
 #

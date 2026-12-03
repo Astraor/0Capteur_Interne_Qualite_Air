@@ -12,7 +12,11 @@
 // 4. Calcul : voir calibrage-calcul.mjs (appariement, modèles, régression robuste, validation croisée par jour).
 // 5. Échec (réseau, API) : on republie le calibrage déjà en ligne, pour ne jamais perdre une correction valable ;
 //    sinon un fichier « indisponible ». Le script ne fait jamais échouer la publication du site.
+// 6. comparaison.json, à côté de calibration.json : tous les modèles de correction comparés sur la colocalisation
+//    (Récap'air « Longchamp » du site, voir comparerModeles). Calculé à part : une erreur ici ne touche jamais au
+//    calibrage. Échec du calcul : la comparaison déjà en ligne est republiée.
 import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import * as C from "./calibrage-calcul.mjs";
 
 const SORTIE = process.argv[2] || "calibration.json";
@@ -139,7 +143,7 @@ async function calculer() {
   for (const champ of [...C.CHAMPS_PM, "co2"]) mesures[champ] = C.calibrerGrandeur(champ, heures[champ]);
   const toutesHeures = Object.values(heures).flatMap(h => h.t);
   const date = iso(maintenant);
-  return {
+  const resultat = {
     format: 1,
     calcule_le: date,
     station: { id: cfg.station, nom: cfg.nom_station || cfg.station, source: "AtmoSud", licence: "ODbL" },
@@ -161,6 +165,9 @@ async function calculer() {
     mesures,
     carte: C.blocCarte(mesures, date.slice(0, 10)),
   };
+  // heures appariées, gardées pour la comparaison des modèles (non écrites dans calibration.json)
+  Object.defineProperty(resultat, "_heures", { value: heures, enumerable: false });
+  return resultat;
 }
 
 function urlPubliee() {
@@ -192,3 +199,43 @@ try {
 }
 writeFileSync(SORTIE, JSON.stringify(resultat, null, 1) + "\n");
 console.log("Écrit : " + SORTIE);
+
+// ---------- Comparaison des modèles (Récap'air « Longchamp ») ----------
+const SORTIE_COMPARAISON = join(dirname(SORTIE), "comparaison.json");
+try {
+  let comp = null;
+  if (resultat._heures) {
+    comp = {
+      format: 1,
+      calcule_le: resultat.calcule_le,
+      station: resultat.station,
+      capteur: resultat.capteur,
+      colocation: resultat.colocation,
+      mesures: {},
+    };
+    for (const champ of [...C.CHAMPS_PM, "co2"]) {
+      const c = C.comparerModeles(champ, resultat._heures[champ], resultat.mesures[champ]);
+      if (!c) continue;
+      comp.mesures[champ] = c;
+      const liste = Object.entries(c.modeles).map(([m, x]) => `${m} ${x.rmse}`).join(", ");
+      console.log(`Comparaison ${champ} (${c.heures} h, validation par ${c.validation}) : erreur ${liste}`
+        + (c.enrichi ? ` ; enrichi ${c.enrichi.enrichi.rmse} contre ${c.enrichi.base} ${c.enrichi.simple.rmse} sur ${c.enrichi.heures} h` : ""));
+    }
+  } else {
+    // calibrage non recalculé : la comparaison déjà en ligne est republiée telle quelle
+    const url = urlPubliee();
+    if (url) {
+      try {
+        comp = await lireJson(url.replace(/calibration\.json$/, "comparaison.json"), 2);
+        if (!comp || comp.format !== 1) comp = null;
+        else console.log("Comparaison déjà en ligne republiée telle quelle.");
+      } catch (e) { comp = null; }
+    }
+  }
+  if (comp) {
+    writeFileSync(SORTIE_COMPARAISON, JSON.stringify(comp) + "\n");
+    console.log("Écrit : " + SORTIE_COMPARAISON);
+  } else console.log("Comparaison des modèles : rien à publier.");
+} catch (e) {
+  console.log("::warning::Comparaison des modèles non publiée : " + e.message);
+}

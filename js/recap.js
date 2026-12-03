@@ -12,6 +12,12 @@
    le polluant le plus dégradé décide. Année : un indice par JOUR (moyennes journalières, comme l'indice officiel) ;
    semaine : un indice par HEURE (7 jours seulement), avec les mêmes seuils.
 
+   Période « station » (puce au nom de la station, ex. Longchamp) : le capteur installé à côté de la station officielle
+   AtmoSud (colocalisation). Données : comparaison.json, calculé par le workflow de publication en même temps que le
+   calibrage (.github/scripts/calibrage-calcul.mjs, comparerModeles) : moyennes horaires appariées station / capteur
+   brut et prédictions VALIDÉES de chaque modèle de correction (chaque jour prédit par un modèle qui ne l'a jamais vu).
+   Aucune requête au relais pour cette période.
+
    Lecture : barres de progression, avance automatique, toucher à droite / à gauche, glisser, appui long = pause, boutons
    ‹ ❚❚ › en bas, flèches et Échap au clavier. Bouton « Animations : réduites » du site respecté (simples fondus).
    Dernier écran : résumé, image à partager (PNG 1080 x 1920 dessinée ici), revoir, autre période.
@@ -52,9 +58,11 @@
   const heureTexte = hh => t("h", { h: hh });
   const pct = v => t("pct", { v: nb(v, 0) });
   const ug = v => nb(v, 1) + "\u00a0µg/m³";
-  const dateCourte = ts => I18N.date(ts, { weekday: "short", day: "numeric", month: "short" });
-  const dateLongue = ts => I18N.date(ts, { weekday: "long", day: "numeric", month: "long" });
-  const dateSimple = ts => I18N.date(ts, { day: "numeric", month: "long" });
+  // français : « 1er décembre », pas « 1 décembre »
+  const premier = (ts, txt) => (I18N.langue() === "fr" && new Date(ts).getDate() === 1 ? txt.replace(/(^|\s)1(?=\s)/, (m, avant) => avant + "1er") : txt);
+  const dateCourte = ts => premier(ts, I18N.date(ts, { weekday: "short", day: "numeric", month: "short" }));
+  const dateLongue = ts => premier(ts, I18N.date(ts, { weekday: "long", day: "numeric", month: "long" }));
+  const dateSimple = ts => premier(ts, I18N.date(ts, { day: "numeric", month: "long" }));
   const heureMinute = ts => I18N.date(ts, { hour: "2-digit", minute: "2-digit" });
   const nomMois = (an, m, forme) => I18N.date(new Date(an, m, 1).getTime(), { month: forme || "long" });
   const nomJourSemaine = (k, forme) => I18N.date(new Date(2024, 0, 1 + k).getTime(), { weekday: forme || "long" });   // 1er janv. 2024 : un lundi
@@ -144,10 +152,16 @@
     // en janvier et février, l'année qui vient de finir reste proposée
     if (maintenant.getMonth() <= 1) liste.push({ type: "annee", annee: an - 1, cle: "annee-" + (an - 1) });
     liste.push({ type: "semaine", cle: "semaine" });
+    liste.push({ type: "station", cle: "station" });   // colocalisation à côté de la station officielle
     return liste;
   }
-  const libellePeriode = p => (p.type === "annee" ? t("choix.annee", { annee: p.annee }) : t("choix.semaine"));
-  const etiquettePeriode = p => (p.type === "annee" ? String(p.annee) : t("periode.semaine"));
+  // Nom court de la station de référence (« Marseille-Longchamp » -> « Longchamp »), lu dans la page (STATION_REF)
+  function nomStationCourt(nom) {
+    const complet = nom || (typeof STATION_REF !== "undefined" && STATION_REF && STATION_REF.nom) || "Longchamp";
+    return String(complet).split("-").pop().trim();
+  }
+  const libellePeriode = p => (p.type === "annee" ? t("choix.annee", { annee: p.annee }) : p.type === "station" ? nomStationCourt() : t("choix.semaine"));
+  const etiquettePeriode = p => (p.type === "annee" ? String(p.annee) : p.type === "station" ? nomStationCourt() : t("periode.semaine"));
 
   // ---------- Chargement des mesures ----------
   // Le relais accepte 60 requêtes par minute et par adresse IP, pour TOUT le site (sur eduroam, des centaines d'appareils
@@ -180,7 +194,8 @@
     if (connu && Date.now() - connu.quand < MEMOIRE_MS) { connu.progres = progres; return connu.promesse; }
     const entree = { quand: Date.now(), progres };
     const suivre = (texte, part) => entree.progres(texte, part);   // l'avancement va au dernier qui a demandé cette période
-    entree.promesse = (periode.type === "annee" ? chargerAnnee(periode, suivre, continuer) : chargerSemaine(suivre, continuer))
+    entree.promesse = (periode.type === "annee" ? chargerAnnee(periode, suivre, continuer)
+      : periode.type === "station" ? chargerStation(suivre, continuer) : chargerSemaine(suivre, continuer))
       .then(d => Object.assign(d, { periode, stats: calculer(Object.assign(d, { periode })) }));
     memoire.set(periode.cle, entree);
     entree.promesse.catch(() => { if (memoire.get(periode.cle) === entree) memoire.delete(periode.cle); });
@@ -220,9 +235,31 @@
     marquerPics(tous, null);
     return { lus: tous.filter(l => l.t >= debut), avant: tous.filter(l => l.t < debut), debut, fin: maintenant };
   }
+  // Station : un seul petit fichier publié avec le site (aucune requête au relais). Absent : pas encore de comparaison.
+  async function chargerStation(progres, continuer) {
+    progres(t("acc.chargement_station"), 0.35);
+    let rep;
+    for (let essai = 0; ; essai++) {
+      if (!continuer()) throw erreurRecap("annule");
+      try {
+        rep = await Promise.race([fetch("comparaison.json", { cache: "no-cache" }), attendre(DELAI_REQUETE_MS).then(() => { throw erreurRecap("delai"); })]);
+        break;
+      } catch (e) {
+        if (essai >= 1) throw e && e.type ? e : erreurRecap("reseau", e);
+        await attendre(1500);
+      }
+    }
+    if (rep.status === 404) return { comparaison: null };
+    if (!rep.ok) throw erreurRecap("reseau");
+    const comparaison = await rep.json();
+    progres(t("acc.calcul"), 1);
+    await attendre(30);
+    return { comparaison };
+  }
 
   // ---------- Calcul du récap ----------
   function calculer(d) {
+    if (d.periode && d.periode.type === "station") return calculerStation(d);
     const { lus, debut, fin, periode } = d;
     const annee = periode.type === "annee";
     if (!lus || !lus.length) return null;
@@ -398,6 +435,86 @@
       annee, periode, debut, fin, heures, jours, couverture, repartition, pctBonH,
       jourMeilleur, jourPire, champJour, pic, co2, horloge, jourSemaine, mois, compare, confort, aura,
       moyennePm: moyPm, champPm: champPic,
+    };
+  }
+
+  // ---------- Calcul du récap « station » ----------
+  // Grandeur principale : PM2.5 (sinon PM10, PM1). « Corrigé » = le modèle que le site applique (calibrage retenu),
+  // sinon le meilleur du tournoi. Toutes les valeurs « corrigées » sont des prédictions validées (jour jamais vu).
+  const uniteDe = k => (k === "co2" ? "ppm" : "µg/m³");
+  const decDe = k => (k === "co2" ? 0 : 1);
+  const nomModele = id => t("st.m." + id);
+  function calculerStation(d) {
+    const C = d.comparaison;
+    if (!C || C.format !== 1 || !C.mesures) return null;
+    const champ = ["pm25", "pm10", "pm1"].find(k => C.mesures[k] && C.mesures[k].serie && C.mesures[k].modeles);
+    if (!champ) return null;
+    const M = C.mesures[champ], ser = M.serie;
+    const t0 = Date.parse(ser.t0), n = ser.y ? ser.y.length : 0;
+    if (!n || !Number.isFinite(t0) || ser.x.length !== n || ser.t.length !== n) return null;
+    const T = ser.t.map(k => t0 + k * H);
+    const brut = M.modeles.brut && Object.assign({ id: "brut" }, M.modeles.brut);
+    const candidats = Object.keys(M.modeles)
+      .filter(id => id !== "brut" && M.modeles[id] && Number.isFinite(M.modeles[id].rmse) && Array.isArray(M.modeles[id].pred) && M.modeles[id].pred.length === n)
+      .map(id => Object.assign({ id }, M.modeles[id]))
+      .sort((x, y) => x.rmse - y.rmse);
+    if (!brut || !candidats.length) return null;
+    const meilleur = candidats[0];
+    const retenu = (M.retenu && candidats.find(m => m.id === M.retenu)) || null;
+    const corr = retenu || meilleur;
+    const moyY = moyenne(ser.y), moyX = moyenne(ser.x);
+
+    // Indice ATMO heure par heure (même seuils que la page), station / brut / corrigé
+    const niv = v => indiceNiveau(champ, v);
+    const nY = ser.y.map(niv), nX = ser.x.map(niv), nC = corr.pred.map(niv);
+    let okX = 0, okC = 0, hautX = 0;
+    for (let i = 0; i < n; i++) { if (nX[i] === nY[i]) okX++; if (nC[i] === nY[i]) okC++; if (nX[i] > nY[i]) hautX++; }
+
+    // Effet de l'humidité (mesurée dans le capteur de particules) : capteur brut / station par tranche d'humidité
+    let humidite = null;
+    if (Array.isArray(ser.h) && ser.h.length === n) {
+      const bandes = [[0, 50], [50, 65], [65, 80], [80, 101]].map(([de, a]) => ({ de, a, sx: 0, sy: 0, n: 0 }));
+      ser.h.forEach((hh, i) => {
+        if (hh === null || hh === undefined) return;
+        const B = bandes.find(x => hh >= x.de && hh < x.a);
+        if (B) { B.sx += ser.x[i]; B.sy += ser.y[i]; B.n++; }
+      });
+      const ok = bandes.filter(B => B.n >= 4 && B.sy > 0).map(B => Object.assign(B, { r: B.sx / B.sy }));
+      if (ok.length >= 2 && ok[ok.length - 1].r >= ok[0].r * 1.1) humidite = { bandes: ok, sec: ok[0], humide: ok[ok.length - 1] };
+    }
+
+    // Plus forte heure de la station
+    let iPic = 0;
+    ser.y.forEach((v, i) => { if (v > ser.y[iPic]) iPic = i; });
+
+    // Les autres grandeurs : erreur brute -> erreur corrigée
+    const autres = ["pm1", "pm25", "pm10", "co2"].filter(k => k !== champ && C.mesures[k] && C.mesures[k].modeles).map(k => {
+      const m = C.mesures[k], b = m.modeles.brut;
+      const ids = Object.keys(m.modeles).filter(id => id !== "brut" && m.modeles[id] && Number.isFinite(m.modeles[id].rmse));
+      if (!b || !Number.isFinite(b.rmse) || !ids.length) return null;
+      const id = m.retenu && m.modeles[m.retenu] ? m.retenu : ids.sort((x, y) => m.modeles[x].rmse - m.modeles[y].rmse)[0];
+      const c = m.modeles[id];
+      return { k, id, brut: b.rmse, corr: c.rmse, biais: b.biais, gain: b.rmse > 0 ? (1 - c.rmse / b.rmse) * 100 : 0 };
+    }).filter(Boolean);
+
+    // Colocalisation : dates (fin absente ou à venir : en cours)
+    const per = (C.colocation && Array.isArray(C.colocation.periodes)) ? C.colocation.periodes : [];
+    const debut = per.length && Number.isFinite(Date.parse(per[0].debut)) ? Date.parse(per[0].debut) : T[0];
+    const finTexte = per.length ? per[per.length - 1].fin : null;
+    const fin = finTexte && Number.isFinite(Date.parse(finTexte)) ? Date.parse(finTexte) : null;
+    const E = M.enrichi && M.enrichi.enrichi && M.enrichi.simple && M.enrichi.brut ? M.enrichi : null;
+    return {
+      station: true, periode: d.periode, champ, unite: uniteDe(champ),
+      nom: (C.station && C.station.nom) || nomStationCourt(), court: nomStationCourt(C.station && C.station.nom),
+      heures: n, jours: M.jours || new Set(T.map(minuit)).size, T, ser, brut, candidats, meilleur, retenu, corr,
+      poids: M.poids, validation: M.validation, moyY, moyX,
+      surplus: moyY > 0 ? (moyX / moyY - 1) * 100 : null,
+      gain: brut.rmse > 0 ? (1 - corr.rmse / brut.rmse) * 100 : 0,
+      accord: { brut: okX / n * 100, corr: okC / n * 100, haut: hautX / n * 100, nY, nX, nC },
+      humidite, pic: { t: T[iPic], y: ser.y[iPic], x: ser.x[iPic], c: corr.pred[iPic] },
+      enrichi: E,
+      apprentissage: (M.apprentissage || []).filter(x => Number.isFinite(x.rmse_brut) && Number.isFinite(x.rmse_modele) && x.rmse_brut > 0),
+      autres, debut, fin, enCours: !fin || fin > Date.now(),
     };
   }
 
@@ -813,8 +930,399 @@
     },
   ];
 
+  // =====================================================================================================================
+  // ÉCRANS DE LA PÉRIODE « STATION » : le capteur face à la station officielle, puis les modèles de correction
+  // =====================================================================================================================
+  const COUL_BRUT = "#ff5050", COUL_BRUT_CLAIR = "#e2530f";   // capteur brut (sur fond sombre / sur fond clair)
+  const COUL_CORR = COULEURS.cyan, COUL_CORR_CLAIR = COULEURS.cobalt;
+  const valeurU = (S, v, k) => nb(v, decDe(k || S.champ)) + "\u00a0" + uniteDe(k || S.champ);
+  const erreurU = (v, k) => "±\u00a0" + nb(v, decDe(k)) + "\u00a0" + uniteDe(k);
+  // Six bandes aux couleurs de l'indice ATMO (décor)
+  function bandesAtmo(base) {
+    const bandes = h("div", "rc-deco rc-bandes", null, { "aria-hidden": "true" });
+    NIVEAUX.forEach((n, k) => { const b = h("span"); b.style.setProperty("--c", n.ciel); b.style.setProperty("--k", k); b.style.setProperty("--hb", (base + ((k * 23) % 30)) + "%"); bandes.append(b); });
+    return bandes;
+  }
+  // Ligne d'un classement : rang, nom (et précision), valeur, barre proportionnelle (part de la plus grande)
+  function ligneClassement(o, rang) {
+    const li = a(h("li", "rc-cl" + (o.classe ? " " + o.classe : "")), "gauche", rang);
+    li.style.setProperty("--l", borne(o.part, 0.02, 1).toFixed(3));
+    if (o.couleur) li.style.setProperty("--c", o.couleur);
+    li.append(h("span", "rc-cl-rang", o.rang === undefined ? "" : String(o.rang)));
+    const nom = h("span", "rc-cl-nom");
+    nom.append(h("b", null, o.nom));
+    if (o.badge) nom.append(h("span", "rc-badge", o.badge));
+    if (o.desc) nom.append(h("small", null, o.desc));
+    li.append(nom, h("span", "rc-cl-val", o.val), h("i", "rc-cl-barre", null, { "aria-hidden": "true" }));
+    return li;
+  }
+
+  const ECRANS_STATION = [
+    // ---- 1. En stage à la station ----
+    {
+      si: () => true,
+      faire(S) {
+        const e = ecran("st-intro", { fond: COULEURS.encre, encre: COULEURS.papier, accent: COULEURS.cyan, transition: "cercle", duree: 6500 });
+        e.el.append(defile(S.court.toUpperCase(), 4));
+        e.el.append(bandesAtmo(14));
+        const c = corps(e, "rc-haut-gauche");
+        c.append(a(h("p", "rc-sur", t("st.intro.sur")), "monte", 0));
+        c.append(motGeant(S.court.toUpperCase(), "rc-accent", 1));
+        c.append(a(h("p", "rc-titre", t("st.intro.titre")), "monte", 4));
+        const plage = S.enCours
+          ? t("st.intro.depuis", { debut: dateSimple(S.debut), nom: S.nom })
+          : t("st.intro.plage", { debut: dateSimple(S.debut), fin: dateSimple(S.fin), nom: S.nom });
+        c.append(a(h("p", "rc-sous", plage), "monte", 5));
+        c.append(a(h("p", "rc-note", t(S.enCours ? "st.intro.en_cours" : "st.intro.note")), "monte", 6));
+        e.resume = t("st.intro.titre") + " " + plage;
+        return e;
+      },
+    },
+    // ---- 2. Côte à côte ----
+    {
+      si: () => true,
+      faire(S) {
+        const e = ecran("st-heures", { fond: COULEURS.cobalt, encre: COULEURS.papier, accent: COULEURS.jaune, transition: "volet", duree: 7000 });
+        const ondes = h("div", "rc-deco rc-ondes", null, { "aria-hidden": "true" });
+        for (let k = 0; k < 5; k++) { const o = h("span"); o.style.setProperty("--k", k); ondes.append(o); }
+        e.el.append(ondes);
+        const c = corps(e);
+        c.append(a(h("p", "rc-titre", t("st.heures.sur")), "monte", 0));
+        const chiffre = a(h("p", "rc-chiffre", null, { "data-ajuste": "" }), "zoom", 2);
+        chiffre.append(compteur(S.heures, 0));
+        c.append(chiffre);
+        c.append(a(h("p", "rc-unite", tpl("st.heures.unite", S.heures)), "monte", 3));
+        c.append(a(h("p", "rc-sous", tpl("st.heures.sous", S.jours)), "monte", 5));
+        c.append(a(h("p", "rc-bulle-info", t("st.heures.bulle")), "pop", 7));
+        e.resume = nb(S.heures, 0) + " " + tpl("st.heures.unite", S.heures);
+        return e;
+      },
+    },
+    // ---- 3. Premier face-à-face : moyennes brutes ----
+    {
+      si: S => S.surplus !== null,
+      faire(S) {
+        const e = ecran("st-face", { fond: COULEURS.orange, encre: COULEURS.encre, transition: "zoom", duree: 9000 });
+        const c = corps(e);
+        c.append(a(h("p", "rc-titre", t("st.face.sur")), "monte", 0));
+        const p = S.surplus, juste = Math.abs(p) < 5;
+        const chiffre = a(h("p", "rc-chiffre rc-moyen-chiffre", null, { "data-ajuste": "" }), "zoom", 2);
+        chiffre.append(h("span", "rc-petit", juste ? "≈ " : p > 0 ? "+" : "−"), compteur(Math.abs(p), 0), h("span", "rc-petit", t("pct_suffixe")));
+        c.append(chiffre);
+        c.append(a(h("p", "rc-unite", t(juste ? "st.face.juste" : p > 0 ? "st.face.plus" : "st.face.moins", { champ: nomDe(S.champ) })), "monte", 3));
+        // deux colonnes : station et capteur brut
+        const max = Math.max(S.moyY, S.moyX) || 1;
+        const duel = a(h("div", "rc-duel", null, { "aria-hidden": "true" }), "monte", 4);
+        [["st.face.station", S.moyY, COULEURS.papier], ["st.face.capteur", S.moyX, COULEURS.encre]].forEach(([cle, v, coul], k) => {
+          const col = h("div", "rc-duel-col");
+          col.style.setProperty("--hb", Math.max(6, v / max * 100).toFixed(1) + "%");
+          col.style.setProperty("--c", coul);
+          col.style.setProperty("--k", k);
+          col.append(h("b", "rc-duel-val", nb(v, 1)), h("span", "rc-duel-barre"), h("span", "rc-duel-nom", t(cle)));
+          duel.append(col);
+        });
+        c.append(duel);
+        if (Number.isFinite(S.brut.r)) c.append(a(h("p", "rc-sous rc-fort", t("st.face.correlation", { r: nb(S.brut.r, 2) })), "monte", 6));
+        c.append(a(h("p", "rc-note", t("st.face.note", { champ: nomDe(S.champ), u: S.unite })), "monte", 7));
+        e.resume = t("st.face.sur") + " : " + valeurU(S, S.moyY) + " / " + valeurU(S, S.moyX);
+        return e;
+      },
+    },
+    // ---- 4. Heure par heure : les trois courbes ----
+    {
+      si: S => S.heures >= 6,
+      faire(S) {
+        const e = ecran("st-courbe", { fond: COULEURS.papier, encre: COULEURS.encre, transition: "rideau", duree: 10000 });
+        const c = corps(e);
+        c.append(a(h("p", "rc-sur", t("st.courbe.sur", { champ: nomDe(S.champ) })), "monte", 0));
+        c.append(a(h("p", "rc-titre rc-grand", t("st.courbe.titre")), "monte", 1));
+        const legende = a(h("ul", "rc-traits"), "monte", 2);
+        [["st.courbe.station", COULEURS.encre, ""], ["st.courbe.brut", COUL_BRUT_CLAIR, ""], ["st.courbe.corrige", COUL_CORR_CLAIR, nomModele(S.corr.id)]].forEach(([cle, coul, plus]) => {
+          const li = h("li");
+          li.style.setProperty("--c", coul);
+          li.append(h("i"), h("span", null, t(cle, { modele: plus })));
+          legende.append(li);
+        });
+        c.append(legende);
+        c.append(a(courbesStation(S), "monte", 3));
+        const hh = new Date(S.pic.t).getHours();
+        c.append(a(h("p", "rc-sous", t("st.courbe.pic", { date: dateCourte(S.pic.t), h: heureTexte(hh) })), "monte", 5));
+        const chiffres = a(h("p", "rc-sous rc-fort rc-trio"), "monte", 6);
+        [[t("st.courbe.station"), S.pic.y, COULEURS.encre], [t("st.courbe.brut"), S.pic.x, COUL_BRUT_CLAIR], [t("st.courbe.corrige_court"), S.pic.c, COUL_CORR_CLAIR]].forEach(([nom, v, coul]) => {
+          const sp = h("span");
+          sp.style.setProperty("--c", coul);
+          sp.append(h("i"), nom + " ", h("b", null, nb(v, 1)));
+          chiffres.append(sp);
+        });
+        chiffres.append(h("span", "rc-trio-u", S.unite));
+        c.append(chiffres);
+        c.append(a(h("p", "rc-note", t("st.courbe.note", { modele: nomModele(S.corr.id) })), "monte", 7));
+        e.resume = t("st.courbe.titre") + ". " + t("st.courbe.pic", { date: dateCourte(S.pic.t), h: heureTexte(hh) });
+        return e;
+      },
+    },
+    // ---- 5. Le grand rangement : nuage de points brut -> corrigé ----
+    {
+      si: S => S.heures >= 6,
+      faire(S) {
+        const e = ecran("st-nuage", { fond: COULEURS.encre, encre: COULEURS.papier, accent: COULEURS.cyan, transition: "zoom", duree: 9500 });
+        const c = corps(e);
+        c.append(a(h("p", "rc-titre", t("st.nuage.sur")), "monte", 0));
+        const boite = a(h("div", "rc-nuage", null, { "aria-hidden": "true" }), "zoom", 1);
+        const cv = h("canvas");
+        boite.append(cv, h("span", "rc-nuage-ax x", t("st.nuage.ax_station")), h("span", "rc-nuage-ax y", t("st.nuage.ax_capteur")),
+          h("span", "rc-nuage-diag", t("st.nuage.diagonale")));
+        c.append(boite);
+        const legende = a(h("ul", "rc-traits rc-points"), "monte", 3);
+        [["st.nuage.brut", COUL_BRUT], ["st.nuage.corrige", COUL_CORR]].forEach(([cle, coul]) => {
+          const li = h("li"); li.style.setProperty("--c", coul); li.append(h("i"), h("span", null, t(cle))); legende.append(li);
+        });
+        c.append(legende);
+        c.append(a(h("p", "rc-sous", t("st.nuage.sous")), "monte", 4));
+        c.append(a(h("p", "rc-sous rc-fort", t("st.nuage.ecart", { a: nb(S.brut.mae, decDe(S.champ)), b: nb(S.corr.mae, decDe(S.champ)), u: S.unite })), "monte", 5));
+        e.entrer = () => animerNuage(cv, S, e.el);
+        e.resume = t("st.nuage.sur") + ". " + t("st.nuage.ecart", { a: nb(S.brut.mae, 1), b: nb(S.corr.mae, 1), u: S.unite });
+        return e;
+      },
+    },
+    // ---- 6. L'humidité qui gonfle ----
+    {
+      si: S => !!S.humidite,
+      faire(S) {
+        const Hu = S.humidite;
+        const e = ecran("st-humidite", { fond: COULEURS.cyan, encre: COULEURS.encre, transition: "volet", duree: 9000 });
+        const gouttes = h("div", "rc-deco rc-bulles rc-gouttes", null, { "aria-hidden": "true" });
+        for (let k = 0; k < 9; k++) {
+          const b = h("span");
+          b.style.setProperty("--x", hasard(4, 92).toFixed(1) + "%");
+          b.style.setProperty("--s", hasard(12, 40).toFixed(0) + "px");
+          b.style.setProperty("--t", hasard(6, 12).toFixed(1) + "s");
+          b.style.setProperty("--r", (-hasard(0, 10)).toFixed(1) + "s");
+          gouttes.append(b);
+        }
+        e.el.append(gouttes);
+        const c = corps(e);
+        c.append(a(h("p", "rc-titre", t("st.hum.sur")), "monte", 0));
+        const chiffre = a(h("p", "rc-chiffre rc-moyen-chiffre", null, { "data-ajuste": "" }), "zoom", 2);
+        chiffre.append(h("span", "rc-petit", "×"), compteur(Hu.humide.r, 1));
+        c.append(chiffre);
+        const bande = B => (B.de === 0 ? t("st.hum.moins", { v: B.a }) : B.a > 100 ? t("st.hum.plus", { v: B.de }) : t("st.hum.entre", { de: B.de, a: B.a }));
+        c.append(a(h("p", "rc-unite", t("st.hum.unite", { bande: bande(Hu.humide), champ: nomDe(S.champ) })), "monte", 3));
+        const max = Math.max(...Hu.bandes.map(B => B.r));
+        const barres = a(h("div", "rc-barres", null, { "aria-hidden": "true" }), "monte", 4);
+        barres.style.setProperty("--n", Hu.bandes.length);
+        Hu.bandes.forEach((B, k) => {
+          const col = h("div", "rc-col" + (B === Hu.humide ? " rc-elu" : ""));
+          const b = h("span", "rc-barre");
+          b.style.setProperty("--hb", Math.max(6, B.r / max * 100).toFixed(1) + "%");
+          b.style.setProperty("--c", k === Hu.bandes.length - 1 ? COULEURS.cobalt : COULEURS.papier);
+          b.style.setProperty("--k", k);
+          col.append(h("span", "rc-col-val", "×" + nb(B.r, 1)), b, h("span", "rc-col-nom", bande(B)));
+          barres.append(col);
+        });
+        c.append(barres);
+        c.append(a(h("p", "rc-sous", t("st.hum.sous", { sec: "×" + nb(Hu.sec.r, 1), bande: bande(Hu.sec) })), "monte", 6));
+        c.append(a(h("p", "rc-note", t("st.hum.note")), "monte", 7));
+        e.resume = t("st.hum.sur") + " : ×" + nb(Hu.humide.r, 1);
+        return e;
+      },
+    },
+    // ---- 7. Le tournoi des corrections ----
+    {
+      si: S => S.candidats.length >= 1,
+      faire(S) {
+        const e = ecran("st-tournoi", { fond: COULEURS.jaune, encre: COULEURS.encre, transition: "rideau", duree: 11000 });
+        e.el.append(h("div", "rc-deco rc-tache", null, { "aria-hidden": "true" }));
+        const c = corps(e);
+        c.append(a(h("p", "rc-sur", t("st.tournoi.sur", { champ: nomDe(S.champ) })), "monte", 0));
+        c.append(a(h("p", "rc-titre rc-grand", t("st.tournoi.titre")), "monte", 1));
+        const liste = h("ol", "rc-classement");
+        const k = S.champ;
+        S.candidats.forEach((m, i) => {
+          liste.append(ligneClassement({
+            rang: i + 1, nom: nomModele(m.id), desc: t("st.m." + m.id + "_d"), val: erreurU(m.rmse, k),
+            part: m.rmse / S.brut.rmse, classe: i === 0 ? "gagnant" : "",
+            badge: S.retenu && m.id === S.retenu.id ? t("st.tournoi.site") : "",
+          }, 2 + i * 0.6));
+        });
+        liste.append(ligneClassement({ nom: nomModele("brut"), desc: t("st.m.brut_d"), val: erreurU(S.brut.rmse, k), part: 1, classe: "brut" }, 2 + S.candidats.length * 0.6));
+        c.append(liste);
+        const g = S.brut.rmse > 0 ? (1 - S.meilleur.rmse / S.brut.rmse) * 100 : 0;
+        c.append(a(h("p", "rc-sous rc-fort", t("st.tournoi.gagnant", { nom: nomModele(S.meilleur.id), g: nb(g, 0) })), "monte", 6));
+        const notes = [t(S.validation === "jour" ? "st.tournoi.note_jour" : "st.tournoi.note_tranche")];
+        if (S.retenu && S.retenu.id !== S.meilleur.id) notes.push(t("st.tournoi.prudence", { nom: nomModele(S.retenu.id) }));
+        else if (!S.retenu) notes.push(t("st.tournoi.aucun"));
+        c.append(a(h("p", "rc-note", notes.join(" ")), "monte", 7));
+        e.resume = t("st.tournoi.titre") + " : " + t("st.tournoi.gagnant", { nom: nomModele(S.meilleur.id), g: nb(g, 0) });
+        return e;
+      },
+    },
+    // ---- 8. Le modèle expérimental (taille des particules) ----
+    {
+      si: S => !!S.enrichi,
+      faire(S) {
+        const E = S.enrichi, k = S.champ;
+        const e = ecran("st-exp", { fond: COULEURS.violet, encre: COULEURS.papier, accent: COULEURS.cyan, transition: "zoom", duree: 9500 });
+        const eclats = h("div", "rc-deco rc-grains", null, { "aria-hidden": "true" });
+        for (let j = 0; j < 14; j++) {
+          const g = h("span");
+          g.style.setProperty("--x", hasard(2, 96).toFixed(1) + "%");
+          g.style.setProperty("--y", hasard(4, 94).toFixed(1) + "%");
+          g.style.setProperty("--s", (j % 3 === 0 ? hasard(18, 30) : hasard(5, 12)).toFixed(0) + "px");
+          g.style.setProperty("--r", (-hasard(0, 6)).toFixed(1) + "s");
+          eclats.append(g);
+        }
+        e.el.append(eclats);
+        const c = corps(e);
+        c.append(a(h("p", "rc-sur", t("st.exp.sur")), "monte", 0));
+        c.append(a(h("p", "rc-titre", t("st.exp.titre")), "monte", 1));
+        const liste = h("ol", "rc-classement");
+        // classés du meilleur au moins bon ; le modèle expérimental reste en couleur, la mesure brute en dernier
+        const lignes = [
+          { nom: nomModele("enrichi"), desc: t("st.m.enrichi_d"), r: E.enrichi.rmse, classe: "exp" },
+          { nom: nomModele(E.base), desc: t("st.m." + E.base + "_d"), r: E.simple.rmse, classe: "" },
+        ].sort((x, y) => x.r - y.r);
+        lignes.push({ nom: nomModele("brut"), desc: t("st.m.brut_d"), r: E.brut.rmse, classe: "brut" });
+        lignes.forEach((l, i) => liste.append(ligneClassement({ nom: l.nom, desc: l.desc, val: erreurU(l.r, k), part: l.r / E.brut.rmse, classe: l.classe }, 2 + i * 0.6)));
+        c.append(liste);
+        const g = E.simple.rmse > 0 ? (1 - E.enrichi.rmse / E.simple.rmse) * 100 : 0;
+        const cle = g >= 3 ? "st.exp.gagne" : g > -3 ? "st.exp.egalite" : "st.exp.perd";
+        c.append(a(h("p", "rc-sous rc-fort", t(cle, { g: nb(Math.abs(g), 0), base: nomModele(E.base) })), "monte", 5));
+        c.append(a(h("p", "rc-note", t("st.exp.note", { h: nb(E.heures, 0) }) + (E.applique ? " " + t("st.exp.applique") : "")), "monte", 6));
+        e.resume = t("st.exp.titre") + " " + t(cle, { g: nb(Math.abs(g), 0), base: nomModele(E.base) });
+        return e;
+      },
+    },
+    // ---- 9. Le capteur apprend, jour après jour ----
+    {
+      si: S => S.apprentissage.length >= 2,
+      faire(S) {
+        const A = S.apprentissage, dernier = A[A.length - 1];
+        const e = ecran("st-apprend", { fond: COULEURS.vert, encre: COULEURS.encre, transition: "volet", duree: 9000 });
+        const c = corps(e);
+        c.append(a(h("p", "rc-titre", t("st.apprend.sur")), "monte", 0));
+        const g = Number.isFinite(dernier.gain_pct) ? dernier.gain_pct : (1 - dernier.rmse_modele / dernier.rmse_brut) * 100;
+        const chiffre = a(h("p", "rc-chiffre rc-moyen-chiffre", null, { "data-ajuste": "" }), "zoom", 2);
+        chiffre.append(h("span", "rc-petit", g >= 0 ? "−" : "+"), compteur(Math.abs(g), 0), h("span", "rc-petit", t("pct_suffixe")));
+        c.append(chiffre);
+        const jour = Date.parse(dernier.jour + "T12:00:00Z");
+        c.append(a(h("p", "rc-unite", tpl("st.apprend.unite", dernier.jours_appris, { date: dateSimple(jour) })), "monte", 3));
+        const max = Math.max(...A.map(x => x.rmse_brut)) || 1;
+        const barres = a(h("div", "rc-barres rc-barres-duo", null, { "aria-hidden": "true" }), "monte", 4);
+        barres.style.setProperty("--n", A.length);
+        A.forEach((x, i) => {
+          const col = h("div", "rc-col");
+          const pile = h("span", "rc-pile");
+          const fantome = h("span", "rc-barre fantome");
+          fantome.style.setProperty("--hb", Math.max(4, x.rmse_brut / max * 100).toFixed(1) + "%");
+          fantome.style.setProperty("--k", i);
+          const plein = h("span", "rc-barre");
+          plein.style.setProperty("--hb", Math.max(3, x.rmse_modele / max * 100).toFixed(1) + "%");
+          plein.style.setProperty("--k", i + 0.5);
+          plein.style.setProperty("--c", COULEURS.encre);
+          pile.append(fantome, plein);
+          col.append(pile, h("span", "rc-col-nom", I18N.date(Date.parse(x.jour + "T12:00:00Z"), { day: "numeric" })));
+          barres.append(col);
+        });
+        c.append(barres);
+        c.append(a(h("p", "rc-sous", t("st.apprend.sous")), "monte", 6));
+        c.append(a(h("p", "rc-note", t("st.apprend.note", { modele: nomModele(dernier.modele || S.corr.id) })), "monte", 7));
+        e.resume = t("st.apprend.sur") + " : " + (g >= 0 ? "−" : "+") + pct(Math.abs(g));
+        return e;
+      },
+    },
+    // ---- 10. Même couleur ATMO que la station ? ----
+    {
+      si: S => S.heures >= 6,
+      faire(S) {
+        const A = S.accord;
+        const e = ecran("st-couleurs", { fond: COULEURS.papier, encre: COULEURS.encre, transition: "cercle", duree: 9500 });
+        const c = corps(e);
+        c.append(a(h("p", "rc-sur", t("st.couleurs.sur", { champ: nomDe(S.champ) })), "monte", 0));
+        c.append(a(h("p", "rc-titre", t("st.couleurs.titre")), "monte", 1));
+        const chiffre = a(h("p", "rc-chiffre rc-moyen-chiffre", null, { "data-ajuste": "" }), "zoom", 2);
+        chiffre.append(compteur(A.corr, 0), h("span", "rc-petit", t("pct_suffixe")));
+        c.append(chiffre);
+        c.append(a(h("p", "rc-unite", t("st.couleurs.unite")), "monte", 3));
+        const codes = h("div", "rc-codes");
+        [["st.couleurs.station", A.nY], ["st.couleurs.brut", A.nX], ["st.couleurs.corrige", A.nC]].forEach(([cle, niv], k) => {
+          const ligne = a(h("div", "rc-code-ligne"), "monte", 4 + k * 0.5);
+          const barre = h("span", "rc-code", null, { "aria-hidden": "true" });
+          barre.style.background = codeBarre(S.T, niv);
+          barre.style.setProperty("--k", k);
+          ligne.append(h("span", "rc-code-nom", t(cle)), barre);
+          codes.append(ligne);
+        });
+        c.append(codes);
+        c.append(a(h("p", "rc-sous rc-fort", t("st.couleurs.brut_pct", { pct: nb(A.brut, 0), haut: nb(A.haut, 0) })), "monte", 6));
+        const presents = new Set([...A.nY, ...A.nX, ...A.nC].filter(i => i >= 0));
+        const legende = h("ul", "rc-legende rc-legende-ligne");
+        NIVEAUX.forEach((n, k) => {
+          if (!presents.has(k)) return;
+          const li = a(h("li"), "monte", 7);
+          const pastille = h("i");
+          pastille.style.setProperty("--c", n.ciel);
+          li.append(pastille, h("span", null, n.nom));
+          legende.append(li);
+        });
+        c.append(legende);
+        c.append(a(h("p", "rc-note", t("st.couleurs.note", { champ: nomDe(S.champ) })), "monte", 8));
+        e.resume = t("st.couleurs.titre") + " " + pct(A.corr) + " " + t("st.couleurs.unite");
+        return e;
+      },
+    },
+    // ---- 11. Les autres mesures ----
+    {
+      si: S => S.autres.length > 0,
+      faire(S) {
+        const e = ecran("st-autres", { fond: COULEURS.cobalt, encre: COULEURS.papier, accent: COULEURS.jaune, transition: "volet", duree: 8500 });
+        e.el.append(defile(S.autres.map(x => nomDe(x.k)).join(" · "), 3));
+        const c = corps(e);
+        c.append(a(h("p", "rc-titre rc-grand", t("st.autres.sur")), "monte", 0));
+        c.append(a(h("p", "rc-sous", t("st.autres.sous")), "monte", 1));
+        const table = h("ul", "rc-lignes rc-lignes-st");
+        S.autres.forEach((x, k) => {
+          const li = a(h("li"), "gauche", 2 + k);
+          const nom = h("span", "rc-l-nom");
+          nom.append(nomDe(x.k), h("small", null, nomModele(x.id)));
+          const dec = decDe(x.k);
+          li.append(nom, h("span", "rc-l-val", "±\u00a0" + nb(x.brut, dec) + " → " + nb(x.corr, dec) + "\u00a0" + uniteDe(x.k)), h("b", "rc-l-fl", (x.gain >= 0 ? "−" : "+") + pct(Math.abs(x.gain))));
+          table.append(li);
+        });
+        c.append(table);
+        const co2 = S.autres.find(x => x.k === "co2");
+        if (co2 && Number.isFinite(co2.biais) && Math.abs(co2.biais) >= 5) {
+          c.append(a(h("p", "rc-sous rc-fort", t("st.autres.co2", { v: (co2.biais > 0 ? "+" : "−") + nb(Math.abs(co2.biais), 0) })), "monte", 6));
+        }
+        c.append(a(h("p", "rc-note", t("st.autres.note")), "monte", 7));
+        e.resume = t("st.autres.sur");
+        return e;
+      },
+    },
+  ];
+  ECRANS_STATION.push(ECRANS[ECRANS.length - 1]);   // 12. résumé et partage (tuiles : tuilesStation)
+
+  function tuilesStation(S) {
+    const tuiles = [];
+    tuiles.push({ nom: t("st.res.heures"), val: nb(S.heures, 0), plus: t("st.res.heures_plus", { nom: S.court }) });
+    if (S.surplus !== null) tuiles.push({ nom: t("st.res.brut", { champ: nomDe(S.champ) }), val: (Math.abs(S.surplus) < 5 ? "≈ " : S.surplus > 0 ? "+" : "−") + pct(Math.abs(S.surplus)), plus: t("st.res.brut_plus") });
+    tuiles.push({ nom: t("st.res.champion"), val: nomModele(S.meilleur.id), plus: t("st.res.champion_plus", { e: erreurU(S.meilleur.rmse, S.champ), b: erreurU(S.brut.rmse, S.champ) }),
+      fond: COULEURS.cyan, encre: COULEURS.encre, large: true, sansMaj: true });
+    tuiles.push({ nom: t("st.res.erreur"), val: (S.gain >= 0 ? "−" : "+") + pct(Math.abs(S.gain)), plus: t(S.retenu ? "st.res.erreur_site" : "st.res.erreur_meilleur") });
+    tuiles.push({ nom: t("st.res.atmo"), val: pct(S.accord.corr), plus: t("st.res.atmo_plus", { pct: nb(S.accord.brut, 0) }) });
+    if (Number.isFinite(S.brut.r)) tuiles.push({ nom: t("st.res.correlation"), val: nb(S.brut.r, 2), plus: t("st.res.correlation_plus") });
+    if (S.enrichi) {
+      const g = S.enrichi.simple.rmse > 0 ? (1 - S.enrichi.enrichi.rmse / S.enrichi.simple.rmse) * 100 : 0;
+      tuiles.push({ nom: t("st.res.exp"), val: (g >= 0 ? "−" : "+") + pct(Math.abs(g)), plus: t("st.res.exp_plus", { base: nomModele(S.enrichi.base) }) });
+    }
+    const petites = tuiles.filter(x => !x.large);
+    if (petites.length % 2) petites[petites.length - 1].large = true;
+    return tuiles;
+  }
+
   // Tuiles du résumé (écran et image de partage)
   function tuilesResume(S) {
+    if (S.station) return tuilesStation(S);
     const tuiles = [];
     if (S.repartition) {
       const N = NIVEAUX[S.repartition.dominant];
@@ -856,6 +1364,131 @@
     g.append(s("circle", { cx: X(pic.t).toFixed(1), cy: Y(pic.v).toFixed(1), r: "4.5" }));
     svg.append(g);
     return svg;
+  }
+
+  // Station : trois courbes heure par heure (station, brut, corrigé), coupées aux trous de plus de 3 h ; repère au pic.
+  function courbesStation(S) {
+    const W = 320, Hh = 150, haut = 6, bas = 16;
+    const T = S.T, t0 = T[0], t1 = T[T.length - 1];
+    const vmax = Math.max(...S.ser.y, ...S.corr.pred, ...S.ser.x) * 1.04 || 1;
+    const X = tt => (t1 > t0 ? (tt - t0) / (t1 - t0) * W : W / 2);
+    const Y = v => Hh - bas - Math.max(0, v) / vmax * (Hh - haut - bas);
+    const chemin = vals => {
+      let d = "";
+      vals.forEach((v, i) => { const coupe = !i || T[i] - T[i - 1] > 3 * H; d += (coupe ? "M" : "L") + X(T[i]).toFixed(1) + " " + Y(v).toFixed(1); });
+      return d;
+    };
+    const svg = s("svg", { viewBox: "0 0 " + W + " " + Hh, class: "rc-graphe", "aria-hidden": "true" });
+    // repères : 0 et seuils ATMO visibles dans la plage
+    const seuils = ((SEUILS[S.champ] && SEUILS[S.champ].limites) || []).filter(v => v > 0 && v < vmax);
+    seuils.forEach(v => svg.append(s("line", { x1: 0, x2: W, y1: Y(v).toFixed(1), y2: Y(v).toFixed(1), class: "rc-graphe-seuil" })));
+    svg.append(s("line", { x1: 0, x2: W, y1: Y(0).toFixed(1), y2: Y(0).toFixed(1), class: "rc-graphe-axe" }));
+    // jours : un trait à chaque minuit
+    for (let j = jourDecale(minuit(t0), 1); j < t1; j = jourDecale(j, 1)) {
+      svg.append(s("line", { x1: X(j).toFixed(1), x2: X(j).toFixed(1), y1: haut, y2: Hh - bas, class: "rc-graphe-jour" }));
+    }
+    const etiquettes = [];
+    const nbJours = Math.round((t1 - t0) / JOUR);
+    const pasJ = nbJours > 8 ? 3 : nbJours > 4 ? 2 : 1;
+    for (let j = jourDecale(minuit(t0), 1), k = 0; j < t1; j = jourDecale(j, 1), k++) {
+      if (k % pasJ) continue;
+      const tx = s("text", { x: X(j).toFixed(1), y: Hh - 3, class: "rc-graphe-date" });
+      tx.textContent = I18N.date(j, { day: "numeric", month: "short" });
+      etiquettes.push(tx);
+    }
+    etiquettes.forEach(x => svg.append(x));
+    [["brut", S.ser.x, 1], ["station", S.ser.y, 0], ["corrige", S.corr.pred, 2]].forEach(([cl, vals, k]) => {
+      const p = s("path", { d: chemin(vals), class: "rc-graphe-trait " + cl, pathLength: "1" });
+      p.style.setProperty("--k", k);
+      svg.append(p);
+    });
+    const g = s("g", { class: "rc-graphe-pic" });
+    g.append(s("circle", { cx: X(S.pic.t).toFixed(1), cy: Y(S.pic.y).toFixed(1), r: "7", class: "halo" }));
+    g.append(s("circle", { cx: X(S.pic.t).toFixed(1), cy: Y(S.pic.y).toFixed(1), r: "3.6" }));
+    svg.append(g);
+    return svg;
+  }
+
+  // Nuage de points (une heure = un point ; x = station, y = capteur) : les points bruts apparaissent, puis glissent
+  // jusqu'à leur valeur corrigée, sur la diagonale d'accord parfait. Dessiné sur un canvas (300 points animés : bien plus
+  // léger que 300 éléments de la page). Animations réduites : état final, brut en fantôme.
+  function animerNuage(cv, S, ecranEl) {
+    // taille de mise en page (sans les transformations des animations d'entrée, qui réduisent l'élément au départ)
+    const r = { width: cv.clientWidth, height: cv.clientHeight };
+    if (!r.width || !r.height) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
+    const ctx = cv.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const W = r.width, Hc = r.height, m = 8;
+    const tri = S.ser.x.concat(S.ser.y, S.corr.pred).slice().sort((x, y) => x - y);
+    const vmax = (tri[Math.floor(tri.length * 0.985)] || tri[tri.length - 1] || 1) * 1.08;
+    const X = v => m + Math.min(v, vmax) / vmax * (W - 2 * m);
+    const Y = v => Hc - m - Math.min(v, vmax) / vmax * (Hc - 2 * m);
+    const pts = S.ser.y.map((y, i) => ({ x: X(y), y0: Y(S.ser.x[i]), y1: Y(S.corr.pred[i]) }));
+    const rayon = pts.length > 200 ? 2.6 : 3.4;
+    const mix = (a1, b1, k) => Math.round(a1 + (b1 - a1) * k);
+    const rouge = [255, 80, 80], cyan = [80, 240, 230];
+    function fond() {
+      ctx.clearRect(0, 0, W, Hc);
+      ctx.strokeStyle = "rgba(242, 244, 240, .12)";
+      ctx.lineWidth = 1;
+      for (let k = 1; k < 4; k++) {
+        const g = m + k / 4 * (W - 2 * m), gy = Hc - m - k / 4 * (Hc - 2 * m);
+        ctx.beginPath(); ctx.moveTo(g, m); ctx.lineTo(g, Hc - m); ctx.moveTo(m, gy); ctx.lineTo(W - m, gy); ctx.stroke();
+      }
+      ctx.strokeStyle = "rgba(242, 244, 240, .55)";
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath(); ctx.moveTo(m, Hc - m); ctx.lineTo(W - m, m); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    function dessiner(apparition, glisse, fantome) {
+      fond();
+      if (fantome) {
+        ctx.fillStyle = "rgba(255, 80, 80, .28)";
+        pts.forEach(p => { ctx.beginPath(); ctx.arc(p.x, p.y0, rayon * 0.8, 0, 6.2832); ctx.fill(); });
+      }
+      const k = glisse < 0.5 ? 4 * glisse * glisse * glisse : 1 - Math.pow(-2 * glisse + 2, 3) / 2;
+      ctx.fillStyle = "rgb(" + mix(rouge[0], cyan[0], k) + "," + mix(rouge[1], cyan[1], k) + "," + mix(rouge[2], cyan[2], k) + ")";
+      ctx.globalAlpha = 0.82 * apparition;
+      pts.forEach((p, i) => {
+        const dk = borne(k * 1.25 - (i % 7) / 28, 0, 1);   // léger décalage entre les points : une vague
+        ctx.beginPath(); ctx.arc(p.x, p.y0 + (p.y1 - p.y0) * dk, rayon, 0, 6.2832); ctx.fill();
+      });
+      ctx.globalAlpha = 1;
+    }
+    if (reduit()) { dessiner(1, 1, true); return; }
+    let ecoule = 0, avant = performance.now();
+    const DUREE = 3400;
+    const pas = now => {
+      if (!ecranEl.isConnected || !ecranEl.classList.contains("joue")) return;
+      const dt = Math.min(64, now - avant);
+      avant = now;
+      if (!(etat.pause || etat.tenu || document.hidden)) ecoule += dt;
+      const apparition = borne(ecoule / 650, 0, 1), glisse = borne((ecoule - 1500) / 1700, 0, 1);
+      dessiner(apparition, glisse, glisse > 0);
+      if (ecoule < DUREE) requestAnimationFrame(pas);
+    };
+    requestAnimationFrame(pas);
+  }
+
+  // Code-barres des niveaux ATMO : une bande par heure (dégradé à arrêts francs ; trou de plus de 3 h : vide)
+  function codeBarre(T, niveaux) {
+    const t0 = T[0], t1 = T[T.length - 1] + H, total = t1 - t0 || 1;
+    const pos = tt => ((tt - t0) / total * 100).toFixed(2) + "%";
+    const arrets = [];
+    let i = 0;
+    while (i < T.length) {
+      let j = i;
+      while (j + 1 < T.length && niveaux[j + 1] === niveaux[i] && T[j + 1] - T[j] <= 3 * H) j++;
+      const coul = niveaux[i] >= 0 ? NIVEAUX[niveaux[i]].ciel : "transparent";
+      const fin = j + 1 < T.length && T[j + 1] - T[j] <= 3 * H ? T[j + 1] : T[j] + H;
+      arrets.push(coul + " " + pos(T[i]) + " " + pos(fin));
+      if (j + 1 < T.length && T[j + 1] - T[j] > 3 * H) arrets.push("transparent " + pos(fin) + " " + pos(T[j + 1]));
+      i = j + 1;
+    }
+    return "linear-gradient(90deg, " + arrets.join(", ") + ")";
   }
 
   // Cadran de 24 h : une barre par heure, longueur = particules moyennes, couleur = niveau ATMO de cette moyenne.
@@ -1068,7 +1701,8 @@
     etat.periode = p;
     etat.donnees = null;
     etat.choixListe.forEach(x => x.bouton.setAttribute("aria-checked", String(x === p)));
-    etat.accTexte.textContent = p.type === "annee" ? t("acc.texte_annee", { annee: p.annee }) : t("acc.texte_semaine");
+    etat.accTexte.textContent = p.type === "annee" ? t("acc.texte_annee", { annee: p.annee })
+      : p.type === "station" ? t("acc.texte_station", { nom: nomStationCourt() }) : t("acc.texte_semaine");
     etat.racine.querySelector(".rc-marque").textContent = t("nom") + " · " + etiquettePeriode(p);
     const jeton = ++etat.jeton;
     const actuel = () => jeton === etat.jeton && etat.ouvert;   // autre période choisie, ou récap fermé : on arrête
@@ -1079,7 +1713,7 @@
       .then(d => {
         if (!actuel()) return;
         etat.donnees = d;
-        if (!d.stats) majLancer("vide", t("acc.vide"), 0);
+        if (!d.stats) majLancer("vide", t(p.type === "station" ? "acc.vide_station" : "acc.vide"), 0);
         else majLancer("pret", t("acc.lancer"), 1);
       })
       .catch(err => {
@@ -1110,7 +1744,7 @@
     if (!S) return;
     etat.ecrans.forEach(e => e.el.remove());
     etat.ecrans = [];
-    ECRANS.forEach(def => {
+    (S.station ? ECRANS_STATION : ECRANS).forEach(def => {
       try { if (def.si(S)) etat.ecrans.push(def.faire(S)); } catch (err) { console.warn("[Récap'air] écran ignoré", err); }
     });
     etat.ecrans.forEach(e => etat.scene.append(e.el));
@@ -1361,7 +1995,8 @@
     construire();
     etat.cadre.tabIndex = -1;
     colorer(COULEURS.encre, COULEURS.papier);
-    construireAccueil(opts.type === "semaine" ? "semaine" : "annee");
+    const type = opts.type === "semaine" || opts.type === "station" ? opts.type : "annee";
+    construireAccueil(type);
     if (typeof pauseAnimationsPage === "function") pauseAnimationsPage(true);   // particules du bandeau, étoiles… (index.html)
     html.classList.add("rc-ouvert");
     void etat.racine.offsetWidth;
@@ -1372,7 +2007,7 @@
     etat.accueil.classList.add("joue");
     requestAnimationFrame(() => ajuster(etat.accueil));
     // Historique : le bouton « Retour » du téléphone ferme le récap au lieu de quitter la page
-    const hash = opts.type === "semaine" ? "#recap-semaine" : "#recap";
+    const hash = type === "annee" ? "#recap" : "#recap-" + type;
     try {
       if (/^#recap/.test(location.hash) && !(history.state && history.state.recap)) history.replaceState(null, "", location.pathname + location.search);
       history.pushState({ recap: true }, "", hash);
@@ -1431,7 +2066,7 @@
     let blob;
     try { blob = await dessinerImage(S); } catch (e) { console.warn(e); dire(t("resume.image_err")); return; }
     if (!blob) { dire(t("resume.image_err")); return; }
-    const nom = "recap-air-" + (S.annee ? S.periode.annee : "semaine") + ".png";
+    const nom = "recap-air-" + (S.station ? S.court.toLowerCase().replace(/[^a-z0-9]+/g, "-") : S.annee ? S.periode.annee : "semaine") + ".png";
     try {
       const fichier = new File([blob], nom, { type: "image/png" });
       if (navigator.canShare && navigator.canShare({ files: [fichier] })) {
@@ -1460,7 +2095,7 @@
     // fond et halos de l'aura
     ctx.fillStyle = COULEURS.encre;
     ctx.fillRect(0, 0, W, Hh);
-    S.aura.couleurs.forEach((c, k) => {
+    (S.station ? [COULEURS.cyan, COULEURS.violet, COUL_BRUT] : S.aura.couleurs).forEach((c, k) => {
       const x = [880, 160, 760][k], y = [250, 520, 1650][k], r = [620, 520, 560][k];
       const g = ctx.createRadialGradient(x, y, 0, x, y, r);
       g.addColorStop(0, c + "cc"); g.addColorStop(0.55, c + "33"); g.addColorStop(1, c + "00");
@@ -1478,7 +2113,7 @@
     ctx.fillText(etiquettePeriode(S.periode).toUpperCase(), 72, 430, W - 150);
     etroit("normal");
     ctx.font = "700 46px " + sans;
-    ctx.fillText(t(S.annee ? "intro.titre_annee" : "intro.titre_semaine"), 80, 510, W - 160);
+    ctx.fillText(S.station ? t("st.titre_image") : t(S.annee ? "intro.titre_annee" : "intro.titre_semaine"), 80, 510, W - 160);
     // tuiles : hauteur calculée pour que toutes tiennent au-dessus du pied
     const tuiles = tuilesResume(S).slice(0, 7);
     let lignes = 0, place = 0;

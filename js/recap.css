@@ -448,5 +448,120 @@ html.rc-cache body > :not(.rc) { visibility: hidden; }   /* rien à repeindre de
 @keyframes rc-appel { 50% { transform: scale(1.03); } }
 .rc-accueil .rc-source { opacity: .6; }
 
+/* =====================================================================================================================
+   Période « station » (colocalisation à côté de la station officielle) : écrans .rc-e-st-*
+   ===================================================================================================================== */
+/* face-à-face : deux colonnes */
+.rc-duel { display: grid; grid-template-columns: 1fr 1fr; gap: 6cqw; align-items: end; width: 100%; height: 21cqh; margin: .4cqh 0 2.2cqh; }
+.rc-duel-col { display: flex; flex-direction: column; justify-content: flex-end; align-items: stretch; gap: 6px; height: 100%; min-width: 0; }
+.rc-duel-val { font-family: var(--titre); font-weight: 900; font-stretch: 70%; font-size: 8cqw; line-height: 1; text-align: center; }
+.rc-duel-barre { display: block; height: calc(var(--hb) * .66); border-radius: 12px 12px 4px 4px; background: var(--c); box-shadow: 0 0 0 2px #0e1b24; transform-origin: bottom; }
+.rc-duel-nom { font: 700 3cqw/1.15 var(--mono); text-transform: uppercase; text-align: center; }
+.rc-ecran.joue .rc-duel-barre { animation: rc-pousse-y .9s var(--rebond) both; animation-delay: calc(var(--k) * 260ms + 800ms); }
+
+/* légendes : traits (courbes) ou points (nuage) */
+.rc-traits { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 14px; margin: .4cqh 0 0; padding: 0; }
+.rc-traits li { display: flex; align-items: center; gap: 7px; font: 600 clamp(10px, 3cqw, 13px)/1.2 var(--mono); }
+.rc-traits i { flex: none; width: 18px; height: 3px; border-radius: 2px; background: var(--c); }
+.rc-traits.rc-points i { width: 10px; height: 10px; border-radius: 50%; }
+
+/* courbes heure par heure */
+.rc-graphe { display: block; width: 100%; height: auto; margin: 1.4cqh 0 1.4cqh; overflow: visible; }
+.rc-graphe-seuil { stroke: currentColor; stroke-width: .8; stroke-dasharray: 2 4; opacity: .4; }
+.rc-graphe-axe { stroke: currentColor; stroke-width: 1.2; opacity: .6; }
+.rc-graphe-jour { stroke: currentColor; stroke-width: .8; opacity: .13; }
+.rc-graphe-date { font: 600 7.5px var(--mono); fill: currentColor; text-anchor: middle; opacity: .75; }
+.rc-graphe-trait { fill: none; stroke-linejoin: round; stroke-linecap: round; stroke-dasharray: 1; }
+.rc-graphe-trait.station { stroke: #0e1b24; stroke-width: 2.2; }
+.rc-graphe-trait.brut { stroke: #e2530f; stroke-width: 1.4; opacity: .9; }
+.rc-graphe-trait.corrige { stroke: #2347a8; stroke-width: 1.9; }
+.rc-ecran.joue .rc-graphe-trait { animation: rc-trace 1.5s cubic-bezier(.6, 0, .3, 1) both; animation-delay: calc(var(--k) * .6s + .7s); }
+.rc-graphe-pic circle { fill: #0e1b24; }
+.rc-graphe-pic .halo { transform-box: fill-box; transform-origin: center; animation: rc-pulse 1.6s ease-out infinite; }
+.rc-ecran.joue .rc-graphe-pic { animation: rc-apparait .35s 3.1s both; }
+.rc-trio { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.rc-trio span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.rc-trio i { width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
+.rc-trio b { font-variant-numeric: tabular-nums; }
+.rc-trio-u { font-weight: 500; opacity: .8; }
+
+/* nuage de points (canvas) */
+.rc-nuage {
+  position: relative; width: min(78cqw, 36cqh); aspect-ratio: 1; margin: 3.4cqh 0 3.6cqh 0;
+  border-left: 2px solid rgba(242, 244, 240, .6); border-bottom: 2px solid rgba(242, 244, 240, .6);
+}
+.rc-nuage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.rc-nuage-ax { position: absolute; font: 600 clamp(9px, 2.7cqw, 12px)/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; opacity: .8; white-space: nowrap; }
+.rc-nuage-ax.x { right: 0; top: calc(100% + 7px); }
+.rc-nuage-ax.y { left: 0; bottom: calc(100% + 6px); }
+.rc-nuage-diag { position: absolute; right: 0; bottom: calc(100% + 6px); font: 600 clamp(9px, 2.7cqw, 12px)/1 var(--mono); opacity: .8; white-space: nowrap; }
+.rc-nuage-diag::before { content: ""; display: inline-block; width: 16px; margin-right: 6px; vertical-align: middle; border-top: 2px dashed currentColor; }
+
+/* barres simples (humidité) et doubles (apprentissage) */
+.rc-barres { display: grid; grid-template-columns: repeat(var(--n, 4), 1fr); gap: 3cqw; align-items: end; width: 100%; height: 21cqh; margin: 1.4cqh 0 2cqh; }
+.rc-barres .rc-barre { height: calc(var(--hb, 4%) * .7); }
+.rc-col-val { font: 800 clamp(10px, 3.3cqw, 15px)/1 var(--mono); }
+.rc-barres .rc-col-nom { font-size: clamp(9px, 2.6cqw, 12px); text-transform: none; white-space: nowrap; }
+.rc-barres-duo { gap: 1.8cqw; }
+.rc-barres-duo .rc-pile { position: relative; display: block; flex: 1 1 auto; width: 100%; }
+.rc-barres-duo .rc-pile .rc-barre { position: absolute; left: 0; right: 0; bottom: 0; height: var(--hb); }
+.rc-barres-duo .rc-pile .rc-barre:not(.fantome) { left: 20%; right: 20%; box-shadow: none; }
+.rc-barres-duo .rc-barre.fantome { background: rgba(14, 27, 36, .1); box-shadow: inset 0 0 0 2px rgba(14, 27, 36, .45); }
+
+/* classement (tournoi des corrections, modèle expérimental) */
+.rc-classement { list-style: none; width: 100%; margin: 1.6cqh 0 1.2cqh; padding: 0; display: grid; gap: 1cqh; }
+.rc-cl {
+  position: relative; display: grid; grid-template-columns: 6cqw 1fr auto; align-items: center; column-gap: 2.4cqw;
+  padding: 1cqh 3.4cqw 1.6cqh; border-radius: 14px; background: rgba(14, 27, 36, .08);
+}
+.rc-cl-rang { font-family: var(--titre); font-weight: 900; font-stretch: 70%; font-size: 6.4cqw; line-height: 1; }
+.rc-cl-nom { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; min-width: 0; }
+.rc-cl-nom b { font-weight: 800; font-size: clamp(13px, 4.1cqw, 19px); line-height: 1.15; }
+.rc-cl-nom small { flex-basis: 100%; font: 500 clamp(9px, 2.7cqw, 12px)/1.25 var(--mono); opacity: .78; }
+.rc-cl-val { font: 700 clamp(11px, 3.5cqw, 16px)/1 var(--mono); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rc-cl-barre {
+  position: absolute; left: 3.4cqw; right: 3.4cqw; bottom: .6cqh; height: 4px; border-radius: 4px;
+  background: currentColor; opacity: .85; transform: scaleX(var(--l)); transform-origin: left;
+}
+.rc-ecran.joue .rc-cl-barre { animation: rc-pousse-x .9s var(--courbe-rc) both; animation-delay: calc(var(--d, 0) * 120ms + 600ms); }
+.rc-cl.gagnant { background: #0e1b24; color: #f2f4f0; }
+.rc-cl.gagnant .rc-cl-barre { background: #50f0e6; opacity: 1; }
+.rc-cl.brut { background: transparent; box-shadow: inset 0 0 0 2px rgba(14, 27, 36, .35); }
+.rc-cl.brut .rc-cl-barre { background: #e2530f; opacity: 1; }
+.rc-badge { padding: 4px 7px; border-radius: 999px; background: #50f0e6; color: #0e1b24; font: 700 clamp(8px, 2.3cqw, 11px)/1 var(--mono); letter-spacing: .04em; text-transform: uppercase; }
+.rc-cl:not(.gagnant) .rc-badge { background: #2347a8; color: #f2f4f0; }
+/* sur fond sombre (modèle expérimental) */
+.rc-e-st-exp .rc-cl { background: rgba(242, 244, 240, .12); }
+.rc-e-st-exp .rc-cl.exp { background: #50f0e6; color: #0e1b24; }
+.rc-e-st-exp .rc-cl.exp .rc-cl-barre { background: #0e1b24; }
+.rc-e-st-exp .rc-cl.brut { background: transparent; box-shadow: inset 0 0 0 2px rgba(242, 244, 240, .4); }
+.rc-e-st-exp .rc-cl.brut .rc-cl-barre { background: #ff5050; }
+.rc-e-st-exp .rc-cl { grid-template-columns: 1fr auto; }
+.rc-e-st-exp .rc-cl-rang { display: none; }
+
+.rc-e-st-tournoi .rc-titre.rc-grand { font-size: 9.6cqw; }
+
+/* codes-barres ATMO */
+.rc-codes { display: grid; gap: 1.2cqh; width: 100%; margin: 1cqh 0 1.6cqh; }
+.rc-code-ligne { display: grid; grid-template-columns: 24cqw 1fr; align-items: center; gap: 3cqw; }
+.rc-code-nom { font: 700 clamp(9px, 2.8cqw, 12px)/1.15 var(--mono); text-transform: uppercase; }
+.rc-code { display: block; height: 5cqh; border-radius: 6px; box-shadow: 0 0 0 2px #0e1b24; transform-origin: left; }
+.rc-ecran.joue .rc-code { animation: rc-pousse-x .9s var(--courbe-rc) both; animation-delay: calc(var(--k) * 200ms + 800ms); }
+
+/* autres mesures */
+.rc-lignes-st li { grid-template-columns: auto 1fr auto; align-items: center; }
+.rc-lignes-st .rc-l-nom small { display: block; margin-top: 3px; font: 500 clamp(9px, 2.6cqw, 12px)/1.2 var(--mono); opacity: .75; }
+.rc-lignes-st .rc-l-val { font-size: .76em; text-align: right; }
+.rc-lignes-st .rc-l-fl { font-size: 1.05em; }
+
+/* décors : gouttes (humidité), grains (taille des particules) */
+.rc-gouttes span { border-color: rgba(35, 71, 168, .4); background: radial-gradient(circle at 32% 30%, rgba(255, 255, 255, .55), transparent 60%); }
+.rc-grains span {
+  position: absolute; left: var(--x); top: var(--y); width: var(--s); height: var(--s); border-radius: 50%;
+  border: 2px solid rgba(242, 244, 240, .32);
+  animation: rc-flotte 6s ease-in-out infinite alternate; animation-delay: var(--r);
+}
+@keyframes rc-flotte { to { transform: translate(3cqw, -3cqh); } }
+
 /* ---------- Animations réduites (bouton du pied de page) : tout est affiché directement ---------- */
 html.mouvement-reduit .rc *, html.mouvement-reduit .rc *::before, html.mouvement-reduit .rc *::after { animation: none !important; }
