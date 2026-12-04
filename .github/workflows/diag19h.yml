@@ -7,12 +7,25 @@ permissions:
 jobs:
   diag:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version: 24
-      - run: echo skip
-      - run: node .github/scripts/calibrer.mjs /tmp/cal.json
-      - run: node .github/scripts/diag-res.mjs /tmp/cal.json
+      - name: Requêtes station (comme le navigateur du site)
+        run: |
+          D=$(date -u -d '-6 hours' +%Y-%m-%dT%H:%M:%S%%2B00:00); F=$(date -u +%Y-%m-%dT%H:%M:%S%%2B00:00)
+          for T in quart-horaire horaire; do
+            echo "=== $T"
+            curl -sS -m 40 -D /tmp/h.txt -o /tmp/b.json -H "Origin: https://astraor.github.io" \
+              "https://api.atmosud.org/observations/stations/mesures?station_id=FR03043&polluant_id=68,39,24,17&format=json&temporalite=$T&date_debut=$D&date_fin=$F" ; echo "curl=$?"
+            grep -iE "^HTTP|access-control|content-type|retry|server" /tmp/h.txt
+            echo "taille: $(wc -c < /tmp/b.json)"; head -c 600 /tmp/b.json; echo
+            python3 -c "
+          import json
+          try:
+              j=json.load(open('/tmp/b.json')); m=j.get('mesures',[]); print('mesures:',len(m),'cles:',list(j.keys()))
+              if m: print('derniere:',sorted(m,key=lambda x:x['date_debut'])[-1])
+          except Exception as e: print('JSON illisible',e)
+          "
+          done
+          echo "=== page publiee"
+          curl -sS -m 30 -o /dev/null -w "index %{http_code} %{size_download}\n" https://astraor.github.io/0Capteur_Interne_Qualite_Air/
+          curl -sS -m 30 https://astraor.github.io/0Capteur_Interne_Qualite_Air/ | grep -c "Date.parse(m.date_debut) - res"
