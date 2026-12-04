@@ -143,8 +143,12 @@ async function calculer() {
   const [ref, points] = [await mesuresStation(cfg.station, debut, finRef), await mesuresCapteur(sourceCapteur(), carte, debut, finCapteur)];
   console.log(`Station ${cfg.station} : ${ref.length} valeurs ; capteur : ${points.length} mesures.`);
   const { quarts, heures } = C.apparier(points, ref, periodes);
+  // capteur de CO2 figé (valeur constante alors que la station varie) : ces heures ne disent rien de l'air, on les écarte
+  heures.co2 = C.ecarterCapteurFige(heures.co2, "co2");
   const mesures = {};
   for (const champ of [...C.CHAMPS_PM, "co2"]) mesures[champ] = C.calibrerGrandeur(champ, heures[champ]);
+  if (heures.co2.exclues) mesures.co2.exclues = heures.co2.exclues;
+  if (heures.co2.exclues) console.log(`CO2 : capteur figé vers ${heures.co2.exclues.valeur} ppm pendant ${heures.co2.exclues.heures} h, heures écartées.`);
   const toutesHeures = Object.values(heures).flatMap(h => h.t);
   const date = iso(maintenant);
   const resultat = {

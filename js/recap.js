@@ -494,7 +494,8 @@
       if (!b || !Number.isFinite(b.rmse) || !ids.length) return null;
       const id = m.retenu && m.modeles[m.retenu] ? m.retenu : ids.sort((x, y) => m.modeles[x].rmse - m.modeles[y].rmse)[0];
       const c = m.modeles[id];
-      return { k, id, brut: b.rmse, corr: c.rmse, biais: b.biais, gain: b.rmse > 0 ? (1 - c.rmse / b.rmse) * 100 : 0 };
+      return { k, id, brut: b.rmse, corr: c.rmse, biais: b.biais, gain: b.rmse > 0 ? (1 - c.rmse / b.rmse) * 100 : 0,
+        applique: !!(m.retenu && m.modeles[m.retenu]), refus: m.refus || null, exclues: m.exclues || null, heures: m.heures };
     }).filter(Boolean);
 
     // Colocalisation : dates (fin absente ou à venir : en cours)
@@ -507,7 +508,7 @@
       station: true, periode: d.periode, champ, unite: uniteDe(champ),
       nom: (C.station && C.station.nom) || nomStationCourt(), court: nomStationCourt(C.station && C.station.nom),
       heures: n, jours: M.jours || new Set(T.map(minuit)).size, T, ser, brut, candidats, meilleur, retenu, corr,
-      poids: M.poids, validation: M.validation, moyY, moyX,
+      poids: M.poids, validation: M.validation, refus: M.refus || null, moyY, moyX,
       surplus: moyY > 0 ? (moyX / moyY - 1) * 100 : null,
       gain: brut.rmse > 0 ? (1 - corr.rmse / brut.rmse) * 100 : 0,
       accord: { brut: okX / n * 100, corr: okC / n * 100, haut: hautX / n * 100, bas: basX / n * 100, nY, nX, nC },
@@ -1152,13 +1153,26 @@
         const g = S.brut.rmse > 0 ? (1 - S.meilleur.rmse / S.brut.rmse) * 100 : 0;
         c.append(a(h("p", "rc-sous rc-fort", t("st.tournoi.gagnant", { nom: nomModele(S.meilleur.id), g: nb(g, 0) })), "monte", 6));
         const notes = [t(S.validation === "jour" ? "st.tournoi.note_jour" : "st.tournoi.note_tranche")];
-        // Corrections au coude à coude (écart relatif entre la meilleure et la moins bonne sous 5 %) : on le dit, à la
-        // place de la note sur le choix du site (l'écran n'a pas la place pour les trois)
+        // Une phrase selon le scénario (elle explique ce que le site fait de ce classement) :
+        //  - rien d'appliqué : on dit pourquoi (gain sous le seuil, coefficients hors bornes, pas assez d'heures) ;
+        //  - corrections au coude à coude (écart relatif entre la meilleure et la moins bonne sous 5 %) : on le dit, à la
+        //    place de la note sur la validation (l'écran n'a pas la place pour les deux) ;
+        //  - le vainqueur est le modèle du site ;
+        //  - le site garde un modèle plus simple : le vainqueur ne le bat pas d'au moins 3 % (règle de parcimonie) ;
+        //  - sinon : le site ne change de modèle qu'après une victoire nette.
         const pire = S.candidats[S.candidats.length - 1];
         const egalite = S.candidats.length >= 2 && S.meilleur.rmse > 0 && (pire.rmse - S.meilleur.rmse) / S.meilleur.rmse < 0.05;
-        if (egalite) notes.splice(0, notes.length, t("st.tournoi.egalite", { p: 5 }));
-        else if (S.retenu && S.retenu.id !== S.meilleur.id) notes.push(t("st.tournoi.prudence", { nom: nomModele(S.retenu.id) }));
-        if (!S.retenu) notes.push(t("st.tournoi.aucun"));
+        const ORDRE = ["ratio", "lineaire", "lineaire_hr", "hygroscopique"];
+        const plusSimple = S.retenu && ORDRE.indexOf(S.retenu.id) >= 0 && ORDRE.indexOf(S.retenu.id) < ORDRE.indexOf(S.meilleur.id);
+        let phrase;
+        if (!S.retenu) phrase = t(S.refus === "gain" ? "st.tournoi.aucun_gain" : S.refus === "bornes" ? "st.tournoi.aucun_bornes" : S.refus === "donnees" ? "st.tournoi.aucun_donnees" : "st.tournoi.aucun", { g: nb(Math.max(0, S.gain), 0), seuil: 10 });
+        else if (egalite) phrase = t("st.tournoi.egalite_site", { p: 5, nom: nomModele(S.retenu.id) });
+        else if (S.retenu.id === S.meilleur.id) phrase = t("st.tournoi.applique");
+        else if (plusSimple) phrase = t("st.tournoi.simple", { nom: nomModele(S.retenu.id), gagnant: nomModele(S.meilleur.id), p: 3 });
+        else phrase = t("st.tournoi.prudence", { nom: nomModele(S.retenu.id) });
+        if (!S.retenu && egalite) notes.splice(0, notes.length, t("st.tournoi.egalite", { p: 5 }), phrase);
+        else if (egalite && S.retenu) notes.splice(0, notes.length, phrase);
+        else notes.push(phrase);
         c.append(a(h("p", "rc-note", notes.join(" ")), "monte", 7));
         e.resume = t("st.tournoi.titre") + " : " + t("st.tournoi.gagnant", { nom: nomModele(S.meilleur.id), g: nb(g, 0) });
         return e;
@@ -1297,11 +1311,21 @@
           table.append(li);
         });
         c.append(table);
+        // Phrases selon le scénario (au plus deux, les plus utiles d'abord) :
+        //  CO₂ : capteur figé (heures écartées) > déjà proche de la station, rien d'appliqué > simple décalage appliqué ;
+        //  particules : celles dont la correction n'est pas encore appliquée.
+        const phrases = [];
         const co2 = S.autres.find(x => x.k === "co2");
-        if (co2 && Number.isFinite(co2.biais) && Math.abs(co2.biais) >= 5) {
-          c.append(a(h("p", "rc-sous rc-fort", t("st.autres.co2", { v: (co2.biais > 0 ? "+" : "−") + nb(Math.abs(co2.biais), 0) })), "monte", 6));
+        if (co2) {
+          if (co2.exclues && co2.exclues.heures > 0) phrases.push(t("st.autres.co2_fige", { v: nb(co2.exclues.valeur, 0), h: nb(co2.exclues.heures, 0) }));
+          if (!co2.applique && co2.refus === "gain") phrases.push(t("st.autres.co2_proche", { e: nb(co2.brut, 0) }));
+          else if (!co2.applique && co2.refus === "donnees") phrases.push(t("st.autres.co2_donnees", { h: nb(co2.heures || 0, 0) }));
+          else if (co2.applique && Number.isFinite(co2.biais) && Math.abs(co2.biais) >= 5) phrases.push(t("st.autres.co2", { v: (co2.biais > 0 ? "+" : "−") + nb(Math.abs(co2.biais), 0) }));
         }
-        c.append(a(h("p", "rc-note", t("st.autres.note")), "monte", 7));
+        const pmSans = S.autres.filter(x => x.k !== "co2" && !x.applique);
+        if (pmSans.length) phrases.push(t("st.autres.pm_non", { liste: pmSans.map(x => nomDe(x.k)).join(", "), seuil: 10 }));
+        phrases.slice(0, 2).forEach((txt, i) => c.append(a(h("p", "rc-sous rc-fort", txt), "monte", 6 + i * 0.5)));
+        c.append(a(h("p", "rc-note", t("st.autres.note")), "monte", 7.5));
         e.resume = t("st.autres.sur");
         return e;
       },
