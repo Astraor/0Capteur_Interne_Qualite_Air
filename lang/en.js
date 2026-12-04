@@ -48,6 +48,10 @@ window.I18N_DICT.en = {
   "jeu.stress_fin": "This PC's limit: ≈ {n} particles",
   "jeu.stress_info": "Estimated load: CPU (page thread) ≈ {cpu}% · rendering and GPU ≈ {gpu} ms per frame · JS memory {ram} MB · {coeurs} cores",
   "jeu.stress_info_sansram": "Estimated load: CPU (page thread) ≈ {cpu}% · rendering and GPU ≈ {gpu} ms per frame · memory n/a (this browser does not expose it) · {coeurs} cores",
+  "jeu.max": "⚠ All cores: maximum load (30 s)",
+  "jeu.max_confirme": "⚠ Click again to start (your PC will heat up)",
+  "jeu.max_marche": "{n} cores flat out · {s} s · stop",
+  "jeu.max_info": "All cores: {n} parallel computations (≈ 100% each) on top of the page → estimated total CPU ≈ {cpu}% across {coeurs} cores",
   "tampon.texte": "LIVE · PM1 PM2.5 PM10 · CO2 · TEMPERATURE · ",
 
   /* ---------- Verdict ---------- */

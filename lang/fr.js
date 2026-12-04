@@ -53,6 +53,10 @@ window.I18N_DICT.fr = {
   "jeu.stress_fin": "Plafond de ce PC : ≈ {n} particules",
   "jeu.stress_info": "Charge estimée : CPU (fil de la page) ≈ {cpu} % · rendu et carte graphique ≈ {gpu} ms par image · mémoire JS {ram} Mo · {coeurs} cœurs",
   "jeu.stress_info_sansram": "Charge estimée : CPU (fil de la page) ≈ {cpu} % · rendu et carte graphique ≈ {gpu} ms par image · mémoire n/d (ce navigateur ne la donne pas) · {coeurs} cœurs",
+  "jeu.max": "⚠ Tous les cœurs : charge maximale (30 s)",
+  "jeu.max_confirme": "⚠ Cliquez encore pour lancer (le PC va chauffer)",
+  "jeu.max_marche": "{n} cœurs à fond · {s} s · arrêter",
+  "jeu.max_info": "Tous les cœurs : {n} calculs en parallèle (≈ 100 % chacun) en plus de la page → CPU total estimé ≈ {cpu} % sur {coeurs} cœurs",
   "tampon.texte": "EN DIRECT · PM1 PM2.5 PM10 · CO2 · TEMPÉRATURE · ",
 
   /* ---------- Verdict ---------- */

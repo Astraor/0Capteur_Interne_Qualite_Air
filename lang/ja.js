@@ -49,6 +49,10 @@ window.I18N_DICT.ja = {
   "jeu.stress_fin": "このPCの上限：約 {n} 粒子",
   "jeu.stress_info": "推定負荷：CPU（ページのスレッド）約{cpu}% · 描画とGPU 約{gpu} ms/フレーム · JSメモリ {ram} MB · {coeurs}コア",
   "jeu.stress_info_sansram": "推定負荷：CPU（ページのスレッド）約{cpu}% · 描画とGPU 約{gpu} ms/フレーム · メモリ不明（このブラウザは非対応） · {coeurs}コア",
+  "jeu.max": "⚠ 全コア：最大負荷（30秒）",
+  "jeu.max_confirme": "⚠ もう一度クリックで開始（PCが熱くなります）",
+  "jeu.max_marche": "{n}コアをフル稼働 · {s}秒 · 停止",
+  "jeu.max_info": "全コア：ページに加えて{n}個の並列計算（各約100%）→ 推定CPU合計 約{cpu}%（{coeurs}コア）",
   "tampon.texte": "ライブ · PM1 PM2.5 PM10 · CO2 · 温度 · ",
 
   /* ---------- 判定 ---------- */

@@ -1704,6 +1704,7 @@
         </div>
         <button type="button" class="jeu-chaos" id="jeu-chaos" aria-pressed="false" aria-label="Mode chaos" data-i18n-attr="aria-label:jeu.chaos_aria"><span data-i18n="jeu.chaos">CHAOS</span></button>
         <button type="button" class="jeu-stress" id="jeu-stress" data-etat="repos" aria-pressed="false" aria-label="⚠ Stress test : peut faire crasher votre PC"><span id="jeu-stress-texte">⚠ Stress test : peut faire crasher votre PC</span></button>
+        <button type="button" class="jeu-stress" id="jeu-stress-max" data-etat="repos" aria-pressed="false"><span id="jeu-stress-max-texte">⚠ Tous les cœurs</span></button>
         <p class="jeu-stress-info" id="jeu-stress-info" hidden></p>
       </div>
 
@@ -2151,9 +2152,9 @@
 <!-- Traductions : un fichier par langue, puis le moteur. L'ordre compte (voir js/i18n.js).
      ?v=… : à changer à chaque modification de ces fichiers, sinon le navigateur peut garder l'ancienne version en cache
      (la page affichait alors les noms des clés, « pied.devise »…). -->
-<script src="lang/fr.js?v=20261204d"></script>
-<script src="lang/en.js?v=20261204d"></script>
-<script src="lang/ja.js?v=20261204d"></script>
+<script src="lang/fr.js?v=20261205a"></script>
+<script src="lang/en.js?v=20261205a"></script>
+<script src="lang/ja.js?v=20261205a"></script>
 <script src="js/i18n.js?v=20261124b"></script>
 <!-- Logo LED de la carte : onglet animé, écran d'entrée, introduction, chargement, pied de page (initLogosLed) -->
 <script src="js/logo-led.js?v=20261129a"></script>
@@ -6355,6 +6356,7 @@ function creerNuage() {
     if (precedent) fpsMoy += (Math.min(240, 1000 / (temps - precedent)) - fpsMoy) * 0.08;
     precedent = temps;
     if (enStress) pasStress(temps);
+    else if (maxi.etat === "marche" && temps - stress.maj > 250) { stress.maj = temps; ecrireReglages(); }
     if (++compte % 20 === 1) lireCouleur();
     // au-delà de 1,5 image d'un coup, le temps est découpé en petits pas pour que les chocs restent justes
     // (téléphone hors jeu : pas de 2,5 images au plus).
@@ -6456,6 +6458,58 @@ function creerNuage() {
   // ---- Stress test : le nombre de grains grimpe d'environ 0,4 % par image (×1,3 par seconde) jusqu'à ce que la machine passe sous SEUIL_FPS
   // images/s de façon durable (ou sous 9 images/s : arrêt immédiat, pour ne pas figer le navigateur). Les grains ajoutés
   // sont retirés à la fin, et le plafond mesuré est affiché sur le bouton.
+  // ---- « Tous les cœurs » : la page seule n'occupe qu'un cœur du processeur (JavaScript est mono-fil). Ce bouton lance un
+  // calcul de chocs de particules dans autant de Web Workers (un par cœur moins un), sans dessin, pendant 30 s au plus : le
+  // processeur est alors vraiment chargé. Le code des workers est local (Blob), il n'accède ni au réseau ni à la page.
+  const maxi = { etat: "repos", armeJusque: 0, workers: [], url: "", minuteur: 0, debut: 0 };
+  const CODE_CALCUL = `
+    const N = 5000, L = 1000, H = 700, C = 16, NX = Math.ceil(L / C), NY = Math.ceil(H / C);
+    const x = new Float32Array(N), y = new Float32Array(N), vx = new Float32Array(N), vy = new Float32Array(N);
+    for (let i = 0; i < N; i++) { x[i] = Math.random() * L; y[i] = Math.random() * H; vx[i] = (Math.random() - .5) * 6; vy[i] = (Math.random() - .5) * 6; }
+    const tete = new Int32Array(NX * NY), suite = new Int32Array(N);
+    let pas = 0, dernier = performance.now();
+    for (;;) {
+      tete.fill(-1);
+      for (let i = 0; i < N; i++) {
+        x[i] += vx[i]; y[i] += vy[i];
+        if (x[i] < 0 || x[i] > L) { vx[i] = -vx[i]; x[i] = Math.min(L, Math.max(0, x[i])); }
+        if (y[i] < 0 || y[i] > H) { vy[i] = -vy[i]; y[i] = Math.min(H, Math.max(0, y[i])); }
+        const c = Math.min(NX - 1, x[i] / C | 0) + Math.min(NY - 1, y[i] / C | 0) * NX;
+        suite[i] = tete[c]; tete[c] = i;
+      }
+      for (let i = 0; i < N; i++) {
+        const cx = Math.min(NX - 1, x[i] / C | 0), cy = Math.min(NY - 1, y[i] / C | 0);
+        for (let gy = Math.max(0, cy - 1); gy <= Math.min(NY - 1, cy + 1); gy++)
+          for (let gx = Math.max(0, cx - 1); gx <= Math.min(NX - 1, cx + 1); gx++)
+            for (let j = tete[gx + gy * NX]; j >= 0; j = suite[j]) {
+              if (j <= i) continue;
+              const dx = x[j] - x[i], dy = y[j] - y[i], d2 = dx * dx + dy * dy;
+              if (d2 > 0 && d2 < 25) { const d = Math.sqrt(d2), nx = dx / d, ny = dy / d, v = (vx[i] - vx[j]) * nx + (vy[i] - vy[j]) * ny;
+                if (v > 0) { vx[i] -= v * nx; vy[i] -= v * ny; vx[j] += v * nx; vy[j] += v * ny; } }
+            }
+      }
+      pas++;
+      const t = performance.now();
+      if (t - dernier > 1000) { postMessage(pas); pas = 0; dernier = t; }
+    }`;
+  function finMax() {
+    clearTimeout(maxi.minuteur);
+    maxi.workers.forEach(w => w.terminate());
+    maxi.workers = [];
+    if (maxi.url) { URL.revokeObjectURL(maxi.url); maxi.url = ""; }
+    maxi.etat = "repos";
+    ecrireReglages();
+  }
+  function demarrerMax() {
+    if (tactile() || !window.Worker) { maxi.etat = "repos"; return; }
+    const n = Math.max(1, Math.min(31, (navigator.hardwareConcurrency || 4) - 1));
+    try {
+      maxi.url = URL.createObjectURL(new Blob([CODE_CALCUL], { type: "text/javascript" }));
+      for (let i = 0; i < n; i++) maxi.workers.push(new Worker(maxi.url));
+    } catch (e) { finMax(); return; }
+    maxi.etat = "marche"; maxi.debut = performance.now();
+    maxi.minuteur = setTimeout(finMax, 30000);
+  }
   let minuteurStress = 0;
   function pasStress(temps) {
     if (fpsMoy >= SEUIL_FPS) {
@@ -6486,6 +6540,7 @@ function creerNuage() {
   function reinitialiserJeu() {
     chaos = false;
     clearTimeout(minuteurStress);
+    if (maxi.etat !== "repos") finMax();
     if (stress.etat !== "repos") { stress.etat = "repos"; stress.n = 0; ajusterCible(); eteindre(Math.max(0, vivants - cible)); }
     if (!bonus) return;
     bonus = 0;
@@ -6495,11 +6550,21 @@ function creerNuage() {
 
   // Textes et états des boutons du mode jeu, selon les réglages et la langue.
   const ids = n => document.getElementById(n);
-  const reglages = { nbMoins: ids("jeu-nb-moins"), nbPlus: ids("jeu-nb-plus"), nb: ids("jeu-nb-texte"), chaos: ids("jeu-chaos"), stress: ids("jeu-stress"), stressTexte: ids("jeu-stress-texte"), info: ids("jeu-stress-info") };
+  const reglages = { nbMoins: ids("jeu-nb-moins"), nbPlus: ids("jeu-nb-plus"), nb: ids("jeu-nb-texte"), chaos: ids("jeu-chaos"), stress: ids("jeu-stress"), stressTexte: ids("jeu-stress-texte"), info: ids("jeu-stress-info"), max: ids("jeu-stress-max"), maxTexte: ids("jeu-stress-max-texte") };
   function ecrireReglages() {
     const r = reglages;
     if (r.nb) r.nb.textContent = trad("jeu.plus", { n: nb(cible, 0) });
     if (r.chaos) r.chaos.setAttribute("aria-pressed", String(chaos));
+    if (r.max && r.maxTexte) {
+      const e = maxi.etat;
+      const texte = e === "arme" ? trad("jeu.max_confirme")
+        : e === "marche" ? trad("jeu.max_marche", { n: nb(maxi.workers.length, 0), s: nb(Math.max(0, 30 - Math.round((performance.now() - maxi.debut) / 1000)), 0) })
+        : trad("jeu.max");
+      r.max.dataset.etat = e;
+      r.max.setAttribute("aria-pressed", String(e === "marche"));
+      r.max.setAttribute("aria-label", texte);
+      if (r.maxTexte.textContent !== texte) r.maxTexte.textContent = texte;
+    }
     if (r.stress && r.stressTexte) {
       const e = stress.etat;
       const texte = e === "arme" ? trad("jeu.stress_confirme")
@@ -6514,12 +6579,16 @@ function creerNuage() {
       // on le déduit de ce qu'il laisse voir : temps de calcul de la page par image, reste du temps d'image (rendu, carte
       // graphique), mémoire JavaScript (Chrome seulement). Rien n'est envoyé nulle part, rien d'identifiant n'est lu.
       if (r.info) {
-        r.info.hidden = !(e === "marche" || e === "fini");
+        r.info.hidden = !(e === "marche" || e === "fini" || maxi.etat === "marche");
         if (!r.info.hidden) {
           const image = 1000 / Math.max(1, fpsMoy), cpu = Math.min(100, 100 * msJs / image), rendu = Math.max(0, image - msJs);
           const m = performance && performance.memory ? performance.memory.usedJSHeapSize / 1048576 : null;
           const p = { cpu: nb(Math.round(cpu), 0), gpu: nb(Math.round(rendu * 10) / 10, 1), coeurs: nb(navigator.hardwareConcurrency || 0, 0) };
           r.info.textContent = m === null ? trad("jeu.stress_info_sansram", p) : trad("jeu.stress_info", Object.assign(p, { ram: nb(Math.round(m), 0) }));
+          if (maxi.etat === "marche") {   // processus de calcul à 100 % + part de la page, sur l'ensemble des cœurs
+            const coeurs = Math.max(1, navigator.hardwareConcurrency || 1);
+            r.info.textContent = trad("jeu.max_info", { n: nb(maxi.workers.length, 0), cpu: nb(Math.round(Math.min(100, (maxi.workers.length + cpu / 100) / coeurs * 100)), 0), coeurs: nb(coeurs, 0) });
+          }
         }
       }
     }
@@ -6606,6 +6675,17 @@ function creerNuage() {
       clic(reglages.nbMoins, () => changerNombre(-1));
       clic(reglages.nbPlus, () => changerNombre(1));
       clic(reglages.chaos, () => { chaos = !chaos; });
+      clic(reglages.max, () => {
+        if (tactile()) return;
+        const t = performance.now();
+        if (maxi.etat === "marche") finMax();
+        else if (maxi.etat === "arme" && t < maxi.armeJusque) demarrerMax();
+        else {
+          clearTimeout(maxi.minuteur);
+          maxi.etat = "arme"; maxi.armeJusque = t + 4000;
+          maxi.minuteur = setTimeout(() => { if (maxi.etat === "arme") { maxi.etat = "repos"; ecrireReglages(); } }, 4000);
+        }
+      });
       clic(reglages.stress, () => {
         if (tactile()) return;
         const t = performance.now();
@@ -7107,7 +7187,17 @@ function initStoryScrolling() {
 
     // Barre de progression de la page
     const maximum = g.doc - vh;
-    const pb = maximum > 0 ? Math.round(borne(y / maximum) * 2000) / 2000 : 0;
+    // Cocher une case allonge ou raccourcit la page (légende, note, graphique) : y / maximum bougeait alors sans que l'on
+    // défile. Quand la hauteur change sans défilement, on garde la valeur affichée (decal compense l'écart), puis cet écart
+    // s'efface au fil du défilement (il est nul après 2 écrans) et la jauge est toujours à 0 en haut et à 1 en bas.
+    const brut = maximum > 0 ? y / maximum : 0;
+    if (memo.maxBarre !== undefined) {
+      if (maximum !== memo.maxBarre && y === memo.yBarre) memo.decal += memo.brutBarre - brut;
+      memo.decal *= Math.max(0, 1 - Math.abs(y - memo.yBarre) / (2 * vh));
+    } else memo.decal = 0;
+    memo.maxBarre = maximum; memo.yBarre = y; memo.brutBarre = brut;
+    if (y <= 0 || y >= maximum) memo.decal = 0;
+    const pb = maximum > 0 ? Math.round(borne(brut + memo.decal) * 2000) / 2000 : 0;
     if (barre && (tout || pb !== memo.barre)) { if (!tout) memo.barre = pb; pose(barre, "transform", "scaleX(" + pb + ")"); }
 
     // Bandeau
