@@ -53,6 +53,7 @@ export const GAIN_COMPLEXITE = 0.03;  // un modèle à paramètre en plus doit f
 export const W_HYGRO = 0.98;          // modèle hygroscopique seulement à pleine confiance (il ne se « replie » pas)
 export const UPTIME_MIN_S = 300;      // 5 min après un démarrage : capteurs pas encore stabilisés
 export const JOURS_ENRICHI = 3;       // jours de classes de taille avant que le modèle enrichi puisse être appliqué
+export const HEURES_MIN_TRANCHE_ENRICHI = 24;   // en dessous, le modèle enrichi (5 coefficients) d'une tranche n'est pas fiable : pas de courbe
 export const CLASSES = ["x_n03_05", "x_n05_1", "x_n1_25", "x_n25_5", "x_n5_10"];   // champs envoyés par la carte
 const HUBER_C = 1.345;                // réglage classique (95 % d'efficacité si les erreurs sont normales)
 const GRILLE_K = Array.from({ length: 50 }, (_, i) => +(0.02 * (i + 1)).toFixed(2));   // 0,02 … 1,00
@@ -167,16 +168,25 @@ export function predire(coef, x, h, f, T) {
 
 // Modèle enrichi (voir 8.) : une variable manquante prend sa valeur de référence (son terme vaut alors 0).
 // La même formule est codée dans le site (corrigerEnrichi, index.html) : à garder identique.
+// Les variables h, f et T sont ramenées dans la plage vue à l'apprentissage (coef.plage) : un modèle appris sur quelques
+// heures d'air sec ne doit pas extrapoler de façon linéaire quand l'humidité ou la température change (c'est ce qui
+// donnait des valeurs négatives, ramenées à 0). predireEnrichiBrut renvoie la valeur AVANT le plancher à 0.
+export function predireEnrichiBrut(coef, x, h, f, T) {
+  const dans = (v, ref, p) => { const w = Number.isFinite(v) ? v : ref; return p ? Math.min(p[1], Math.max(p[0], w)) : w; };
+  const pl = coef.plage || {};
+  const hh = dans(h, coef.h0, pl.h), ff = dans(f, coef.f0, pl.f), TT = dans(T, coef.T0, pl.T);
+  return coef.a * x + coef.b + coef.c * (hh - coef.h0) + coef.d * x * (ff - coef.f0) + coef.e * (TT - coef.T0);
+}
 export function predireEnrichi(coef, x, h, f, T) {
-  const hh = Number.isFinite(h) ? h : coef.h0, ff = Number.isFinite(f) ? f : coef.f0, TT = Number.isFinite(T) ? T : coef.T0;
-  return Math.max(0, coef.a * x + coef.b + coef.c * (hh - coef.h0) + coef.d * x * (ff - coef.f0) + coef.e * (TT - coef.T0));
+  return Math.max(0, predireEnrichiBrut(coef, x, h, f, T));
 }
 function ajusterEnrichi(d) {
   const h0 = moyenne(d.h), f0 = moyenne(d.f), T0 = moyenne(d.T);
   const r = huber(d.x.map((x, i) => [1, x, d.h[i] - h0, x * (d.f[i] - f0), d.T[i] - T0]), d.y);
   if (!r || !r.beta.every(Number.isFinite)) return null;
   const [b, a, c, dd, e] = r.beta;   // colonnes : 1 (ordonnée b), x (pente a), h, x·f, T
-  return { modele: "enrichi", a, b, c, d: dd, e, h0, f0, T0 };
+  const etendue = v => { const w = v.filter(Number.isFinite); return w.length ? [Math.min(...w), Math.max(...w)] : undefined; };
+  return { modele: "enrichi", a, b, c, d: dd, e, h0, f0, T0, plage: { h: etendue(d.h), f: etendue(d.f), T: etendue(d.T) } };
 }
 
 function ajusterModele(modele, d) {
@@ -270,7 +280,7 @@ function validationCroisee(modele, d, blocs, parTranche) {
     const coef = ajusterModele(modele, app);
     if (!coef) return null;
     test.forEach(i => { pred[i] = predire(coef, d.x[i], d.h[i], d.f && d.f[i], d.T && d.T[i]); });
-    if (parTranche) parTranche.push({ ...bornesTranche(j), coef });
+    if (parTranche) parTranche.push({ ...bornesTranche(j), coef, n: app.x.length });
   }
   return pred;
 }
@@ -379,7 +389,9 @@ function calibrerStandard(champ, d) {
 const rmse = (p, r) => (p.length ? Math.sqrt(p.reduce((s, v, i) => s + (v - r[i]) ** 2, 0) / p.length) : NaN);
 const sousEnsemble = (d, idx) => Object.fromEntries(Object.entries(d).filter(([, v]) => Array.isArray(v)).map(([k, v]) => [k, idx.map(i => v[i])]));
 const arrondiCoef = c => ({ a: arrondi(c.a, 4), b: arrondi(c.b, 3), c: arrondi(c.c, 4), d: arrondi(c.d, 4), e: arrondi(c.e, 4),
-  h0: arrondi(c.h0, 1), f0: arrondi(c.f0, 4), T0: arrondi(c.T0, 1) });
+  h0: arrondi(c.h0, 1), f0: arrondi(c.f0, 4), T0: arrondi(c.T0, 1),
+  // plage d'apprentissage (humidité, part de fines, température) : le site y ramène les variables, comme predireEnrichi
+  plage: c.plage ? { h: c.plage.h && c.plage.h.map(v => arrondi(v, 1)), f: c.plage.f && c.plage.f.map(v => arrondi(v, 4)), T: c.plage.T && c.plage.T.map(v => arrondi(v, 1)) } : undefined });
 
 function calibrerEnrichi(champ, d, standard) {
   const idx = d.y.map((_, i) => i).filter(i => Number.isFinite(d.f && d.f[i]));
@@ -406,7 +418,10 @@ function calibrerEnrichi(champ, d, standard) {
     etat: "apprentissage",
     tranche: typeof blocs[0] === "string" ? "jour" : `${BLOC_COURT_H} h`,
     coef: arrondiCoef(complet),   // confiance complète (trait expérimental hors des tranches validées)
-    par_tranche: parTranche.map(p => ({ debut: new Date(p.debut).toISOString(), fin: new Date(p.fin).toISOString(), ...arrondiCoef(p.coef) })),
+    // fiable : faux si le modèle ajusté sans cette tranche repose sur trop peu d'heures ou sort des bornes physiques ;
+    // le site ne trace alors aucune courbe expérimentale pour la tranche (un trou, jamais un faux 0)
+    par_tranche: parTranche.map(p => ({ debut: new Date(p.debut).toISOString(), fin: new Date(p.fin).toISOString(),
+      fiable: p.n >= HEURES_MIN_TRANCHE_ENRICHI && coefficientsPlausibles(p.coef), ...arrondiCoef(p.coef) })),
     poids: arrondi(w, 2),
     rmse_brut: arrondi(rmseBrut, 2),
     rmse_actuel: actuel === null ? null : arrondi(actuel, 2),
