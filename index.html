@@ -2135,9 +2135,9 @@
 <!-- Traductions : un fichier par langue, puis le moteur. L'ordre compte (voir js/i18n.js).
      ?v=… : à changer à chaque modification de ces fichiers, sinon le navigateur peut garder l'ancienne version en cache
      (la page affichait alors les noms des clés, « pied.devise »…). -->
-<script src="lang/fr.js?v=20261203j"></script>
-<script src="lang/en.js?v=20261203j"></script>
-<script src="lang/ja.js?v=20261203j"></script>
+<script src="lang/fr.js?v=20261204a"></script>
+<script src="lang/en.js?v=20261204a"></script>
+<script src="lang/ja.js?v=20261204a"></script>
 <script src="js/i18n.js?v=20261124b"></script>
 <!-- Logo LED de la carte : onglet animé, écran d'entrée, introduction, chargement, pied de page (initLogosLed) -->
 <script src="js/logo-led.js?v=20261129a"></script>
@@ -4033,12 +4033,17 @@ const URL_REF_STATION = "https://www.atmosud.org/";
 const CODES_REF = { "68": "pm1", "39": "pm25", "24": "pm10", "17": "co2" };   // codes ISO des polluants
 const REF_QUART_MAX_MS = 7 * 86400000 + 3600000;   // au-delà : moyennes horaires de la station (réponse 4 fois plus légère)
 const REF_FRAICHEUR_MS = 5 * 60000;                // la station publie au quart d'heure, avec 15 à 30 min de retard
+// Nouvel essai après une panne d'AtmoSud (réponse trop lente ou absente) : rapide au début, car l'API est surtout
+// capricieuse par à-coups, puis espacé (2 min) ; la page se redessine toute seule à chaque essai.
+const REF_REESSAIS_MS = [5000, 15000, 40000];
 const REF_REESSAI_MS = 2 * 60000;
+const refReessai = n => REF_REESSAIS_MS[n - 1] || REF_REESSAI_MS;
 const CALIBRAGE_FRAICHEUR_MS = 3600000;            // calibration.json est recalculé toutes les heures pendant une colocalisation
 let refActive = lireMemoire("station-ref") === true;
 let refDonnees = null;     // { debut, fin, res, quand, series: { pm25: [{ t, v }] }, derniere }
 let refEnCours = null;     // requête en cours (une seule à la fois)
-let refEchec = null;       // { quand, message } : dernière erreur (on réessaie au bout de REF_REESSAI_MS)
+let refEchec = null;       // { quand, message, n } : dernière erreur et nombre d'échecs de suite (délai du nouvel essai : refReessai(n))
+let refMinuterie = 0;      // redessin programmé pour le prochain essai
 let refsAffichees = null;  // courbes de la station du dernier dessin (null : aucune valeur sur la période affichée)
 let calibrage = null;      // contenu de calibration.json
 let calibrageQuand = 0;
@@ -4292,8 +4297,9 @@ const isoRef = t => new Date(t).toISOString().replace(/\.\d{3}Z$/, "+00:00");
 
 // Délai maximal d'une requête : sans lui, une réponse qui ne venait jamais (réseau, serveur d'AtmoSud) laissait la
 // requête « en cours » pour toujours, et la station n'était plus jamais rechargée jusqu'au rechargement de la page.
-// Une année d'heures demande ~50 s à l'API (35 000 valeurs) : délai plus long au-delà de 30 jours.
-const refDelai = (debut, fin) => (fin - debut > 30 * 86400000 ? 120000 : 30000);
+// Une année d'heures demande ~50 s à l'API (35 000 valeurs) : délai plus long au-delà de 30 jours. Même sur quelques
+// heures, l'API met parfois plus de 30 s à répondre aux heures de pointe : 60 s avant d'abandonner (puis nouvel essai).
+const refDelai = (debut, fin) => (fin - debut > 30 * 86400000 ? 120000 : 60000);
 async function chargerRef(debut, fin, res) {
   const depart = Math.floor(debut / res) * res - res;
   const params = new URLSearchParams({
@@ -4356,16 +4362,21 @@ function donneesRef(debut, fin) {
   const couvre = d && d.res === res && d.debut <= debut + 60000 && d.fin >= Math.min(fin, d.quand) - 60000;
   const frais = d && Date.now() - d.quand < REF_FRAICHEUR_MS;
   if (couvre && frais) return d;
-  if (!refEnCours && !(refEchec && Date.now() - refEchec.quand < REF_REESSAI_MS)) {
+  if (!refEnCours && !(refEchec && Date.now() - refEchec.quand < refReessai(refEchec.n))) {
     // données qui couvrent déjà la période mais un peu anciennes : on ne redemande que les 2 derniers intervalles
     // (et ce qui a suivi), raccordés au reste
     const depuis = couvre && d.derniere ? Math.max(debut, d.derniere - 2 * res) : null;
     refEnCours = chargerRef(depuis || debut, fin, res)
       .then(r => { refDonnees = depuis ? fusionnerRef(d, r, debut) : r; refEchec = null; })
-      .catch(e => { refEchec = { quand: Date.now(), message: e.message }; })
+      .catch(e => { refEchec = { quand: Date.now(), message: e.message, n: (refEchec ? refEchec.n : 0) + 1 }; })
       .finally(() => {
         refEnCours = null;
         if (refActive && cache) afficherTout(); else ecrireEtatRef();
+        // après un échec : le dessin est refait au moment du nouvel essai (sinon il attendrait l'actualisation suivante)
+        if (refEchec) {
+          clearTimeout(refMinuterie);
+          refMinuterie = setTimeout(() => { if (refActive && cache && !document.hidden) afficherTout(); }, refReessai(refEchec.n) + 100);
+        }
       });
     ecrireEtatRef();
   }
@@ -4417,6 +4428,10 @@ function ecrireEtatRef() {
       if (refEchec && !refDonnees) {
         ligneRef.classList.add("erreur");
         ligneRef.textContent = trad("ref.erreur", { nom: STATION_REF.nom });
+      } else if (refEchec && refDonnees) {
+        // panne passagère : la dernière courbe reçue reste affichée, avec l'heure de sa réception
+        ligneRef.classList.add("erreur");
+        ligneRef.textContent = trad("ref.perimees", { nom: STATION_REF.nom, heure: I18N.date(refDonnees.quand, { hour: "2-digit", minute: "2-digit" }) });
       } else if (!refDonnees) {
         ligneRef.textContent = trad("ref.chargement", { nom: STATION_REF.nom });
       } else {
