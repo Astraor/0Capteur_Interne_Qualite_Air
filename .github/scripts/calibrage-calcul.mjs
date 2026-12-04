@@ -291,6 +291,8 @@ function bornesTranche(j) {
   return { debut: j * duree, fin: (j + 1) * duree };
 }
 
+const coefficientsFinis = coef => ["a", "b", "c", "d", "e", "h0", "f0", "T0"].every(k => Number.isFinite(coef[k]));
+
 function coefficientsPlausibles(coef) {
   if (coef.modele === "decalage") return dansBornes(coef.a, BORNES.co2.a) && dansBornes(coef.b, BORNES.co2.b);
   if (coef.modele === "enrichi") return Object.entries(BORNES.enrichi).every(([k, b]) => dansBornes(coef[k], b));
@@ -418,10 +420,12 @@ function calibrerEnrichi(champ, d, standard) {
     etat: "apprentissage",
     tranche: typeof blocs[0] === "string" ? "jour" : `${BLOC_COURT_H} h`,
     coef: arrondiCoef(complet),   // confiance complète (trait expérimental hors des tranches validées)
-    // fiable : faux si le modèle ajusté sans cette tranche repose sur trop peu d'heures ou sort des bornes physiques ;
-    // le site ne trace alors aucune courbe expérimentale pour la tranche (un trou, jamais un faux 0)
+    // fiable : faux si le modèle ajusté sans cette tranche repose sur trop peu d'heures ou a des coefficients invalides ;
+    // le site ne trace alors aucune courbe expérimentale pour la tranche (un trou, jamais un faux 0). Les bornes
+    // physiques ne sont pas testées ici : le site borne les entrées (h, f, T) à la plage apprise (plage), donc un
+    // coefficient élevé (d est grand quand f varie très peu) ne peut plus faire diverger la prédiction.
     par_tranche: parTranche.map(p => ({ debut: new Date(p.debut).toISOString(), fin: new Date(p.fin).toISOString(),
-      fiable: p.n >= HEURES_MIN_TRANCHE_ENRICHI && coefficientsPlausibles(p.coef), ...arrondiCoef(p.coef) })),
+      fiable: p.n >= HEURES_MIN_TRANCHE_ENRICHI && coefficientsFinis(p.coef), ...arrondiCoef(p.coef) })),
     poids: arrondi(w, 2),
     rmse_brut: arrondi(rmseBrut, 2),
     rmse_actuel: actuel === null ? null : arrondi(actuel, 2),
