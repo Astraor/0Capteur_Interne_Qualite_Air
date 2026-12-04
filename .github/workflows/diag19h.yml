@@ -7,15 +7,15 @@ permissions:
 jobs:
   diag:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - name: Requêtes station (comme le navigateur du site)
         run: |
           D=$(date -u -d '-6 hours' +%Y-%m-%dT%H:%M:%S%%2B00:00); F=$(date -u +%Y-%m-%dT%H:%M:%S%%2B00:00)
-          for T in quart-horaire horaire; do
+          for T in quart-horaire; do
             echo "=== $T"
-            curl -sS -m 40 -D /tmp/h.txt -o /tmp/b.json -H "Origin: https://astraor.github.io" \
-              "https://api.atmosud.org/observations/stations/mesures?station_id=FR03043&polluant_id=68,39,24,17&format=json&temporalite=$T&date_debut=$D&date_fin=$F" ; echo "curl=$?"
+            curl -sS -m 100 -D /tmp/h.txt -o /tmp/b.json -H "Origin: https://astraor.github.io" \
+              "https://api.atmosud.org/observations/stations/mesures?station_id=FR03043&polluant_id=39&format=json&temporalite=$T&date_debut=$D&date_fin=$F" ; echo "curl=$?"
             grep -iE "^HTTP|access-control|content-type|retry|server" /tmp/h.txt
             echo "taille: $(wc -c < /tmp/b.json)"; head -c 600 /tmp/b.json; echo
             python3 -c "
