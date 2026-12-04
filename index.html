@@ -8624,14 +8624,21 @@ function initChiffresReel() {
 // ---------- Marque-page : la page se rouvre là où on l'avait laissée ----------
 // La position est mémorisée (sur cet appareil) quand on quitte ou recharge la page, et toutes les 2 s. Elle est écrite
 // relativement à une grande section (le contenu change de hauteur selon l'écran et les données chargées) : section +
-// décalage en pixels. À l'ouverture, on y retourne dès que la section existe et que la page est assez haute ; on s'arrête
-// dès que la personne touche à la page elle-même, ou après 8 s. Pas de retour si l'adresse contient un #lien.
+// décalage en pixels. À l'ouverture, on y retourne dès que la section existe, puis on RESTE dessus tant que la page
+// finit de se charger (mesures, graphes, polices et écran de chargement changent sa hauteur) : la position est
+// recalculée toutes les 150 ms et reposée si elle a bougé. On s'arrête dès que la personne agit sur la page (molette,
+// toucher, clavier, clic, barre de défilement), 8 s après la fin de l'écran de chargement, ou à 20 s au plus.
+// Tant que la position n'est pas retrouvée, on n'écrase pas la mémorisée (la page est encore tout en haut).
+// Section masquée (l'introduction, aux visites suivantes) : on retombe sur la première section suivante qui est affichée.
+// Pas de retour si l'adresse contient un #lien.
 function initMarquePage() {
   const CLE = "position-page", VALIDITE_MS = 30 * 86400000;
   const SECTIONS = ["ouverture", "manifeste", "atouts", "piste", "chapitre-mesures", "chapitre-air", "thum", "aller-plus-loin"];
   try { if ("scrollRestoration" in history) history.scrollRestoration = "manual"; } catch (e) { /* tant pis */ }
   const visible = el => el && el.offsetHeight > 0;
+  let enAttente = false;   // retour à la position mémorisée en cours : on ne réécrit pas la mémoire
   const noter = () => {
+    if (enAttente) return;
     try {
       const y = window.scrollY;
       if (y < 80) { localStorage.removeItem(CLE); return; }
@@ -8655,26 +8662,48 @@ function initMarquePage() {
   let m = null;
   try { m = JSON.parse(localStorage.getItem(CLE)); } catch (e) { /* illisible */ }
   if (!m || !m.ancre || Date.now() - m.t > VALIDITE_MS) return;
-  let fini = false;
-  const arreter = () => { fini = true; };
-  ["wheel", "touchstart", "keydown", "pointerdown", "click"].forEach(e => window.addEventListener(e, arreter, { once: true, passive: true }));
+  enAttente = true;
+  const racine = document.documentElement;
+  const arreter = e => {
+    // un clic sur l'écran de chargement (pour le passer) n'est pas un geste sur la page
+    if (racine.classList.contains("charge-led") || (e && e.target && e.target.closest && e.target.closest("#chargement-led"))) return;
+    fini();
+  };
+  const evenements = ["wheel", "touchstart", "keydown", "pointerdown"];
+  let fin = false, minuterie = 0;
+  const fini = () => {
+    if (fin) return;
+    fin = true; enAttente = false;
+    clearTimeout(minuterie);
+    evenements.forEach(e => window.removeEventListener(e, arreter, true));
+  };
+  evenements.forEach(e => window.addEventListener(e, arreter, { capture: true, passive: true }));
   const debut = Date.now();
-  let posee = window.scrollY;   // dernière position que nous avons nous-mêmes posée : si la page est ailleurs, la personne a défilé
+  let finVoile = 0;   // instant où l'écran de chargement est parti
+  // première section affichée à partir de celle mémorisée (l'introduction est masquée aux visites suivantes)
+  const cibleSection = () => {
+    const i = SECTIONS.indexOf(m.ancre);
+    for (let k = Math.max(0, i); k < SECTIONS.length; k++) {
+      const el = document.getElementById(SECTIONS[k]);
+      if (visible(el)) return { el, decalage: SECTIONS[k] === m.ancre ? m.decalage : 0 };
+    }
+    return null;
+  };
   const essayer = () => {
-    if (fini || Date.now() - debut > 8000) return;
-    if (Math.abs(window.scrollY - posee) > 6) return;
-    const el = document.getElementById(m.ancre);
-    if (visible(el)) {
-      const cible = Math.round(el.getBoundingClientRect().top + window.scrollY + m.decalage);
+    if (fin) return;
+    const maintenant = Date.now();
+    if (!racine.classList.contains("charge-led") && !finVoile) finVoile = maintenant;
+    if (maintenant - debut > 20000 || (finVoile && maintenant - finVoile > 8000)) { fini(); return; }
+    const c = cibleSection();
+    if (c) {
+      const cible = Math.round(c.el.getBoundingClientRect().top + window.scrollY + c.decalage);
       const maxi = document.documentElement.scrollHeight - window.innerHeight;
-      if (maxi >= cible - 2 || Date.now() - debut > 5000) {
-        if (Math.abs(window.scrollY - cible) > 2) {
-          try { window.scrollTo({ top: Math.min(cible, maxi), behavior: "instant" }); } catch (e) { window.scrollTo(0, Math.min(cible, maxi)); }
-          posee = window.scrollY;
-        }
+      // page pas encore assez haute : on attend qu'elle grandisse (les mesures arrivent), sans se coller au bas
+      if (maxi >= cible - 2 && Math.abs(window.scrollY - cible) > 2) {
+        try { window.scrollTo({ top: cible, behavior: "instant" }); } catch (e) { window.scrollTo(0, cible); }
       }
     }
-    setTimeout(essayer, 250);
+    minuterie = setTimeout(essayer, 150);
   };
   essayer();
 }
