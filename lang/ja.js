@@ -41,10 +41,14 @@ window.I18N_DICT.ja = {
   "jeu.plus": "粒子 {n}",
   "jeu.plus_aria": "粒子を増やす",
   "jeu.moins_aria": "粒子を減らす",
+  "jeu.chaos": "CHAOS",
+  "jeu.chaos_aria": "カオスモード：マウスで粒子が指数関数的に加速し、衝突で速度を失いません",
   "jeu.stress": "⚠ ストレステスト：PCがクラッシュする恐れがあります",
   "jeu.stress_confirme": "⚠ もう一度クリックで開始（フリーズの恐れ）",
   "jeu.stress_marche": "ストレステスト：{n} 粒子 · {fps} fps · 停止",
   "jeu.stress_fin": "このPCの上限：約 {n} 粒子",
+  "jeu.stress_info": "推定負荷：CPU（ページのスレッド）約{cpu}% · 描画とGPU 約{gpu} ms/フレーム · JSメモリ {ram} MB · {coeurs}コア",
+  "jeu.stress_info_sansram": "推定負荷：CPU（ページのスレッド）約{cpu}% · 描画とGPU 約{gpu} ms/フレーム · メモリ不明（このブラウザは非対応） · {coeurs}コア",
   "tampon.texte": "ライブ · PM1 PM2.5 PM10 · CO2 · 温度 · ",
 
   /* ---------- 判定 ---------- */
@@ -611,6 +615,8 @@ window.I18N_DICT.ja = {
   "recap.st.m.lineaire_hr_d": "y = ax + b + c·(h − h₀)",
   "recap.st.m.hygroscopique": "吸湿補正",
   "recap.st.m.hygroscopique_d": "乾燥質量で y = ax + b（κ-ケーラー）",
+  "recap.st.m.lineaire_co2": "傾き制限付き直線",
+  "recap.st.m.lineaire_co2_d": "y = ax + b（傾きは0.8〜1.25）",
   "recap.st.m.decalage": "オフセット補正",
   "recap.st.m.decalage_d": "y = x + b",
   "recap.st.m.enrichi": "粒径別回帰",
