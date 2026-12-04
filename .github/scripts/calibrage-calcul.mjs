@@ -5,13 +5,16 @@
 //  1. Appariement au QUART D'HEURE : moyenne des mesures du capteur sur le même quart d'heure que la station
 //     (au moins MINUTES_MIN minutes différentes couvertes), puis moyennes HORAIRES (au moins 3 quarts d'heure appariés
 //     sur 4). L'heure lisse le bruit de comptage des deux appareils, comme dans les protocoles de colocalisation.
-//  2. Trois modèles candidats pour chaque taille de particules (y = station, x = capteur, h = humidité interne du NextPM) :
+//  2. Quatre modèles candidats pour chaque taille de particules (y = station, x = capteur, h = humidité interne du NextPM) :
+//       - ratio         : y = ax                          (règle de trois : le plus simple, c'est le point de départ)
 //       - lineaire      : y = ax + b                      (a = pente, b = ordonnée à l'origine)
 //       - lineaire_hr   : y = ax + b + c·(h − h0)                 (régression multiple, type correction EPA)
 //       - hygroscopique : y = a·x / (1 + k·aw/(1 − aw)) + b, aw = h/100   (grossissement des particules humides,
 //                         loi de κ-Köhler ; k est cherché sur une grille)
 //     CO2 : décalage seul, y = x + b. La gamme extérieure (≈ 420-550 ppm) est trop étroite pour estimer une pente
-//     qu'on appliquerait ensuite à 1500 ppm en intérieur.
+//     qu'on appliquerait ensuite à 1500 ppm en intérieur. Les heures où le capteur de CO2 est FIGÉ (même valeur à
+//     quelques ppm près pendant au moins HEURES_FIGE h alors que la station varie : il ne mesurait pas) sont écartées avant
+//     tout calcul, voir ecarterCapteurFige : elles faussaient le décalage de plus de 30 ppm.
 //  3. Ajustement ROBUSTE (M-estimateur de Huber, moindres carrés repondérés) : un panache local (fumeur, travaux)
 //     ou une valeur aberrante de l'un des deux appareils pèse moins qu'en moindres carrés ordinaires.
 //  4. Choix du modèle par VALIDATION CROISÉE : chaque jour (avant 3 jours : chaque tranche de 4 h) est prédit par un
@@ -196,7 +199,7 @@ function ajusterModele(modele, d) {
     const r = huber(d.x.map(() => [1]), d.y.map((v, i) => v - d.x[i]));
     return r && { modele, a: 1, b: r.beta[0] };
   }
-  if (modele === "ratio") {   // règle de trois, sans ordonnée à l'origine (comparaison seulement, voir 9.)
+  if (modele === "ratio") {   // règle de trois, sans ordonnée à l'origine
     const r = huber(d.x.map(x => [x]), d.y);
     return r && { modele, a: r.beta[0], b: 0, c: 0, k: 0, h0 };
   }
@@ -339,11 +342,14 @@ function calibrerStandard(champ, d) {
   };
   if (heures < HEURES_MIN || nbBlocs < BLOCS_MIN) {
     bilan.raison = `il faut au moins ${HEURES_MIN} h de mesures communes (${heures} h pour l'instant)`;
+    bilan.refus = "donnees";
     return bilan;
   }
   // Avant 3 jours, droite seule : un terme d'humidité ajusté sur quelques heures capterait surtout une coïncidence
   // (l'humidité et la pollution suivent toutes deux le rythme de la journée).
-  const candidats = co2 ? ["decalage"] : (jours >= 3 ? ["lineaire", "lineaire_hr", "hygroscopique"] : ["lineaire"]);
+  // « ratio » (y = ax, un seul paramètre) est le modèle de départ : un modèle plus riche ne le remplace que s'il gagne
+  // GAIN_COMPLEXITE. Avant, il n'était que dans la comparaison : il pouvait gagner le tournoi sans jamais être appliqué.
+  const candidats = co2 ? ["decalage"] : (jours >= 3 ? ["ratio", "lineaire", "lineaire_hr", "hygroscopique"] : ["ratio", "lineaire"]);
   const evals = {};
   for (const m of candidats) {
     const pred = validationCroisee(m, d, blocs);
@@ -381,8 +387,8 @@ function calibrerStandard(champ, d) {
   bilan.etat = heures >= HEURES_VALIDE && jours >= JOURS_VALIDE ? "valide" : "provisoire";
   const gain = bilan.avant.rmse > 0 ? 1 - bilan.apres.rmse / bilan.avant.rmse : 0;
   bilan.gain_pct = arrondi(100 * gain, 0);
-  if (!coefficientsPlausibles(coef)) bilan.raison = "coefficients hors des bornes physiques : correction non appliquée";
-  else if (w <= 0 || gain < GAIN_MIN) bilan.raison = `gain insuffisant (${bilan.gain_pct} % < ${100 * GAIN_MIN} %) : la mesure brute est gardée`;
+  if (!coefficientsPlausibles(coef)) { bilan.raison = "coefficients hors des bornes physiques : correction non appliquée"; bilan.refus = "bornes"; }
+  else if (w <= 0 || gain < GAIN_MIN) { bilan.raison = `gain insuffisant (${bilan.gain_pct} % < ${100 * GAIN_MIN} %) : la mesure brute est gardée`; bilan.refus = "gain"; }
   else bilan.applique = true;
   return bilan;
 }
@@ -555,8 +561,43 @@ export function apparier(pointsCapteur, ref, periodes) {
   return { quarts, heures };
 }
 
+// ---------- capteur figé ----------
+// Un capteur dont la valeur ne bouge plus (câble débranché, capteur en préchauffage, valeur par défaut renvoyée par la carte)
+// n'a rien à dire de l'air : le comparer à la station donnait un décalage de +36 ppm au CO2, appliqué ensuite à toutes les mesures.
+// Une heure est « figée » quand elle appartient à une suite d'au moins HEURES_FIGE heures consécutives dont la valeur du
+// capteur ne varie que de AMPLITUDE_FIGE au plus, alors que la station varie d'au moins VARIATION_REF_FIGE sur la même suite
+// (sinon c'est peut-être l'air qui est stable). d : heures appariées ; renvoie le même objet SANS ces heures, avec
+// d.exclues = { heures, valeur, debut, fin } (propriété non tableau, ignorée par les calculs) quand il y en avait.
+export const HEURES_FIGE = 8, AMPLITUDE_FIGE = { co2: 4 }, VARIATION_REF_FIGE = { co2: 15 };
+export function ecarterCapteurFige(d, champ = "co2") {
+  const amp = AMPLITUDE_FIGE[champ], varRef = VARIATION_REF_FIGE[champ];
+  const n = d && d.x ? d.x.length : 0;
+  if (!amp || n < HEURES_FIGE) return d;
+  const fige = new Array(n).fill(false);
+  for (let i = 0; i < n;) {
+    let j = i, lo = d.x[i], hi = d.x[i];
+    while (j + 1 < n && d.t[j + 1] - d.t[j] === HEURE_MS && Math.max(hi, d.x[j + 1]) - Math.min(lo, d.x[j + 1]) <= amp) {
+      lo = Math.min(lo, d.x[j + 1]); hi = Math.max(hi, d.x[j + 1]); j++;
+    }
+    const ref = d.y.slice(i, j + 1);
+    if (j - i + 1 >= HEURES_FIGE && Math.max(...ref) - Math.min(...ref) >= varRef) { for (let k = i; k <= j; k++) fige[k] = true; i = j + 1; }
+    else i++;
+  }
+  const nbFige = fige.filter(Boolean).length;
+  if (!nbFige) return d;
+  const garde = fige.map((f, i) => (f ? -1 : i)).filter(i => i >= 0);
+  const sortie = sousEnsemble(d, garde);
+  const valeurs = d.x.filter((_, i) => fige[i]);
+  const ts = d.t.filter((_, i) => fige[i]);
+  sortie.exclues = {
+    raison: "fige", heures: nbFige, valeur: arrondi(mediane(valeurs), 0),
+    debut: new Date(Math.min(...ts)).toISOString(), fin: new Date(Math.max(...ts) + HEURE_MS).toISOString(),
+  };
+  return sortie;
+}
+
 // ---------- comparaison des modèles (voir 9.) ----------
-export const MODELES_COMPARES = { pm: ["ratio", "lineaire", "lineaire_hr", "hygroscopique"], co2: ["decalage", "lineaire"] };
+export const MODELES_COMPARES = { pm: ["ratio", "lineaire", "lineaire_hr", "hygroscopique"], co2: ["decalage", "lineaire"] };   // = les candidats du calibrage (+ « lineaire » pour le CO2, jamais appliqué)
 const coefCompact = c => Object.fromEntries(Object.entries(c).filter(([k, v]) => k !== "modele" && Number.isFinite(v)).map(([k, v]) => [k, arrondi(v, 4)]));
 
 // d : heures appariées d'une grandeur (apparier) ; bilan : son calibrage (calibrerGrandeur), pour savoir quel modèle
@@ -575,6 +616,10 @@ export function comparerModeles(champ, d, bilan) {
     heures, jours,
     validation: typeof blocs[0] === "string" ? "jour" : `${BLOC_COURT_H} h`,
     retenu, poids: retenu ? bilan.poids : null,
+    // pourquoi rien n'est appliqué, et les heures écartées (capteur figé) : le Récap'air en fait ses phrases
+    ...(!retenu && bilan && bilan.refus ? { refus: bilan.refus } : {}),
+    ...(bilan && Number.isFinite(bilan.gain_pct) ? { gain_pct: bilan.gain_pct } : {}),
+    ...(d.exclues ? { exclues: d.exclues } : {}),
     serie: {
       t0: new Date(d.t[0]).toISOString(),
       t: d.t.map(t => Math.round((t - d.t[0]) / HEURE_MS)),   // heures depuis t0
