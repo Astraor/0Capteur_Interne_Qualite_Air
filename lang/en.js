@@ -40,9 +40,8 @@ window.I18N_DICT.en = {
   "jeu.plus": "{n} particles",
   "jeu.plus_aria": "Add particles",
   "jeu.moins_aria": "Remove particles",
-  "jeu.vit": "Speed ×{v}",
-  "jeu.vit_moins": "Slow the particles down",
-  "jeu.vit_plus": "Speed the particles up",
+  "jeu.chaos": "CHAOS",
+  "jeu.chaos_aria": "Chaos mode: random trajectories and speeds",
   "tampon.texte": "LIVE · PM1 PM2.5 PM10 · CO2 · TEMPERATURE · ",
 
   /* ---------- Verdict ---------- */
@@ -224,6 +223,7 @@ window.I18N_DICT.en = {
   "ref.source": "Dashed lines: {nom} station ({id}), real-time {source} data, automatically pre-validated (ODbL licence).",
   "ref.derniere": "Latest value: {heure}.",
   "ref.vide": "No station readings for this period.",
+  "ref.coloc": "Comparison is only possible since the sensor was installed next to the station ({date}).",
   "calib.interrupteur": "Corrected readings (calibration)",
   "exp.interrupteur": "Experimental model",
   "exp.courbe": "{nom} · experimental model",

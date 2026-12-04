@@ -41,9 +41,8 @@ window.I18N_DICT.ja = {
   "jeu.plus": "粒子 {n}",
   "jeu.plus_aria": "粒子を増やす",
   "jeu.moins_aria": "粒子を減らす",
-  "jeu.vit": "速さ ×{v}",
-  "jeu.vit_moins": "粒子を遅くする",
-  "jeu.vit_plus": "粒子を速くする",
+  "jeu.chaos": "CHAOS",
+  "jeu.chaos_aria": "カオスモード：軌道と速度がランダムになります",
   "tampon.texte": "ライブ · PM1 PM2.5 PM10 · CO2 · 温度 · ",
 
   /* ---------- 判定 ---------- */
@@ -222,6 +221,7 @@ window.I18N_DICT.ja = {
   "ref.source": "点線：{nom}観測局（{id}）、{source}のリアルタイムデータ（自動の一次検証済み、ODbLライセンス）。",
   "ref.derniere": "最新値：{heure}。",
   "ref.vide": "この期間の観測局の測定値はありません。",
+  "ref.coloc": "比較できるのは、センサーを観測局の隣に設置した {date} 以降のみです。",
   "calib.interrupteur": "補正済みの測定値（校正）",
   "exp.interrupteur": "試験モデル",
   "exp.courbe": "{nom} · 試験モデル",

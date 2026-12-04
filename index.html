@@ -176,7 +176,7 @@
     min-height: 32px; padding: 5px 11px; gap: 6px; font-size: .68rem; border-width: 1.5px;
   }
   .hero.jeu .jeu-poussiere::after { content: ""; position: absolute; inset: -8px; }   /* zone tactile plus grande que le bouton */
-  /* Réglages du mode jeu (nombre et vitesse des particules) : n'existent qu'en mode jeu, en haut à gauche
+  /* Réglages du mode jeu (nombre de particules et mode CHAOS) : n'existent qu'en mode jeu, en haut à gauche
      (le bouton de sortie est en haut à droite). Chaque réglage : [ − ] valeur [ + ]. */
   .jeu-outils { display: none; }
   .hero.jeu .jeu-outils {
@@ -197,6 +197,18 @@
   }
   .jeu-reglage button::after { content: ""; position: absolute; inset: -6px -2px; }   /* zone tactile plus grande */
   .jeu-reglage button:disabled { opacity: .35; cursor: default; }
+  /* CHAOS : interrupteur en forme de pastille, plein quand il est actif */
+  .jeu-chaos {
+    position: relative; display: inline-flex; align-items: center; min-height: 32px; padding: 0 14px;
+    border: 1.5px solid currentColor; border-radius: 999px; background: transparent; color: inherit; cursor: pointer;
+    font: 700 .68rem/1.1 var(--mono); letter-spacing: .16em; text-transform: uppercase;
+    -webkit-user-select: none; user-select: none;
+  }
+  .jeu-chaos::after { content: ""; position: absolute; inset: -6px -2px; }   /* zone tactile plus grande */
+  .jeu-chaos[aria-pressed="true"] { background: currentColor; }
+  .jeu-chaos[aria-pressed="true"] span { color: var(--ciel); }
+  @media (hover: hover) { .jeu-chaos[aria-pressed="false"]:hover { background: rgba(127, 127, 127, .2); } }
+  @media (pointer: coarse) { .jeu-chaos { min-height: 38px; } }
   @media (hover: hover) { .jeu-reglage button:not(:disabled):hover { background: rgba(127, 127, 127, .2); } }
   @media (pointer: coarse) { .jeu-reglage button { width: 40px; height: 38px; } }
   /* Le bandeau sort du flux pendant le jeu : il couvre tout l'écran quel que soit l'endroit où l'on était dans la page
@@ -1669,18 +1681,14 @@
         <button type="button" data-lang="ja" lang="ja" aria-label="日本語" aria-pressed="false">日本語</button>
       </div>
 
-      <!-- Visibles seulement en mode jeu : nombre et vitesse des particules (tout revient à la normale en quittant le jeu) -->
+      <!-- Visibles seulement en mode jeu : nombre de particules et mode CHAOS (tout revient à la normale en quittant le jeu) -->
       <div class="jeu-outils" id="jeu-outils">
         <div class="jeu-reglage" role="group" aria-labelledby="jeu-nb-texte">
           <button type="button" class="jeu-moins" id="jeu-nb-moins" aria-label="Retirer des particules"><span aria-hidden="true">−</span></button>
           <span class="jeu-valeur" id="jeu-nb-texte">Particules</span>
           <button type="button" class="jeu-plus" id="jeu-nb-plus" aria-label="Ajouter des particules"><span aria-hidden="true">+</span></button>
         </div>
-        <div class="jeu-reglage" role="group" aria-labelledby="jeu-vit-texte">
-          <button type="button" class="jeu-moins" id="jeu-vit-moins" aria-label="Ralentir les particules"><span aria-hidden="true">−</span></button>
-          <span class="jeu-valeur" id="jeu-vit-texte">Vitesse ×1</span>
-          <button type="button" class="jeu-plus" id="jeu-vit-plus" aria-label="Accélérer les particules"><span aria-hidden="true">+</span></button>
-        </div>
+        <button type="button" class="jeu-chaos" id="jeu-chaos" aria-pressed="false" aria-label="Mode chaos : trajectoires et vitesses aléatoires" data-i18n-attr="aria-label:jeu.chaos_aria"><span data-i18n="jeu.chaos">CHAOS</span></button>
       </div>
 
       <button type="button" class="jeu-poussiere" id="jeu-poussiere" aria-pressed="false">
@@ -1846,22 +1854,14 @@
       </div>
 
       <div id="valeurs">
-        <!-- Mêmes interrupteurs que sous le titre du graphe (03) : synchronisés (voir BASCULES dans le script) -->
+        <!-- Même interrupteur « Station Longchamp » que sous le titre du graphe (03) : synchronisé (voir BASCULES dans le script).
+             Les repères « corrigé » et « modèle expérimental » des jauges sont toujours affichés (ils ne dépendent plus des
+             interrupteurs du graphe). -->
         <div class="comparer outils-jauges" role="group" aria-label="Affichage des jauges" data-i18n-attr="aria-label:jauges.outils">
           <label class="option">
             <input type="checkbox" data-bascule="station">
             <span class="interrupteur" aria-hidden="true"></span>
             <span data-i18n="ref.interrupteur">Station Longchamp (AtmoSud)</span>
-          </label>
-          <label class="option" data-option="correction" hidden>
-            <input type="checkbox" data-bascule="correction" checked>
-            <span class="interrupteur" aria-hidden="true"></span>
-            <span data-i18n="calib.interrupteur">Mesures corrigées (calibrage)</span>
-          </label>
-          <label class="option" data-option="exp" hidden>
-            <input type="checkbox" data-bascule="exp">
-            <span class="interrupteur" aria-hidden="true"></span>
-            <span data-i18n="exp.interrupteur">Modèle expérimental</span>
           </label>
         </div>
         <div id="rangees"></div>
@@ -2782,10 +2782,18 @@ function lirePoints(points, periode, maintenant, freq) {
     if (h.age === null) sansAge++;
     const t = Math.min(h.t, maintenant);   // une horloge en avance ne crée pas de mesure « dans le futur »
     if (t < debut) return;                 // mesurée avant la période affichée
-    const v = {};
+    // v : valeurs affichées sur le graphe (corrigées si l'interrupteur « Mesures corrigées » est actif) ;
+    // vc : valeurs corrigées dans tous les cas, pour les jauges, le verdict et l'indice (même objet que v quand l'interrupteur est actif)
+    const v = {}, vc = correctionVoulue ? v : {};
     let utile = false;
-    noms.forEach(k => { if (plausible(k, p[k])) { v[k] = corrigerMesure(k, p[k], p); utile = true; } });
-    if (utile) lus.push(Object.assign({ t, v, d: p.device_id || "", r: h.age !== null && h.age > SEUIL_REJOUE_S }, donneesBrutes(p)));
+    noms.forEach(k => {
+      if (plausible(k, p[k])) {
+        v[k] = corrigerMesure(k, p[k], p);
+        if (!correctionVoulue) vc[k] = corrigerMesure(k, p[k], p, true);
+        utile = true;
+      }
+    });
+    if (utile) lus.push(Object.assign({ t, v, vc, d: p.device_id || "", r: h.age !== null && h.age > SEUIL_REJOUE_S }, donneesBrutes(p)));
   });
   if (lus.length === 0) return null;
   lus.sort((a, b) => a.t - b.t);
@@ -2974,12 +2982,14 @@ function moyenneCase(t, c) {
 // Pour chaque champ : minimum et maximum sur la période (mesures non moyennées, donc indépendants du pas choisi)
 // et « dernière mesure » = moyenne des mesures des FENETRE_DERNIERE_MS dernières minutes, datée de la plus récente.
 // Les particules des pics locaux (marquerPics) n'y entrent pas : ni dans la dernière valeur, ni dans l'indice.
-function statistiques(lus) {
+// cle : "v" (valeurs du graphe) ou "vc" (toujours corrigées : jauges, verdict). Sans vc, v.
+function statistiques(lus, cle) {
   const stats = {};
+  const val = (l, k) => ((cle === "vc" && l.vc) ? l.vc : l.v)[k];
   Object.keys(CHAMPS).forEach(k => {
     let min = Infinity, max = -Infinity, tDer = 0;
     for (let i = 0; i < lus.length; i++) {
-      const x = estPic(lus[i], k) ? undefined : lus[i].v[k];
+      const x = estPic(lus[i], k) ? undefined : val(lus[i], k);
       if (x === undefined) continue;
       if (x < min) min = x;
       if (x > max) max = x;
@@ -2988,7 +2998,7 @@ function statistiques(lus) {
     if (!tDer) return;
     let somme = 0, nb = 0;
     for (let i = lus.length - 1; i >= 0 && lus[i].t >= tDer - FENETRE_DERNIERE_MS; i--) {
-      const x = estPic(lus[i], k) ? undefined : lus[i].v[k];
+      const x = estPic(lus[i], k) ? undefined : val(lus[i], k);
       if (x !== undefined) { somme += x; nb++; }
     }
     stats[k] = { min, max, derniere: { valeur: somme / nb, t: tDer } };
@@ -2996,11 +3006,11 @@ function statistiques(lus) {
   return stats;
 }
 
-// Mesures corrigées actives : pour chaque jauge, la mesure brute (dernière moyenne, min et max de la période, pics
+// Pour chaque jauge (toujours, quel que soit l'interrupteur « Mesures corrigées » du graphe) : la mesure brute (dernière moyenne, min et max de la période, pics
 // locaux exclus, comme statistiques()) et la valeur du modèle expérimental sur les mêmes dernières minutes.
-// null quand rien n'est corrigé (la jauge reste comme avant, un seul repère).
+// null quand rien n'est corrigé et que le modèle expérimental n'est pas disponible (la jauge a alors un seul repère).
 function variantesDerniere(lus, stats) {
-  if (!correctionAppliquee()) return null;
+  if (!calibrageApplique() && !experimentalDisponible()) return null;
   const out = {};
   Object.keys(stats).forEach(k => {
     if (!SEUILS[k]) return;
@@ -4176,20 +4186,38 @@ let calibrage = null;      // contenu de calibration.json
 let calibrageQuand = 0;
 let correctionVoulue = lireMemoire("correction-mesures") !== false;
 
+// Périodes où le capteur était installé à côté de la station (calibration.json, champ colocation.periodes, tiré de
+// calibration/colocation.json). Hors de ces périodes (le capteur était ailleurs, ou éteint), comparer ses mesures à celles
+// de la station n'a aucun sens : la courbe de la station, l'écart en % et la référence des jauges n'y sont pas affichés.
+// null : périodes inconnues (calibration.json pas encore reçu ou ancien) : aucune restriction.
+let colocCache = { cal: undefined, liste: null };
+function periodesColoc() {
+  if (colocCache.cal !== calibrage) {
+    const brut = calibrage && calibrage.colocation && calibrage.colocation.periodes;
+    const liste = Array.isArray(brut)
+      ? brut.map(p => ({ debut: Date.parse(p.debut), fin: p.fin ? Date.parse(p.fin) : Infinity })).filter(p => Number.isFinite(p.debut))
+      : [];
+    colocCache = { cal: calibrage, liste: liste.length ? liste : null };
+  }
+  return colocCache.liste;
+}
+const enColoc = t => { const l = periodesColoc(); return !l || l.some(p => t >= p.debut && t < p.fin); };
+
 // ---------- correction des mesures ----------
 // Même formule que le script de calibrage (predire) et que la carte (corrigerPM / corrigerCO2) :
 //   PM  : y = a·x_sec + b + c·(h − h0), x_sec = x / (1 + k·aw/(1 − aw)), aw = h/100 (humidité interne du NextPM)
 //   CO2 : y = a·x + b   (a = pente, b = ordonnée à l'origine)
-function coefCorrection(champ, p) {
-  if (!correctionVoulue || !calibrage || !calibrage.mesures) return null;
+// force : ignore l'interrupteur « Mesures corrigées » (les jauges montrent toujours la valeur corrigée, voir lirePoints).
+function coefCorrection(champ, p, force) {
+  if ((!correctionVoulue && !force) || !calibrage || !calibrage.mesures) return null;
   const m = calibrage.mesures[champ];
   if (!m || !m.applique || !estNombre(m.a) || !estNombre(m.b)) return null;
   // seulement la carte calibrée (une autre carte du groupe garde ses mesures brutes)
   if (calibrage.capteur && p && p.device_id && String(p.device_id).replace(/[^0-9a-f]/gi, "").toUpperCase() !== calibrage.capteur) return null;
   return m;
 }
-function corrigerMesure(champ, x, p) {
-  const m = coefCorrection(champ, p);
+function corrigerMesure(champ, x, p, force) {
+  const m = coefCorrection(champ, p, force);
   if (!m) return x;
   if (champ === "co2") return m.a * x + m.b;
   const h0 = estNombre(m.h0) ? m.h0 : 50;
@@ -4199,8 +4227,9 @@ function corrigerMesure(champ, x, p) {
   if (m.k > 0) { const aw = Math.min(Math.max(h, 0), 95) / 100; xs = x / (1 + m.k * aw / (1 - aw)); }
   return Math.max(0, m.a * xs + m.b + (m.c || 0) * (h - h0));
 }
-const correctionAppliquee = () => !!(correctionVoulue && calibrage && calibrage.mesures
+const calibrageApplique = () => !!(calibrage && calibrage.mesures
   && Object.values(calibrage.mesures).some(m => m && (m.applique || (m.experimental && m.experimental.applique))));
+const correctionAppliquee = () => !!(correctionVoulue && calibrageApplique());
 
 // ---------- Modèle expérimental (calibrage enrichi par les classes de taille du NextPM) ----------
 // Le script de calibrage (calibrage-calcul.mjs, « 8. ») ajuste aussi, à chaque recalcul, un modèle qui tient compte de
@@ -4247,12 +4276,20 @@ function completerClasses(lus) {
     if (meilleur) l.f = meilleur.f;
   });
 }
-// Même formule que le script de calibrage (predireEnrichi) : une variable absente prend sa valeur de référence.
-function corrigerEnrichi(c, x, h, f, T) {
-  const hh = Number.isFinite(h) ? h : c.h0, ff = Number.isFinite(f) ? f : c.f0, TT = Number.isFinite(T) ? T : c.T0;
-  return Math.max(0, c.a * x + c.b + c.c * (hh - c.h0) + c.d * x * (ff - c.f0) + c.e * (TT - c.T0));
+// Même formule que le script de calibrage (predireEnrichiBrut) : une variable absente prend sa valeur de référence, et
+// chaque variable est ramenée dans la plage vue à l'apprentissage (c.plage, absente des anciens fichiers). Sans cela, un modèle
+// appris sur quelques heures sortait des valeurs négatives dès que l'humidité ou la température changeait : ramenées à 0.
+// corrigerEnrichiBrut : valeur AVANT le plancher à 0.
+function corrigerEnrichiBrut(c, x, h, f, T) {
+  const dans = (v, ref, p) => { const w = Number.isFinite(v) ? v : ref; return (p && p.length === 2) ? Math.min(p[1], Math.max(p[0], w)) : w; };
+  const pl = c.plage || {};
+  const hh = dans(h, c.h0, pl.h), ff = dans(f, c.f0, pl.f), TT = dans(T, c.T0, pl.T);
+  return c.a * x + c.b + c.c * (hh - c.h0) + c.d * x * (ff - c.f0) + c.e * (TT - c.T0);
 }
-const coefsEnrichiOk = c => !!c && ["a", "b", "c", "d", "e", "h0", "f0", "T0"].every(k => estNombre(c[k]));
+const corrigerEnrichi = (c, x, h, f, T) => Math.max(0, corrigerEnrichiBrut(c, x, h, f, T));
+// Un modèle expérimental qui sort plus bas que cela sous zéro (µg/m³) n'est plus fiable pour ce point : on ne trace rien.
+const EXP_NEGATIF_TOLERE = 1;
+const coefsEnrichiOk = c => !!c && ["a", "b", "c", "d", "e", "h0", "f0", "T0"].every(k => estNombre(c[k]));   // (plage et fiable sont facultatifs)
 function experimentalDe(champ, p) {
   if (!calibrage || !calibrage.mesures) return null;
   const m = calibrage.mesures[champ];
@@ -4262,13 +4299,14 @@ function experimentalDe(champ, p) {
 }
 // Modèle enrichi APPLIQUÉ (il a fait ses preuves) : il remplace la correction simple des mesures qui ont des classes.
 function appliquerEnrichi(lus) {
-  if (!correctionVoulue) return;
   CHAMPS_PIC.forEach(k => {
     for (const l of lus) {
       if (l.b[k] === undefined || !Number.isFinite(l.f)) continue;
       const x = experimentalDe(k, l);
       if (!x || !x.applique || !coefsEnrichiOk(x.applique_coef)) return;
-      l.v[k] = corrigerEnrichi(x.applique_coef, l.b[k], l.h, l.f, l.T);
+      const valeur = corrigerEnrichi(x.applique_coef, l.b[k], l.h, l.f, l.T);
+      if (correctionVoulue) l.v[k] = valeur;
+      if (l.vc) l.vc[k] = valeur;   // (l'export n'a pas de vc)
     }
   });
 }
@@ -4280,7 +4318,8 @@ function coefExperimental(x, t) {
       .filter(c => Number.isFinite(c.debut) && Number.isFinite(c.fin) && coefsEnrichiOk(c.c)) });
   }
   const tr = x._tranches.find(c => t >= c.debut && t < c.fin);
-  return tr ? tr.c : x.coef;
+  if (tr) return tr.c.fiable === false ? null : tr.c;   // null : modèle sans cette tranche trop peu fiable (trop peu d'heures, hors bornes)
+  return x.coef;
 }
 // Prédictions du trait expérimental (l.e), seulement pour les mesures qui ont des classes (sinon rien n'est montré)
 function predireExperimental(lus) {
@@ -4289,7 +4328,11 @@ function predireExperimental(lus) {
     if (!Number.isFinite(l.f)) continue;
     CHAMPS_PIC.forEach(k => {
       const x = l.b[k] !== undefined ? experimentalDe(k, l) : null;
-      if (x) l.e[k] = corrigerEnrichi(coefExperimental(x, l.t), l.b[k], l.h, l.f, l.T);
+      if (!x) return;
+      const coef = coefExperimental(x, l.t);
+      if (!coef) return;   // trou dans la courbe plutôt qu'un faux 0
+      const y = corrigerEnrichiBrut(coef, l.b[k], l.h, l.f, l.T);
+      if (y >= -EXP_NEGATIF_TOLERE) l.e[k] = Math.max(0, y);   // nettement négatif : le modèle sort de ce qu'il a appris
     });
   }
 }
@@ -4326,7 +4369,7 @@ function ecartStation(lus, d, champ, valeur) {
   if (!pts || !pts.length) return null;
   const cases = new Map();
   for (const l of lus) {
-    if (estPic(l, champ)) continue;
+    if (estPic(l, champ) || !enColoc(l.t)) continue;
     const v = valeur(l);
     if (!estNombre(v)) continue;
     const k = Math.floor(l.t / d.res) * d.res;
@@ -4348,7 +4391,7 @@ function relireMesures() {
   if (!pointsBruts || !cache || pointsBruts.periode !== cache.periode) return;
   const r = lirePoints(pointsBruts.points, cache.periode, Date.now(), pointsBruts.freq);
   if (!r) return;
-  cache = Object.assign({}, cache, { lus: r.lus, stats: statistiques(r.lus), rejouees: r.rejouees, sansAge: r.sansAge });
+  cache = Object.assign({}, cache, { lus: r.lus, stats: statistiques(r.lus, "vc"), rejouees: r.rejouees, sansAge: r.sansAge });
   afficherTout();
 }
 
@@ -4526,6 +4569,7 @@ function serieRef(serie, pasMs, periode) {
     let j = 0, utile = false;
     for (let i = 0; i < serie.length; i++) {
       const a = serie[i].t, b = i + 1 < serie.length ? serie[i + 1].t : a + pasMs;
+      if (!enColoc(a + (b - a) / 2)) continue;   // capteur pas encore (ou plus) à côté de la station : pas de comparaison
       if (pasMs >= res) {
         while (j < pts.length && pts[j].t < a) j++;
         let s = 0, n = 0;
@@ -4574,6 +4618,12 @@ function ecrireEtatRef() {
           ligneRef.append(sep + trad("ref.derniere", { heure: I18N.date(fin, { hour: "2-digit", minute: "2-digit" }) }));
         }
         if (cache && !refsAffichees) ligneRef.append(sep + trad("ref.vide"));
+        // période affichée qui commence avant l'installation du capteur à côté de la station : on dit pourquoi la courbe démarre plus tard
+        const colocs = periodesColoc();
+        if (cache && colocs && Date.now() - reglagesPeriode(cache.periode).duree < colocs[0].debut) {
+          const debutColoc = Math.min(...colocs.map(p => p.debut));
+          ligneRef.append(sep + trad("ref.coloc", { date: I18N.date(debutColoc, { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) }));
+        }
         // Écart moyen capteur / station sur la période (valeurs affichées), et celui du modèle expérimental
         if (cache && refsAffichees) {
           const ordre = CHAMPS_PIC.slice().sort((a, b) => ["pm25", "pm10", "pm1"].indexOf(a) - ["pm25", "pm10", "pm1"].indexOf(b));
@@ -5104,6 +5154,7 @@ function derniereStation(champ) {
   const pts = refActive && refDonnees && refDonnees.series && refDonnees.series[champ];
   if (!pts || !pts.length) return null;
   const p = pts[pts.length - 1];
+  if (!enColoc(p.t)) return null;
   return { v: p.v, t: p.t, res: refDonnees.res };
 }
 // Écart relatif (en %) d'une valeur à celle de la station : (valeur − station) / station. Null si la station est trop
@@ -5629,7 +5680,7 @@ function afficherTout() {
   // Pics locaux : repérés une fois par lot de mesures (et à l'arrivée des données de la station), puis statistiques
   if (cache.picsLus !== cache.lus || cache.picsRef !== refDonnees) {
     cache.nbPics = marquerPics(cache.lus, refDonnees);
-    cache.stats = statistiques(cache.lus);
+    cache.stats = statistiques(cache.lus, "vc");
     cache.picsLus = cache.lus;
     cache.picsRef = refDonnees;
   }
@@ -5645,12 +5696,12 @@ function afficherTout() {
   document.getElementById("squelette").hidden = true;
   finChargement();
   // Mesures corrigées : jauges avec la mesure brute, la valeur corrigée et celle du modèle expérimental
-  if (correctionAppliquee() && experimentalDisponible() && (cache.expLus !== lus || cache.expCal !== calibrage)) {
+  if (experimentalDisponible() && (cache.expLus !== lus || cache.expCal !== calibrage)) {
     predireExperimental(lus); cache.expLus = lus; cache.expCal = calibrage;
   }
-  if (cache.varLus !== lus || cache.varStats !== stats || cache.varCor !== correctionAppliquee() || cache.varCal !== calibrage) {
+  if (cache.varLus !== lus || cache.varStats !== stats || cache.varCal !== calibrage) {
     cache.variantes = variantesDerniere(lus, stats);
-    cache.varLus = lus; cache.varStats = stats; cache.varCor = correctionAppliquee(); cache.varCal = calibrage;
+    cache.varLus = lus; cache.varStats = stats; cache.varCal = calibrage;
   }
   const plusRecent = afficherDerniere(stats, pasRef, cache.variantes);
   tDerniere = plusRecent;
@@ -6068,6 +6119,9 @@ function creerNuage() {
     const cx = pointeur.x - r.left, cy = pointeur.y - r.top;
     if (!curseur) curseur = { x: cx, y: cy, vx: 0, vy: 0, vit: 0, ech: 1 };
     curseur.ech = pointeur.ech;
+    // Deux images avec le même horodatage (dt = 0) donnaient une vitesse de 0/0 = NaN : le NaN se propageait à la vitesse
+    // du curseur, puis au rayon d'action, et le curseur ne repoussait plus rien jusqu'à ce qu'il sorte du bandeau.
+    if (!(dt > 0.001)) return true;
     const k = 1 - Math.exp(-0.35 * dt);
     const px = curseur.x, py = curseur.y;
     curseur.x += (cx - curseur.x) * k;
@@ -6076,6 +6130,7 @@ function creerNuage() {
     curseur.vx += (vx - curseur.vx) * 0.25;
     curseur.vy += (vy - curseur.vy) * 0.25;
     curseur.vit = Math.min(30, Math.hypot(curseur.vx, curseur.vy));
+    if (curseur.vit !== curseur.vit) { curseur.vx = curseur.vy = curseur.vit = 0; }   // filet de sécurité : jamais de NaN durable
     return true;
   }
 
@@ -6101,7 +6156,7 @@ function creerNuage() {
     const dx = a.x - b.x, dy = a.y - b.y;
     const somme = a.rc + b.rc;
     const d2 = dx * dx + dy * dy;
-    if (d2 >= somme * somme) return;
+    if (!(d2 < somme * somme)) return;   // écrit ainsi pour que NaN sorte aussi
     let d = Math.sqrt(d2), nx, ny;
     if (d < 1e-4) { const t = Math.random() * 6.2832; nx = Math.cos(t); ny = Math.sin(t); d = 0; }
     else { nx = dx / d; ny = dy / d; }
@@ -6160,6 +6215,9 @@ function creerNuage() {
     }
   }
 
+  // Allure d'un grain en mode CHAOS (px par image, à l'échelle de l'écran) : de 0,3 à 30, tirée au hasard sur une échelle logarithmique.
+  const allureChaos = () => 0.3 * Math.pow(100, Math.random()) * echelle;
+
   function avancer(dt) {
     // naissances et disparitions progressives
     if (vivants < cible) {
@@ -6189,6 +6247,23 @@ function creerNuage() {
       g.vx = g.vx * frottement + (Math.random() - 0.5) * AGITATION * echelle * g.ag * dt;
       g.vy = g.vy * frottement + (Math.random() - 0.5) * AGITATION * echelle * g.ag * dt + g.grav * echelle * dt;
       g.lum *= lueur;
+      if (g.x !== g.x || g.y !== g.y || g.vx !== g.vx || g.vy !== g.vy) {   // grain devenu NaN : il repart au hasard
+        g.x = Math.random() * larg; g.y = Math.random() * haut; g.vx = g.vy = 0;
+      }
+      if (chaos) {
+        // Chaque grain suit son propre cap, qui tourne de plus en plus ou de moins en moins vite (spirales, zigzags, boucles),
+        // fonce à une allure tirée au hasard (0,3 à 30 px par image, répartie à l'échelle des logarithmes : du presque immobile
+        // au très rapide) et change brutalement d'allure ou de direction. La vitesse suit l'allure voulue par à-coups.
+        if (g.cap === undefined) { g.cap = Math.random() * 6.2832; g.tour = (Math.random() - 0.5) * 0.5; g.allure = allureChaos(); }
+        g.tour += (Math.random() - 0.5) * 0.14 * dt;
+        if (g.tour > 0.45) g.tour = 0.45; else if (g.tour < -0.45) g.tour = -0.45;
+        g.cap += g.tour * dt;
+        if (Math.random() < 0.014 * dt) g.allure = allureChaos();
+        if (Math.random() < 0.006 * dt) { g.cap = Math.random() * 6.2832; g.tour = (Math.random() - 0.5) * 0.5; }
+        const souplesse = Math.min(1, 0.3 * dt);
+        g.vx += (Math.cos(g.cap) * g.allure - g.vx) * souplesse;
+        g.vy += (Math.sin(g.cap) * g.allure - g.vy) * souplesse;
+      }
       if (actif) {
         const ox = g.x - curseur.x, oy = g.y - curseur.y, d2 = ox * ox + oy * oy;
         if (d2 < rayon * rayon && d2 > 1) {
@@ -6199,9 +6274,9 @@ function creerNuage() {
         }
       }
       const v = Math.hypot(g.vx, g.vy);
-      const vMax = 20 * echelle;
+      const vMax = (chaos ? 40 : 20) * echelle;
       if (v > vMax) { g.vx *= vMax / v; g.vy *= vMax / v; }
-      else if (v > 7 * echelle) { g.vx *= freinRapide; g.vy *= freinRapide; }
+      else if (!chaos && v > 7 * echelle) { g.vx *= freinRapide; g.vy *= freinRapide; }
       g.x += (g.vx + g.dx * echelle) * dt;
       g.y += (g.vy + g.dy * echelle) * dt;
       // Rebond sur les bords : la vitesse ET la dérive changent de sens, sinon le grain resterait collé au mur.
@@ -6233,14 +6308,14 @@ function creerNuage() {
       if (window.__cranAnime) { precedent = 0; image = requestAnimationFrame(boucle); return; }
       if (tactileAccueil && precedent && temps - precedent < 30) { image = requestAnimationFrame(boucle); return; }  // 30 images/s
     }
+    if (precedent && temps <= precedent) { image = requestAnimationFrame(boucle); return; }   // même horodatage : rien à simuler
     const dt = precedent ? Math.min(3, (temps - precedent) / 16.667) : 1;
     precedent = temps;
     if (++compte % 20 === 1) lireCouleur();
-    // vitesse ≠ 1 (mode jeu) : le temps de la simulation est accéléré ou ralenti ; au-delà de 1,5 image d'un coup,
-    // il est découpé en petits pas pour que les chocs restent justes (téléphone hors jeu : pas de 2,5 images au plus).
-    const tps = dt * vitesse;
-    const n = Math.max(1, Math.ceil(tps / (tactileAccueil && !hero.classList.contains("jeu") ? 2.5 : 1.5)));
-    for (let k = 0; k < n; k++) avancer(tps / n);
+    // au-delà de 1,5 image d'un coup, le temps est découpé en petits pas pour que les chocs restent justes
+    // (téléphone hors jeu : pas de 2,5 images au plus).
+    const n = Math.max(1, Math.ceil(dt / (tactileAccueil && !hero.classList.contains("jeu") ? 2.5 : 1.5)));
+    for (let k = 0; k < n; k++) avancer(dt / n);
     dessiner();
     image = requestAnimationFrame(boucle);
   }
@@ -6295,15 +6370,13 @@ function creerNuage() {
   // ---------- Réglages du mode jeu : nombre et vitesse des particules ----------
   // « − / + Particules » retire ou ajoute PAS_GRAINS grains (au moins MIN_GRAINS, au plus bonusMax() en plus, moins sur
   // téléphone pour rester fluide). Les grains ajoutés apparaissent en fondu, lancés dans tous les sens ; ceux qu'on
-  // retire s'effacent. « − / + Vitesse » accélère ou ralentit le temps de la simulation. En quittant le jeu, tout
-  // revient à la normale.
+  // retire s'effacent. « CHAOS » donne à chaque grain sa propre trajectoire : cap qui tourne de façon imprévisible, vitesse
+  // tirée au hasard (de presque immobile à très rapide) et qui change par à-coups. En quittant le jeu, tout revient à la normale.
   const PAS_GRAINS = 100;
   const MIN_GRAINS = 30;
-  const VITESSES = [0.25, 0.5, 0.75, 1, 1.5, 2, 3];
-  let vitesse = 1;
+  let chaos = false;          // mode CHAOS : trajectoires folles, à n'importe quelle vitesse (voir avancer)
   const tactile = () => !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
   function bonusMax() { return tactile() ? 600 : 1200; }
-  const vitesseMax = () => (tactile() ? 2 : 3);   // au-delà, le téléphone ne suivrait plus (calcul fait plusieurs fois par image)
   function eteindre(n) {
     // d'abord les grains ajoutés, puis n'importe lesquels
     for (const prioritaire of [true, false]) {
@@ -6332,13 +6405,8 @@ function creerNuage() {
       vivants++;
     }
   }
-  function changerVitesse(sens) {
-    const i = VITESSES.indexOf(vitesse);
-    const j = Math.max(0, Math.min(VITESSES.length - 1, i + sens));
-    if (VITESSES[j] <= vitesseMax()) vitesse = VITESSES[j];
-  }
   function reinitialiserJeu() {
-    vitesse = 1;
+    chaos = false;
     if (!bonus) return;
     bonus = 0;
     ajusterCible();
@@ -6347,17 +6415,13 @@ function creerNuage() {
 
   // Textes et états des boutons du mode jeu, selon les réglages et la langue.
   const ids = n => document.getElementById(n);
-  const reglages = { nbMoins: ids("jeu-nb-moins"), nbPlus: ids("jeu-nb-plus"), nb: ids("jeu-nb-texte"),
-                     vitMoins: ids("jeu-vit-moins"), vitPlus: ids("jeu-vit-plus"), vit: ids("jeu-vit-texte") };
+  const reglages = { nbMoins: ids("jeu-nb-moins"), nbPlus: ids("jeu-nb-plus"), nb: ids("jeu-nb-texte"), chaos: ids("jeu-chaos") };
   function ecrireReglages() {
     const r = reglages;
     if (r.nb) r.nb.textContent = trad("jeu.plus", { n: nb(cible, 0) });
-    if (r.vit) r.vit.textContent = trad("jeu.vit", { v: new Intl.NumberFormat(I18N.locale(), { maximumFractionDigits: 2 }).format(vitesse) });
+    if (r.chaos) r.chaos.setAttribute("aria-pressed", String(chaos));
     if (r.nbPlus) { r.nbPlus.setAttribute("aria-label", trad("jeu.plus_aria")); r.nbPlus.disabled = bonus >= bonusMax(); }
     if (r.nbMoins) { r.nbMoins.setAttribute("aria-label", trad("jeu.moins_aria")); r.nbMoins.disabled = cible <= MIN_GRAINS; }
-    const iv = VITESSES.indexOf(vitesse);
-    if (r.vitPlus) { r.vitPlus.setAttribute("aria-label", trad("jeu.vit_plus")); r.vitPlus.disabled = iv >= VITESSES.length - 1 || VITESSES[iv + 1] > vitesseMax(); }
-    if (r.vitMoins) { r.vitMoins.setAttribute("aria-label", trad("jeu.vit_moins")); r.vitMoins.disabled = iv <= 0; }
   }
   const boutonJeu = document.getElementById("jeu-poussiere");
   const texteJeu = document.getElementById("jeu-texte");
@@ -6438,8 +6502,7 @@ function creerNuage() {
       const clic = (bouton, action) => { if (bouton) bouton.addEventListener("click", () => { action(); ecrireReglages(); }); };
       clic(reglages.nbMoins, () => changerNombre(-1));
       clic(reglages.nbPlus, () => changerNombre(1));
-      clic(reglages.vitMoins, () => changerVitesse(-1));
-      clic(reglages.vitPlus, () => changerVitesse(1));
+      clic(reglages.chaos, () => { chaos = !chaos; });
       if (bouton) {
         bouton.addEventListener("click", () => jeu(!hero.classList.contains("jeu")));
         const finPlein = () => {
@@ -6868,7 +6931,8 @@ function initStoryScrolling() {
     }
     if (e.defiler) pose(e.defiler, "opacity", (1 - borne(p / 0.06)).toFixed(3));
     if (e.etoiles) {
-      pose(e.etoiles, "translate", "0 " + (-p * 40).toFixed(1) + "px");   // léger effet de profondeur
+      // Le ciel reste en place d'une page de l'introduction à l'autre : il glissait de 12 px vers le haut (effet de profondeur),
+      // ce qui donnait l'impression que les étoiles changeaient de place.
       pose(e.etoiles, "opacity", (1 - fin * 0.8).toFixed(3));
     }
   }
@@ -7453,19 +7517,31 @@ function initEtoilesOuverture() {
   // Deux mouvements par étoile : une respiration lente (douce), et de temps en temps un bref éclat (le scintillement),
   // chacune à son rythme. La plupart des étoiles sont minuscules et pâles : le ciel reste calme malgré leur nombre.
   const TEINTES = ["#ffffff", "#dbe8ff", "#fff1dc"];   // blanc, bleuté, chaud : à peine perceptible
+  // Générateur à graine fixe (mulberry32) : le ciel est toujours le même, à chaque semis (redimensionnement, plein écran,
+  // retour de l'introduction). Avec Math.random(), chaque semis tirait un autre ciel et les étoiles changeaient de place.
+  function hasardCiel() {
+    let s = 20261204;
+    return function () {
+      s = (s + 0x6D2B79F5) | 0;
+      let t = Math.imul(s ^ (s >>> 15), 1 | s);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
   function semer() {
+    const hasard = hasardCiel();
     const n = Math.round(Math.min(650, larg * haut / 2600));
     etoiles = [];
     for (let i = 0; i < n; i++) {
-      const brillante = Math.random() < 0.05;
-      const minuscule = !brillante && Math.random() < 0.7;
+      const brillante = hasard() < 0.05;
+      const minuscule = !brillante && hasard() < 0.7;
       etoiles.push({
-        x: Math.random() * larg, y: Math.random() * haut,
-        r: brillante ? 1.1 + Math.random() * 0.8 : minuscule ? 0.3 + Math.random() * 0.35 : 0.6 + Math.random() * 0.6,
-        base: brillante ? 0.55 + Math.random() * 0.3 : minuscule ? 0.15 + Math.random() * 0.3 : 0.3 + Math.random() * 0.4,
-        phase: Math.random() * 6.2832, vitesse: 0.0005 + Math.random() * 0.0015,
-        eclat: 0.0003 + Math.random() * 0.0009, phaseEclat: Math.random() * 6.2832,   // un éclat toutes les ~4 à 20 s
-        teinte: Math.random() < 0.8 ? 0 : (Math.random() < 0.5 ? 1 : 2), brillante,
+        x: hasard() * larg, y: hasard() * haut,
+        r: brillante ? 1.1 + hasard() * 0.8 : minuscule ? 0.3 + hasard() * 0.35 : 0.6 + hasard() * 0.6,
+        base: brillante ? 0.55 + hasard() * 0.3 : minuscule ? 0.15 + hasard() * 0.3 : 0.3 + hasard() * 0.4,
+        phase: hasard() * 6.2832, vitesse: 0.0005 + hasard() * 0.0015,
+        eclat: 0.0003 + hasard() * 0.0009, phaseEclat: hasard() * 6.2832,   // un éclat toutes les ~4 à 20 s
+        teinte: hasard() < 0.8 ? 0 : (hasard() < 0.5 ? 1 : 2), brillante,
       });
     }
   }
@@ -7572,7 +7648,7 @@ async function rafraichir() {
       majEtat("etat erreur", () => trad("etat.aucune_mesure"));
       return;
     }
-    cache = { periode, freq: pointsBruts ? pointsBruts.freq : "", nbPoints: points.length, lus: resultat.lus, stats: statistiques(resultat.lus), rejouees: resultat.rejouees, sansAge: resultat.sansAge };
+    cache = { periode, freq: pointsBruts ? pointsBruts.freq : "", nbPoints: points.length, lus: resultat.lus, stats: statistiques(resultat.lus, "vc"), rejouees: resultat.rejouees, sansAge: resultat.sansAge };
     afficherTout();
   } catch (erreur) {
     if (numero !== numeroRequete) return;
@@ -8351,19 +8427,19 @@ function revoirIntro() {
   allumerIntro();
 }
 
-// La barre reste collée en haut ; elle se range toute seule quand on descend et revient quand on remonte. La languette
-// (flèche) sous la barre la replie ou la déplie à la main, sans avoir à remonter la page :
-//   - « fermé »  : la barre reste rangée, même en remontant, jusqu'à ce qu'on la déplie ;
-//   - « ouvert » : elle ne se range plus toute seule en descendant ;
-//   (les deux choix sont oubliés au retour en haut de la page)
-//   - sinon (automatique) : comportement d'avant.
+// La barre reste collée en haut, REPLIÉE par défaut : seule la languette (flèche) sous la barre reste visible. La languette
+// la déplie à la main, sans avoir à remonter la page, et la replie de nouveau :
+//   - « fermé »  : la barre reste rangée (état de départ), même en remontant, jusqu'à ce qu'on la déplie ;
+//   - « ouvert » : elle reste dépliée, même en descendant ;
+//   (au retour en haut de la page, elle redevient « fermé »)
+//   - null (automatique) : plus utilisé par défaut ; elle se rangerait en descendant et reviendrait en remontant.
 // Elle reste affichée tant qu'un de ses panneaux (durée personnalisée, export) est ouvert.
 function initBarreMobile() {
   const barre = document.getElementById("mesures");
   if (!barre) return;
   const bouton = document.getElementById("barre-pliage");
   const panneaux = [document.getElementById("perso"), document.getElementById("export")].filter(Boolean);
-  let yAvant = window.scrollY, rangee = false, rangeAuto = false, choix = null, colle = false;
+  let yAvant = window.scrollY, rangee = false, rangeAuto = false, choix = "ferme", colle = false;
   // Met la classe de la barre en accord avec l'état voulu (une barre qui n'est pas encore collée n'est jamais rangée : elle
   // est à sa place dans la page, la ranger la ferait déborder sur l'en-tête).
   const appliquer = () => {
@@ -8391,7 +8467,7 @@ function initBarreMobile() {
   }
   window.addEventListener("scroll", () => {
     const y = window.scrollY, dy = y - yAvant;
-    if (y <= 40 && choix !== null) { choix = null; rangeAuto = false; appliquer(); }   // retour en haut : le mode automatique revient
+    if (y <= 40 && choix !== "ferme") { choix = "ferme"; rangeAuto = false; appliquer(); }   // retour en haut : la barre redevient repliée
     if (Math.abs(dy) < 8) return;          // petits tremblements du doigt : ignorés
     yAvant = y;
     if (!("IntersectionObserver" in window)) colle = barre.getBoundingClientRect().bottom <= barre.offsetHeight + 8;
@@ -8403,11 +8479,9 @@ function initBarreMobile() {
     if (choix === "ouvert") rangeAuto = false;
     appliquer();
   });
-  const montrer = () => { choix = null; rangeAuto = false; appliquer(); };
-  barre.addEventListener("focusin", e => { if (e.target !== bouton) montrer(); });   // navigation au clavier : la barre revient
-  // souris : en mode automatique, la barre revient quand le pointeur s'approche du haut de la fenêtre
-  // (sauf au-dessus de la languette : sinon le bandeau se déplierait juste avant le clic, qui le replierait aussitôt)
-  window.addEventListener("mousemove", e => { if (rangee && choix === null && e.clientY < 48 && !(bouton && bouton.contains(e.target))) montrer(); }, { passive: true });
+  const montrer = () => { choix = "ouvert"; rangeAuto = false; appliquer(); };
+  barre.addEventListener("focusin", e => { if (e.target !== bouton) montrer(); });   // navigation au clavier : la barre se déplie
+  // (plus de dépliage en approchant la souris du haut de la fenêtre : la barre est repliée par défaut, la languette suffit)
   appliquer();
 }
 

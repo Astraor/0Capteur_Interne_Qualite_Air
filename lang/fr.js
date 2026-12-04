@@ -45,9 +45,8 @@ window.I18N_DICT.fr = {
   "jeu.plus": "{n} particules",
   "jeu.plus_aria": "Ajouter des particules",
   "jeu.moins_aria": "Retirer des particules",
-  "jeu.vit": "Vitesse ×{v}",
-  "jeu.vit_moins": "Ralentir les particules",
-  "jeu.vit_plus": "Accélérer les particules",
+  "jeu.chaos": "CHAOS",
+  "jeu.chaos_aria": "Mode chaos : trajectoires et vitesses aléatoires",
   "tampon.texte": "EN DIRECT · PM1 PM2.5 PM10 · CO2 · TEMPÉRATURE · ",
 
   /* ---------- Verdict ---------- */
@@ -229,6 +228,7 @@ window.I18N_DICT.fr = {
   "ref.source": "Pointillés : station {nom} ({id}), données {source} en temps réel, pré-validées automatiquement (licence ODbL).",
   "ref.derniere": "Dernière valeur : {heure}.",
   "ref.vide": "Aucune mesure de la station sur cette période.",
+  "ref.coloc": "Comparaison possible seulement depuis l'installation du capteur à côté de la station ({date}).",
   "calib.interrupteur": "Mesures corrigées (calibrage)",
   "exp.interrupteur": "Modèle expérimental",
   "exp.courbe": "{nom} · modèle expérimental",
