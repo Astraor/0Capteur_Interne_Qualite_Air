@@ -2135,9 +2135,9 @@
 <!-- Traductions : un fichier par langue, puis le moteur. L'ordre compte (voir js/i18n.js).
      ?v=… : à changer à chaque modification de ces fichiers, sinon le navigateur peut garder l'ancienne version en cache
      (la page affichait alors les noms des clés, « pied.devise »…). -->
-<script src="lang/fr.js?v=20261204a"></script>
-<script src="lang/en.js?v=20261204a"></script>
-<script src="lang/ja.js?v=20261204a"></script>
+<script src="lang/fr.js?v=20261204b"></script>
+<script src="lang/en.js?v=20261204b"></script>
+<script src="lang/ja.js?v=20261204b"></script>
 <script src="js/i18n.js?v=20261124b"></script>
 <!-- Logo LED de la carte : onglet animé, écran d'entrée, introduction, chargement, pied de page (initLogosLed) -->
 <script src="js/logo-led.js?v=20261129a"></script>
@@ -2203,7 +2203,13 @@ const POINTS_MAX = 180;
 // Changer de pas ne refait pas de requête : la page recalcule les moyennes à partir des mesures déjà reçues.
 const PAS_CHOIX = ["1m", "2m", "5m", "10m", "15m", "30m", "1h", "2h", "3h", "6h", "12h", "1d"];
 const POINTS_MIN_PAS = 6;
-const POINTS_MAX_PAS = 2500;
+const POINTS_MAX_PAS = 50000;   // 31 jours au pas de 1 min : 44 640 points par courbe
+// Un pas plus fin que la moyenne que le serveur fait d'ordinaire pour la période (5 min au-delà de 24 h, 15 min au-delà de
+// 7 jours) est possible : la page demande alors au serveur cette moyenne plus fine (la réponse est plus lourde : ~3 Mo
+// pour 7 jours au pas de 1 min). Moyennes du serveur utilisables, de la plus fine à la plus grosse :
+const FREQS_SERVEUR = ["1m", "5m"];
+// Pour les menus : à partir de combien de points on affiche leur nombre à côté du pas (« 1 min · 10 080 pts »)
+const POINTS_ANNONCES = 2500;
 // « Dernière mesure » : moyenne des mesures reçues pendant ces dernières minutes (lisse le bruit d'une seule lecture).
 const FENETRE_DERNIERE_MS = 5 * 60000;
 const AGE_MAX_S = 30 * 86400;     // un âge plus grand est jugé invalide (champ ignoré)
@@ -2285,6 +2291,7 @@ const ligneLecture = {};       // les lignes du bandeau (mesure décisive, heure
 let periodeActuelle = "-24h";
 let cache = null;              // dernières données reçues : { periode, nbPoints, lus, stats, rejouees, sansAge }
 let pasChoisi = lireMemoire("pas-graphes") || "auto";          // menu « Pas » : "auto" ou "15m", "1h"…
+let pasFinRefuse = false;   // le serveur a refusé une moyenne plus fine que d'ordinaire (voir freqAffinee)
 const visibles = Object.assign({}, lireMemoire("courbes-graphes"));   // courbes décochées : { pm1: false… }
 const serieVisible = c => visibles[c] !== false;
 let numeroRequete = 0;         // pour ignorer une réponse arrivée trop tard
@@ -2404,6 +2411,19 @@ function dureeDeCle(cle) {
 // Tout ce qui dépend de la période, au même endroit : durée, moyenne affichée et "freq" demandée au serveur.
 // Les 3 périodes prédéfinies lisent les tableaux du début du script ; une durée personnalisée est calculée.
 function reglagesPeriode(cle) {
+  const r = reglagesPeriodeBase(cle);
+  return { ...r, freq: freqAffinee(r.freq) };
+}
+// Moyenne demandée au serveur quand le pas choisi est plus fin que celle de la période (voir FREQS_SERVEUR) : la plus
+// grosse moyenne du serveur qui ne dépasse pas le pas choisi. Sans effet en points bruts (freq "" : 10 à 30 s) ni en pas
+// automatique. pasFinRefuse : le serveur a refusé une moyenne fine (on s'en tient alors à l'ordinaire).
+function freqAffinee(freqBase) {
+  if (pasChoisi === "auto" || pasFinRefuse || freqBase === "") return freqBase;
+  const ms = enMs(pasChoisi);
+  const fine = FREQS_SERVEUR.filter(f => enMs(f) <= ms).pop();
+  return fine && enMs(fine) < enMs(freqBase) ? fine : freqBase;
+}
+function reglagesPeriodeBase(cle) {
   if (MOYENNE[cle]) {
     return { duree: DUREE_PERIODE[cle], moyenne: MOYENNE[cle], freq: FREQ_API[cle], secours: FREQ_SECOURS[cle] };
   }
@@ -2615,11 +2635,17 @@ const RECOUVREMENT_MS = 2 * 60000;
 const INCREMENTAL_MAX_MS = 30 * 60000;   // au-delà (onglet en veille longtemps…), on recharge tout
 const clePoint = p => p.time + "|" + (p.device_id || "");
 
+// freq réellement demandée au serveur pour la période ("" : points bruts)
+function freqVoulue(periode) {
+  const r = reglagesPeriode(periode);
+  return (r.freq === "" && brutPossible) ? "" : (r.freq || r.secours);
+}
+
 async function chargerPoints(periode) {
   const reglages = reglagesPeriode(periode);
   const debutRequete = Date.now();
   const p = pointsBruts;
-  if (p && p.periode === periode && debutRequete - p.fin < INCREMENTAL_MAX_MS) {
+  if (p && p.periode === periode && p.freq === freqVoulue(periode) && debutRequete - p.fin < INCREMENTAL_MAX_MS) {
     const fms = p.freq ? enMs(p.freq) : 0;
     const depuis = p.freq ? Math.floor((p.fin - 2 * fms) / fms) * fms : p.fin - RECOUVREMENT_MS;
     const complement = await appelerApiPlage(depuis, debutRequete, p.freq);
@@ -2640,7 +2666,7 @@ async function chargerPoints(periode) {
     // rattrapage par lots en cours : on recharge toute la période (ci-dessous)
   }
   const recus = await chargerMesures(periode);
-  const freq = (reglages.freq === "" && brutPossible) ? "" : (reglages.freq || reglages.secours);   // après : brutPossible a pu changer
+  const freq = freqVoulue(periode);   // après : brutPossible et pasFinRefuse ont pu changer
   const { points } = await remplacerRejeus(recus, freq);
   pointsBruts = { periode, freq, fin: debutRequete, points };
   return points;
@@ -2689,6 +2715,18 @@ async function chargerMesures(periode) {
   }
   const reglages = reglagesPeriode(periode);
   const voulue = reglages.freq;
+  const ordinaire = reglagesPeriodeBase(periode).freq;
+  if (voulue !== "" && voulue !== ordinaire) {
+    try {
+      return await appelerApi(periode, voulue);
+    } catch (e) {
+      if (!e.serveur) throw e;
+      pasFinRefuse = true;            // moyenne fine refusée (trop de points ?) : retour à la moyenne ordinaire du serveur
+      console.warn("Moyenne " + voulue + " refusée par le serveur (" + e.message + ") : moyenne " + ordinaire + " à la place.");
+      majMenuPas();
+      return appelerApi(periode, ordinaire);
+    }
+  }
   if (voulue === "" && brutPossible) {
     try {
       return await appelerApi(periode, "");
@@ -2993,8 +3031,9 @@ function variantesDerniere(lus, stats) {
 // ---------- Pas de la moyenne (menu « Pas ») ----------
 // Pas proposés pour une période : pas plus fins que les données reçues, et un nombre de points raisonnable.
 function pasPossibles(periode) {
-  const r = reglagesPeriode(periode);
-  const resolution = enMs(r.freq || "1m");   // points bruts (~30 s) : 1 min au plus fin, sinon la moyenne du serveur
+  const r = reglagesPeriodeBase(periode);
+  // points bruts (~30 s) : 1 min au plus fin ; sinon 1 min aussi (moyenne fine demandée au serveur), sauf refus du serveur
+  const resolution = pasFinRefuse ? enMs(r.freq || "1m") : 60000;
   return PAS_CHOIX.filter(p => {
     const ms = enMs(p), n = r.duree / ms;
     return ms >= resolution && n >= POINTS_MIN_PAS && n <= POINTS_MAX_PAS;
@@ -3002,14 +3041,19 @@ function pasPossibles(periode) {
 }
 // Le pas réellement utilisé : celui choisi s'il convient à la période, sinon le pas automatique.
 function pasEffectif(periode) {
-  return (pasChoisi !== "auto" && pasPossibles(periode).includes(pasChoisi)) ? pasChoisi : reglagesPeriode(periode).moyenne;
+  // tant que les mesures reçues sont plus grosses que le pas choisi (rechargement en cours), on garde le pas automatique
+  const recu = cache && cache.periode === periode && cache.freq ? enMs(cache.freq) : 0;
+  return (pasChoisi !== "auto" && pasPossibles(periode).includes(pasChoisi) && enMs(pasChoisi) >= recu) ? pasChoisi : reglagesPeriode(periode).moyenne;
 }
 function majMenuPas() {
   const menu = document.getElementById("pas");
   if (!menu) return;
   const possibles = pasPossibles(periodeActuelle);
   const options = [["auto", trad("pas.auto", { duree: libelleDuree(reglagesPeriode(periodeActuelle).moyenne) })]]
-    .concat(possibles.map(p => [p, libelleDuree(p)]));
+    .concat(possibles.map(p => {
+      const n = Math.round(reglagesPeriodeBase(periodeActuelle).duree / enMs(p));
+      return [p, n >= POINTS_ANNONCES ? trad("pas.avec_points", { duree: libelleDuree(p), n: nb(n) }) : libelleDuree(p)];
+    }));
   menu.replaceChildren(...options.map(([valeur, texte]) => {
     const o = el("option", "", texte);
     o.value = valeur;
@@ -3413,6 +3457,53 @@ function pointIsole(contexte) {
 // Pics locaux sur le graphe : le jeu de données porte pics[] (case par case, null s'il n'y en a pas).
 const picEn = (jeu, i) => !!(jeu.pics && jeu.pics[i]);
 
+// Beaucoup de points (pas de 1 min sur 24 h ou plus : jusqu'à 44 000 cases par courbe). Au-delà de POINTS_DENSE, les
+// options « calculées point par point » (rayon, couleurs, lissage) sont remplacées par des valeurs constantes, que
+// Chart.js partage entre tous les points : il les relit à chaque zoom, glissement ou survol, et résoudre des options
+// différentes pour chaque point faisait durer chaque mise à jour 200 à 3 000 ms sur un téléphone (graphe qui saccade, zoom
+// qui « colle »). Mesuré (processeur 4 fois plus lent) : 629 ms -> 66 ms pour 10 000 points x 4 courbes, 2 653 -> 255 ms
+// pour 44 000. Les rares ronds qu'il faut quand même (cases isolées, perles du modèle expérimental) sont dessinés par
+// pluginMarques, à part.
+const POINTS_DENSE = 400;
+const POINTS_SANS_ANIMATION = 600;   // au-delà : pas d'animation d'apparition (1 200 ms d'images saccadées pour rien)
+// Ronds à dessiner sur une courbe dense : cases isolées (sans voisine : sinon rien ne les montre) et, si perle > 0, un
+// rond creux toutes les « perle » cases (modèle expérimental). pics : couleur grise pour les cases de pic.
+function marquesPoints(data, pics, perle, couleur) {
+  const m = [];
+  for (let i = 0; i < data.length; i++) {
+    if (data[i] == null) continue;
+    const gris = !!(pics && pics[i]);
+    if (perle && i % perle === 0) m.push({ i, r: 3.2, fond: "#ffffff", bord: couleur, l: 1.8 });
+    else if (data[i - 1] == null && data[i + 1] == null) m.push({ i, r: gris ? 2.5 : 3, fond: gris ? PIC_GRIS : couleur, bord: gris ? PIC_GRIS : couleur, l: 0 });
+  }
+  return m;
+}
+const pluginMarques = {
+  id: "marquesPoints",
+  afterDatasetsDraw(chart) {
+    const { ctx, chartArea, scales } = chart;
+    if (!chartArea || !scales.x) return;
+    chart.data.datasets.forEach((d, k) => {
+      if (!d.marques || !d.marques.length || !chart.isDatasetVisible(k)) return;
+      const ay = scales[d.yAxisID];
+      if (!ay) return;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(chartArea.left - 4, chartArea.top - 4, chartArea.right - chartArea.left + 8, chartArea.bottom - chartArea.top + 8);
+      ctx.clip();
+      d.marques.forEach(m => {
+        const x = scales.x.getPixelForValue(m.i);
+        if (x < chartArea.left - 4 || x > chartArea.right + 4) return;
+        ctx.beginPath();
+        ctx.arc(x, ay.getPixelForValue(d.data[m.i]), m.r, 0, 2 * Math.PI);
+        ctx.fillStyle = m.fond; ctx.fill();
+        if (m.l) { ctx.lineWidth = m.l; ctx.strokeStyle = m.bord; ctx.stroke(); }
+      });
+      ctx.restore();
+    });
+  },
+};
+
 // Dégradé sous la courbe quand le graphe n'en montre qu'une.
 function degrade(chart, couleur) {
   const zone = chart.chartArea;
@@ -3600,12 +3691,21 @@ function reinitialiserVue(chart) {
   rafraichirVue(chart);
 }
 
+// Une molette ou un pincement envoie des dizaines d'événements par seconde, plus vite que l'écran ne se redessine : le
+// premier est traité tout de suite, les suivants de la même image sont fusionnés en un seul passage (le zoom, lui, est
+// déjà à jour dans zooms[] : rien n'est perdu). Avant, chaque événement relançait toute la mise à jour du graphe.
 function rafraichirVue(chart) {
+  if (chart.__vueAttente) { chart.__vueRefaire = true; return; }
+  chart.__vueAttente = true;
   appliquerVue(chart.canvas.id, chart.__temps, chart.options.scales, chart.__zeros);
   chart.update("none");
   chart.__idx = undefined;
   relireSousSouris(chart);
   majNav(chart);
+  requestAnimationFrame(() => {
+    chart.__vueAttente = false;
+    if (chart.__vueRefaire) { chart.__vueRefaire = false; if (graphes[chart.canvas.id] === chart) rafraichirVue(chart); }
+  });
 }
 
 // Après un zoom, la souris n'a pas bougé : aucun événement ne dit à Chart.js quel point elle survole maintenant, et le
@@ -3618,7 +3718,7 @@ function relireSousSouris(chart) {
     if (chart.tooltip && chart.tooltip.getActiveElements().length) {
       chart.setActiveElements([]);
       chart.tooltip.setActiveElements([], { x: 0, y: 0 });
-      chart.update("none");          // le trait vertical du curseur disparaît
+      chart.draw();                  // le trait vertical du curseur disparaît (les données, elles, n'ont pas changé)
       chart.__idx = undefined;
     }
     ecrireLecture(chart, null);
@@ -3629,7 +3729,7 @@ function relireSousSouris(chart) {
   const actifs = [{ datasetIndex: k, index: idx }];
   chart.setActiveElements(actifs);
   if (chart.tooltip) chart.tooltip.setActiveElements(actifs, { x: m.x, y: m.y });
-  chart.update("none");               // redessine le trait vertical à la nouvelle place
+  chart.draw();                       // redessine le trait vertical à la nouvelle place (pas de nouvelle mise à jour : le zoom vient d'en faire une)
   ecrireLecture(chart, idx);
 }
 
@@ -3647,9 +3747,14 @@ function majNav(chart) {
   const fl = fenetreZoom(chart.canvas.id, temps);
   const f0 = fl ? fl[0] / (n - 1) : 0, f1 = fl ? fl[1] / (n - 1) : 1;
   const apercu = nav.querySelector(".apercu");
+  // Toutes les LECTURES de dimensions d'abord, puis les écritures : lire après avoir écrit force le navigateur à refaire
+  // toute la mise en page à chaque cran de molette (sur cette page, ~7 ms par lecture, 40 ms sur un téléphone lent).
+  const largeurApercu = apercu.clientWidth;
+  const fond = nav.querySelector(".apercu-fond");
+  const dimsFond = { l: fond.clientWidth, h: fond.clientHeight };
   apercu.style.setProperty("--f0", (f0 * 100).toFixed(3) + "%");
   apercu.style.setProperty("--f1", (f1 * 100).toFixed(3) + "%");
-  apercu.classList.toggle("etroite", (f1 - f0) * apercu.clientWidth < 2.5 * tolerancePoignee(ecranTactile() ? "touch" : "mouse"));
+  apercu.classList.toggle("etroite", (f1 - f0) * largeurApercu < 2.5 * tolerancePoignee(ecranTactile() ? "touch" : "mouse"));
   const fenetre = nav.querySelector(".apercu-fenetre");
   fenetre.setAttribute("aria-valuenow", Math.round(f0 * 100));
   const courtes = chart.__courtes || [];
@@ -3662,26 +3767,33 @@ function majNav(chart) {
   nav.querySelector('[data-zoom="tout"]').disabled = !zooms[id] && !echelleChangee;
   nav.querySelector('[data-zoom="plus"]').disabled = !!b && b[1] - b[0] <= 2;
   nav.querySelector(".aide-zoom").textContent = trad(ecranTactile() ? "graphe.aide_zoom_tactile" : "graphe.aide_zoom_souris");
-  dessinerApercu(chart, nav);
+  dessinerApercu(chart, nav, dimsFond);
   majPanneauEchelle(chart, nav);
 }
 
 // Les courbes cochées, chacune ramenée à sa propre hauteur (unités différentes), sur toute la période.
-function dessinerApercu(chart, nav) {
+function dessinerApercu(chart, nav, dims) {
   const canvas = nav.querySelector(".apercu-fond");
   const ratio = Math.min(window.devicePixelRatio || 1, 2);
-  const l = canvas.clientWidth, h = canvas.clientHeight;
+  const l = dims ? dims.l : canvas.clientWidth, h = dims ? dims.h : canvas.clientHeight;
   if (!l || !h) return;
   if (canvas.width !== Math.round(l * ratio) || canvas.height !== Math.round(h * ratio)) {
     canvas.width = Math.round(l * ratio); canvas.height = Math.round(h * ratio);
   }
+  // Les courbes de l'aperçu ne changent ni au zoom ni au survol (seule la fenêtre bouge) : on ne les redessine que si les
+  // données (tableaux remplacés à chaque actualisation), les courbes cochées ou la taille ont changé.
+  const visibles = chart.data.datasets.map((d, k) => chart.isDatasetVisible(k) && !d.ref && !d.exp);
+  const ancienne = chart.__apercu;
+  if (ancienne && ancienne.l === l && ancienne.h === h && ancienne.ratio === ratio && ancienne.visibles.every((v, k) => v === visibles[k])
+      && ancienne.donnees.length === chart.data.datasets.length && ancienne.donnees.every((x, k) => x === chart.data.datasets[k].data)) return;
+  chart.__apercu = { l, h, ratio, visibles, donnees: chart.data.datasets.map(d => d.data) };
   const ctx = canvas.getContext("2d");
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
   ctx.clearRect(0, 0, l, h);
   const n = chart.__temps.length;
   if (n < 2) return;
   chart.data.datasets.forEach((d, k) => {
-    if (!chart.isDatasetVisible(k) || d.ref || d.exp) return;   // l'aperçu ne montre que le capteur
+    if (!visibles[k]) return;   // l'aperçu ne montre que le capteur
     let mini = Infinity, maxi = -Infinity;
     d.data.forEach(v => { if (v != null) { if (v < mini) mini = v; if (v > maxi) maxi = v; } });
     if (!Number.isFinite(mini)) return;
@@ -3691,13 +3803,28 @@ function dessinerApercu(chart, nav) {
     ctx.lineWidth = 1.3;
     ctx.lineJoin = "round";
     ctx.beginPath();
-    let trou = true;
-    d.data.forEach((v, i) => {
-      if (v == null) { trou = true; return; }
-      const x = i / (n - 1) * l, y = h - 5 - (v - mini) / etendue * (h - 10);
-      if (trou) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      trou = false;
-    });
+    const yDe = v => h - 5 - (v - mini) / etendue * (h - 10);
+    if (n > 2 * l) {
+      // plus de points que de pixels : pour chaque colonne de pixels, un trait du plus bas au plus haut des points qu'elle couvre
+      let xPrec = -1;
+      for (let c = 0; c < l; c++) {
+        const a = Math.floor(c / l * (n - 1)), b = Math.min(n - 1, Math.floor((c + 1) / l * (n - 1)));
+        let lo = Infinity, hi = -Infinity;
+        for (let i = a; i <= b; i++) { const v = d.data[i]; if (v != null) { if (v < lo) lo = v; if (v > hi) hi = v; } }
+        if (lo === Infinity) { xPrec = -1; continue; }
+        if (xPrec < 0) ctx.moveTo(c, yDe(lo)); else ctx.lineTo(c, yDe(lo));
+        ctx.lineTo(c, yDe(hi));
+        xPrec = c;
+      }
+    } else {
+      let trou = true;
+      d.data.forEach((v, i) => {
+        if (v == null) { trou = true; return; }
+        const x = i / (n - 1) * l, y = yDe(v);
+        if (trou) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        trou = false;
+      });
+    }
     ctx.stroke();
   });
   ctx.globalAlpha = 1;
@@ -4542,29 +4669,35 @@ function dessiner(idCanvas, serie, champs, animer, refs, exps) {
 
   // Cases qui contiennent un pic local (particules seulement) : grisées, en tirets (voir « Pics locaux »)
   const pics = serie.some(r => r.pic) ? serie.map(r => !!r.pic) : null;
+  const dense = serie.length > POINTS_DENSE;
   const jeux = utiles.map(c => {
     const couleur = CHAMPS[c].couleur;
     const avecPics = pics && CHAMPS_PIC.includes(c);
+    const data = serie.map(r => (r.p && estNombre(r.p[c])) ? r.p[c] : null);
     const jeu = {
       label: nomChamp(c),
       champ: c,
       unite: CHAMPS[c].unite,
       decimales: CHAMPS[c].decimales,
-      data: serie.map(r => (r.p && estNombre(r.p[c])) ? r.p[c] : null),   // null = trou
+      data,   // null = trou
       pics: avecPics ? pics : null,
       borderColor: couleur,
       backgroundColor: seul ? (contexte => degrade(contexte.chart, couleur)) : couleur,
       fill: seul ? "start" : false,
       borderWidth: 2.2,
-      tension: 0.25,
+      tension: dense ? 0 : 0.25,   // à cette densité, le lissage ne se voit pas et coûte cher
       // jeu.pics est relu à chaque dessin : la mise à jour automatique le remplace sur le même objet (Chart.js le garde)
-      segment: {
+      // segment : seulement quand il y a des pics (sinon une fonction appelée pour chaque segment, pour rien)
+      segment: avecPics ? {
         borderColor: s => (picEn(jeu, s.p0DataIndex) || picEn(jeu, s.p1DataIndex) ? PIC_GRIS : undefined),
         borderDash: s => (picEn(jeu, s.p0DataIndex) || picEn(jeu, s.p1DataIndex) ? [4, 3] : undefined),
-      },
-      pointRadius: contexte => (picEn(jeu, contexte.dataIndex) ? 2.5 : pointIsole(contexte)),
-      pointBackgroundColor: contexte => (picEn(jeu, contexte.dataIndex) ? PIC_GRIS : couleur),
-      pointBorderColor: contexte => (picEn(jeu, contexte.dataIndex) ? PIC_GRIS : couleur),
+      } : undefined,
+      marques: dense ? marquesPoints(data, avecPics ? pics : null, 0, couleur) : null,
+      ...(dense ? { pointRadius: 0, pointBackgroundColor: couleur, pointBorderColor: couleur } : {
+        pointRadius: contexte => (picEn(jeu, contexte.dataIndex) ? 2.5 : pointIsole(contexte)),
+        pointBackgroundColor: contexte => (picEn(jeu, contexte.dataIndex) ? PIC_GRIS : couleur),
+        pointBorderColor: contexte => (picEn(jeu, contexte.dataIndex) ? PIC_GRIS : couleur),
+      }),
       pointHoverRadius: 5,
       pointHoverBorderColor: "#ffffff",
       pointHoverBorderWidth: 2,
@@ -4590,8 +4723,9 @@ function dessiner(idCanvas, serie, champs, animer, refs, exps) {
       borderDash: [6, 4],
       fill: false,
       borderWidth: 1.8,
-      tension: 0.25,
-      pointRadius: pointIsole,
+      tension: dense ? 0 : 0.25,
+      pointRadius: dense ? 0 : pointIsole,
+      marques: dense ? marquesPoints(refs[c], null, 0, couleur) : null,
       pointHoverRadius: 4,
       pointHoverBorderColor: "#ffffff",
       pointHoverBorderWidth: 2,
@@ -4619,9 +4753,10 @@ function dessiner(idCanvas, serie, champs, animer, refs, exps) {
       backgroundColor: couleur,
       fill: false,
       borderWidth: 1.6,
-      tension: 0.25,
+      tension: dense ? 0 : 0.25,
       pointStyle: "circle",
-      pointRadius: contexte => (contexte.raw != null && contexte.dataIndex % perle === 0 ? 3.2 : pointIsole(contexte)),
+      pointRadius: dense ? 0 : (contexte => (contexte.raw != null && contexte.dataIndex % perle === 0 ? 3.2 : pointIsole(contexte))),
+      marques: dense ? marquesPoints(exps[c], null, perle, couleur) : null,
       pointBackgroundColor: "#ffffff",
       pointBorderColor: couleur,
       pointBorderWidth: 1.8,
@@ -4644,7 +4779,11 @@ function dessiner(idCanvas, serie, champs, animer, refs, exps) {
     ancien.__courtes = courtes;
     ancien.__temps = serie.map(r => r.t);
     ancien.data.labels = longues;
-    ancien.data.datasets.forEach((d, i) => { d.data = jeux[i].data; d.pics = jeux[i].pics || null; });
+    ancien.data.datasets.forEach((d, i) => {
+      d.data = jeux[i].data; d.pics = jeux[i].pics || null;
+      // options qui dépendent des données (ronds à part, segments des pics, lissage selon la densité)
+      ["tension", "pointRadius", "pointBackgroundColor", "pointBorderColor", "segment", "marques"].forEach(k => { d[k] = jeux[i][k]; });
+    });
     appliquerVue(idCanvas, ancien.__temps, ancien.options.scales, ancien.__zeros);   // le zoom (en temps) suit les nouvelles données
     ancien.update("none");
     majNav(ancien);
@@ -4712,7 +4851,7 @@ function dessiner(idCanvas, serie, champs, animer, refs, exps) {
       // « touchmove » : un doigt qui glisse horizontalement sur le graphe parcourt les points un par un.
       // Le défilement vertical de la page reste possible (touch-action: pan-y dans le CSS).
       events: ["mousemove", "mouseout", "click", "touchstart", "touchmove"],
-      animation: animer ? { duration: 1200, easing: "easeOutQuart" } : false,
+      animation: animer && !dense && serie.length <= POINTS_SANS_ANIMATION ? { duration: 1200, easing: "easeOutQuart" } : false,
       interaction: { mode: "index", intersect: false },
       scales: echelles,
       plugins: {
@@ -4727,7 +4866,7 @@ function dessiner(idCanvas, serie, champs, animer, refs, exps) {
         },
       },
     },
-    plugins: [seuils.plugin, pluginCurseur],
+    plugins: [seuils.plugin, pluginMarques, pluginCurseur],
   });
   graphes[idCanvas].__signature = signature;
   graphes[idCanvas].__courtes = courtes;
@@ -5554,6 +5693,11 @@ function afficherTout() {
     if (sansAge === nbPoints) phrases.push(trad("etat.sans_age_tous", { champ: CHAMP_AGE }));
     else if (sansAge > 0) phrases.push(tradp("etat.sans_age", sansAge, { n: sansAge, champ: CHAMP_AGE }));
     if (nbPics > 0) phrases.push(tradp(masquerPics ? "etat.pics_masques" : "etat.pics", nbPics, { n: nbPics }));
+    // pas fin demandé (ex. 1 min sur 7 jours) mais refusé par le serveur : on le dit, sinon le pas semble ignoré
+    const ordinaire = reglagesPeriodeBase(periode).freq;
+    if (pasFinRefuse && pasChoisi !== "auto" && ordinaire && enMs(pasChoisi) < enMs(ordinaire)) {
+      phrases.push(trad("etat.pas_refuse", { pas: libelleDuree(pasChoisi), base: libelleDuree(ordinaire) }));
+    }
     if (typeof Chart === "undefined") phrases.push(trad(window.__chartKO ? "etat.chart_ko" : "etat.chart_attente"));
     return phrases.join(I18N.langue() === "ja" ? "" : " ");   // le japonais s'écrit sans espace entre les phrases
   });
@@ -7428,7 +7572,7 @@ async function rafraichir() {
       majEtat("etat erreur", () => trad("etat.aucune_mesure"));
       return;
     }
-    cache = { periode, nbPoints: points.length, lus: resultat.lus, stats: statistiques(resultat.lus), rejouees: resultat.rejouees, sansAge: resultat.sansAge };
+    cache = { periode, freq: pointsBruts ? pointsBruts.freq : "", nbPoints: points.length, lus: resultat.lus, stats: statistiques(resultat.lus), rejouees: resultat.rejouees, sansAge: resultat.sansAge };
     afficherTout();
   } catch (erreur) {
     if (numero !== numeroRequete) return;
@@ -8284,7 +8428,13 @@ function initControles() {
     pasChoisi = menuPas.value;
     ecrireMemoire("pas-graphes", pasChoisi);
     animerProchain = true;
-    afficherTout();
+    // pas plus fin que les mesures déjà reçues (1 min sur 7 jours : le serveur n'envoyait que des moyennes de 5 min) :
+    // nouvelle requête ; sinon les moyennes sont simplement recalculées
+    const ms = f => (f ? enMs(f) : 0);   // "" : points bruts, les plus fins
+    if (pointsBruts && pointsBruts.periode === periodeActuelle && ms(pointsBruts.freq) > ms(freqVoulue(periodeActuelle))) {
+      majEtat("etat", () => trad("etat.chargement"));
+      rafraichir();
+    } else afficherTout();
   });
 }
 
