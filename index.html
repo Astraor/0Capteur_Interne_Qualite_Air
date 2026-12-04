@@ -53,7 +53,7 @@
 <!-- Polices : chargées sans bloquer l'affichage (polices de secours en attendant) -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="preload" as="style" onload="this.onload=null;this.rel='stylesheet'" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=Chivo+Mono:wght@400;500;600&display=swap">
+<link rel="preload" as="style" onload="this.onload=null;this.rel='stylesheet'" onerror="window.__policesKO=true" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=Chivo+Mono:wght@400;500;600&display=swap">
 <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=Chivo+Mono:wght@400;500;600&display=swap"></noscript>
 <!-- Police du nom « La Bonne M'air » (proche de l'affiche) : &text= ne télécharge que les lettres du nom (quelques Ko) -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel+Decorative:wght@700&display=swap&text=LaBonM%27irABONEMIR%E2%80%99">
@@ -308,6 +308,9 @@
   .chargement-led .module-led { width: min(86vw, 640px, calc((100vh - 120px) * 2)); width: min(86vw, 640px, calc((100dvh - 120px) * 2)); animation: led-entree .55s cubic-bezier(.2, .8, .2, 1) both; transition: transform .6s ease; }
   html.charge-fin .chargement-led .module-led { transform: scale(1.04); }
   .chargement-texte { margin: 0; font: 600 .78rem/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: rgba(242, 244, 240, .6); animation: attente 1.4s ease-in-out infinite; }
+  .chargement-barre { width: min(60vw, 320px); height: 3px; border-radius: 2px; background: rgba(242, 244, 240, .14); overflow: hidden; margin-top: -8px; }
+  .chargement-barre i { display: block; height: 100%; width: 0; background: var(--cyan, #2ee6d3); transition: width .35s ease; }
+  .chargement-n { margin: -10px 0 0; font: 500 .68rem/1 var(--mono); letter-spacing: .12em; color: rgba(242, 244, 240, .4); min-height: .7rem; }
   @keyframes led-entree { from { opacity: 0; transform: scale(.94); } }
   @media print { .chargement-led { display: none !important; } }
   /* Dès que le bandeau commence à se ranger (défilement), le bouton disparaît et le doigt redevient libre. */
@@ -1556,6 +1559,8 @@
 <div class="chargement-led" id="chargement-led" aria-hidden="true">
   <div class="module-led"><div class="panneau-led"><canvas id="chargement-canvas"></canvas></div></div>
   <p class="chargement-texte" data-i18n="etat.chargement">Chargement…</p>
+  <div class="chargement-barre" aria-hidden="true"><i id="chargement-barre"></i></div>
+  <p class="chargement-n" id="chargement-n" aria-hidden="true"></p>
 </div>
 
 <button type="button" class="bascule-plein" id="bascule-plein" aria-label="Passer en plein écran" title="Passer en plein écran">
@@ -4426,12 +4431,16 @@ async function chargerCalibrage() {
     const rep = await fetch("calibration.json", { cache: "no-cache" });
     if (rep.ok) lu = await rep.json();
   } catch (e) { /* pas encore publié, ou hors ligne : mesures brutes */ }
-  const avant = JSON.stringify(calibrage && calibrage.mesures);
-  calibrage = (lu && lu.format === 1 && lu.forme === "y = ax + b") ? lu : null;   // a = pente, b = ordonnée (ancienne forme : ignorée)
-  majOptionCorrection();
-  majOptionExp();
-  if (JSON.stringify(calibrage && calibrage.mesures) !== avant) relireMesures();
-  else ecrireEtatRef();
+  try {
+    const avant = JSON.stringify(calibrage && calibrage.mesures);
+    calibrage = (lu && lu.format === 1 && lu.forme === "y = ax + b") ? lu : null;   // a = pente, b = ordonnée (ancienne forme : ignorée)
+    majOptionCorrection();
+    majOptionExp();
+    if (JSON.stringify(calibrage && calibrage.mesures) !== avant) relireMesures();
+    else ecrireEtatRef();
+  } finally {
+    PRE.calibrage = true;   // étape « calibrage » du préchargement (voir ETAPES_CHARGEMENT)
+  }
 }
 
 function majOptionCorrection() {
@@ -4566,6 +4575,7 @@ function donneesRef(debut, fin) {
       .finally(() => {
         refEnCours = null;
         if (refActive && cache) afficherTout(); else ecrireEtatRef();
+        fermerChargement();   // étape « station » du préchargement
         // après un échec : le dessin est refait au moment du nouvel essai (sinon il attendrait l'actualisation suivante)
         if (refEchec) {
           clearTimeout(refMinuterie);
@@ -5919,11 +5929,72 @@ function sortirPleinEcran() {
 //   - « Dernière mesure » en attente : le panneau se rallume en boucle.
 // Ensuite, la statue scintille de temps en temps (seulement quand le logo est à l'écran).
 let introLed = null, squeletteLed = null;
-const chargementLed = { logo: false, donnees: false, fini: false, ctl: null };
+const chargementLed = { logo: false, donnees: false, fini: false, ctl: null, tic: 0, plafond: 0 };
+
+// Préchargement : l'écran de chargement ne part que lorsque TOUT ce dont la page a besoin à l'arrivée est prêt, pour que
+// rien ne saute, ne clignote ni ne se redessine après qu'il a disparu. Les étapes (chacune est un test, relu toutes les
+// 150 ms) :
+//   mesures   : première réponse du relais (ou erreur / aucune mesure)
+//   station   : données AtmoSud de la période affichée reçues (ou en échec, ou comparaison coupée)
+//   calibrage : calibration.json lu et appliqué (les mesures sont relues avec la correction)
+//   graphique : Chart.js chargé (ou échec définitif)
+//   polices   : feuille de polices appliquée et polices téléchargées (la mise en page est mesurée avec les vraies polices)
+//   image     : l'affiche de l'introduction, téléchargée et décodée
+//   recap     : module Récap'air (script + feuille de style) et comparaison.json, pour que la story s'ouvre sans attendre
+// Une étape qui échoue (hors ligne, serveur lent) ne bloque pas : elle compte comme terminée après un échec, et au pire
+// l'écran part au bout de PLAFOND_CHARGEMENT_MS, avec ce qui est là.
+const PLAFOND_CHARGEMENT_MS = 9000;
+const PLAFOND_POLICES_MS = 4000;   // les polices ont des polices de secours : on les attend moins longtemps que le reste
+const PRE = { calibrage: false, polices: false, image: false, recap: false };
+const ETAPES_CHARGEMENT = {
+  mesures: () => chargementLed.donnees,
+  // « mesures » reçues et plus aucune requête station en cours : si elle devait partir, elle est déjà partie (le graphe
+  // est dessiné dans la même passe que l'arrivée des mesures)
+  station: () => !refActive || (chargementLed.donnees && !refEnCours),
+  calibrage: () => PRE.calibrage,
+  graphique: () => typeof Chart !== "undefined" || !!window.__chartKO,
+  polices: () => PRE.polices,
+  image: () => PRE.image,
+  recap: () => PRE.recap,
+};
+function etapesChargement() {
+  const noms = Object.keys(ETAPES_CHARGEMENT);
+  const faites = noms.filter(n => { try { return ETAPES_CHARGEMENT[n](); } catch (e) { return true; } });
+  return { noms, faites, restantes: noms.filter(n => !faites.includes(n)) };
+}
+
+function lancerPrechargement(avecVoile) {
+  // polices : la feuille Google Fonts est appliquée par son <link rel="preload"> (onload) ; on attend qu'elle le soit
+  const feuille = () => document.querySelector('link[rel="stylesheet"][href*="family=Archivo"]');
+  const attendrePolices = Date.now();
+  const polices = () => {
+    if (!document.fonts || !document.fonts.load) { PRE.polices = true; return; }
+    // feuille refusée ou trop lente (hors ligne, polices bloquées) : les polices de secours restent, on n'attend pas plus
+    if (!feuille()) { if (!window.__policesKO && Date.now() - attendrePolices < PLAFOND_POLICES_MS) setTimeout(polices, 100); else PRE.polices = true; return; }
+    Promise.all([
+      document.fonts.load('400 1em "Archivo"'), document.fonts.load('800 1em "Archivo"'),
+      document.fonts.load('500 1em "Chivo Mono"'), document.fonts.load('700 1em "Cinzel Decorative"', "La Bonne M’air"),
+    ]).then(() => document.fonts.ready).catch(() => {}).then(() => { PRE.polices = true; });
+    setTimeout(() => { PRE.polices = true; }, PLAFOND_POLICES_MS);
+  };
+  polices();
+  // affiche : téléchargée ET décodée (sinon elle apparaît par bandes au premier passage sur l'introduction)
+  const img = document.querySelector("#ouv-image img");
+  if (img && img.decode) img.decode().catch(() => {}).then(() => { PRE.image = true; });
+  else PRE.image = true;
+  // récap : avec le voile, tout de suite ; sans voile (première visite, introduction à lire), plus tard et sans bruit
+  const recap = () => {
+    chargerRecap().catch(() => {})
+      .then(() => fetch("comparaison.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null).catch(() => null))
+      .then(() => { PRE.recap = true; });
+  };
+  if (avecVoile) recap();
+  else { PRE.recap = true; (window.requestIdleCallback || (f => setTimeout(f, 2500)))(() => { chargerRecap().catch(() => {}); }); }
+}
 
 function initLogosLed() {
   const racine = document.documentElement;
-  if (!window.LogoLED) { fermerChargement(true); return; }
+  if (!window.LogoLED) { lancerPrechargement(false); fermerChargement(true); return; }
   const cv = id => document.getElementById(id);
   if (cv("ep-logo")) LogoLED.creer(cv("ep-logo"), { forme: "carre", scintiller: true, aVue: true });
   if (cv("pied-logo")) LogoLED.creer(cv("pied-logo"), { forme: "carre", scintiller: true, aVue: true });
@@ -5931,26 +6002,50 @@ function initLogosLed() {
   if (cv("squelette-led")) squeletteLed = LogoLED.creer(cv("squelette-led"), { forme: "panneau", boucle: true, aVue: true });
   // Écran de chargement : affiché dès la première image par le script du <head> (classe charge-led)
   const voile = cv("chargement-led");
-  if (!racine.classList.contains("charge-led") || !voile) { fermerChargement(true); return; }
+  if (!racine.classList.contains("charge-led") || !voile) { lancerPrechargement(false); fermerChargement(true); return; }
+  lancerPrechargement(true);
   chargementLed.ctl = LogoLED.creer(cv("chargement-canvas"), { forme: "panneau", scintiller: true });
   chargementLed.ctl.demarrer(() => setTimeout(() => { chargementLed.logo = true; fermerChargement(); }, 500));
   voile.addEventListener("click", () => fermerChargement(true));
   document.addEventListener("keydown", () => fermerChargement(true), { capture: true, once: true });
+  chargementLed.tic = setInterval(() => fermerChargement(), 150);
+  chargementLed.plafond = setTimeout(() => {
+    const e = etapesChargement();
+    if (e.restantes.length) console.warn("[chargement] écran levé avant la fin de : " + e.restantes.join(", "));
+    fermerChargement(true);
+  }, PLAFOND_CHARGEMENT_MS);
+  fermerChargement();   // première mise à jour de la barre
 }
 
-// Le voile de chargement part quand le logo est complet ET que les mesures (ou une erreur) sont arrivées.
+function majBarreChargement(e) {
+  const barre = document.getElementById("chargement-barre"), n = document.getElementById("chargement-n");
+  if (barre) barre.style.width = Math.round(100 * e.faites.length / e.noms.length) + "%";
+  if (n) n.textContent = e.faites.length + " / " + e.noms.length;
+}
+
+// Le voile de chargement part quand le logo est complet ET que toutes les étapes du préchargement sont terminées.
 function fermerChargement(force) {
   const c = chargementLed, racine = document.documentElement;
-  if (c.fini || (!force && !(c.logo && c.donnees))) return;
+  if (c.fini) return;
+  const e = etapesChargement();
+  if (!force) {
+    if (racine.classList.contains("charge-led")) majBarreChargement(e);
+    if (!(c.logo && e.restantes.length === 0)) return;
+  }
   c.fini = true;
+  clearInterval(c.tic); clearTimeout(c.plafond);
   if (!racine.classList.contains("charge-led")) return;
-  racine.classList.add("charge-fin");
-  setTimeout(() => {
-    racine.classList.remove("charge-led", "charge-fin");
-    if (c.ctl) c.ctl.figer();
-    const voile = document.getElementById("chargement-led");
-    if (voile) voile.remove();
-  }, 650);
+  majBarreChargement(etapesChargement());
+  // deux images de répit : la dernière mise en page / le dernier dessin sont faits sous le voile, pas après
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    racine.classList.add("charge-fin");
+    setTimeout(() => {
+      racine.classList.remove("charge-led", "charge-fin");
+      if (c.ctl) c.ctl.figer();
+      const voile = document.getElementById("chargement-led");
+      if (voile) voile.remove();
+    }, 650);
+  }));
 }
 // Appelée à la première réponse (mesures, aucune mesure ou erreur).
 function finChargement() {
@@ -8936,6 +9031,7 @@ async function initVersion() {
 window.__chartPret = function () {
   securise(reglerChart);
   if (cache) { animerProchain = true; securise(afficherTout); }
+  fermerChargement();
 };
 
 demarrer();
