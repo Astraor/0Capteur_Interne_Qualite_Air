@@ -197,6 +197,18 @@
   }
   .jeu-reglage button::after { content: ""; position: absolute; inset: -6px -2px; }   /* zone tactile plus grande */
   .jeu-reglage button:disabled { opacity: .35; cursor: default; }
+  /* CHAOS : interrupteur en forme de pastille, plein quand il est actif */
+  .jeu-chaos {
+    position: relative; display: inline-flex; align-items: center; min-height: 32px; padding: 0 14px;
+    border: 1.5px solid currentColor; border-radius: 999px; background: transparent; color: inherit; cursor: pointer;
+    font: 700 .68rem/1.1 var(--mono); letter-spacing: .16em; text-transform: uppercase;
+    -webkit-user-select: none; user-select: none;
+  }
+  .jeu-chaos::after { content: ""; position: absolute; inset: -6px -2px; }
+  .jeu-chaos[aria-pressed="true"] { background: currentColor; }
+  .jeu-chaos[aria-pressed="true"] span { color: var(--ciel); }
+  @media (hover: hover) { .jeu-chaos[aria-pressed="false"]:hover { background: rgba(127, 127, 127, .2); } }
+  @media (pointer: coarse) { .jeu-chaos { min-height: 38px; } }
   /* STRESS TEST (PC seulement) : trois états — repos, confirmation (risque de blocage), en cours */
   .jeu-stress {
     position: relative; display: inline-flex; align-items: center; min-height: 32px; padding: 0 14px;
@@ -208,6 +220,7 @@
   .jeu-stress[data-etat="arme"], .jeu-stress[data-etat="marche"] { background: currentColor; }
   .jeu-stress[data-etat="arme"] span, .jeu-stress[data-etat="marche"] span { color: var(--ciel); }
   .jeu-stress span { font-variant-numeric: tabular-nums; }
+  .jeu-stress-info { flex-basis: 100%; margin: 0; font: 500 .64rem/1.4 var(--mono); letter-spacing: .02em; font-variant-numeric: tabular-nums; opacity: .85; }
   @media (hover: hover) { .jeu-stress[data-etat="repos"]:hover, .jeu-stress[data-etat="fini"]:hover { background: rgba(127, 127, 127, .2); } }
   @media (pointer: coarse) { .jeu-stress { display: none; } }   /* téléphone et tablette : pas de stress test */
   @media (hover: hover) { .jeu-reglage button:not(:disabled):hover { background: rgba(127, 127, 127, .2); } }
@@ -1682,14 +1695,16 @@
         <button type="button" data-lang="ja" lang="ja" aria-label="日本語" aria-pressed="false">日本語</button>
       </div>
 
-      <!-- Visibles seulement en mode jeu : nombre de particules et stress test, sur PC (tout revient à la normale en quittant le jeu) -->
+      <!-- Visibles seulement en mode jeu : nombre de particules, CHAOS et stress test (PC) (tout revient à la normale en quittant le jeu) -->
       <div class="jeu-outils" id="jeu-outils">
         <div class="jeu-reglage" role="group" aria-labelledby="jeu-nb-texte">
           <button type="button" class="jeu-moins" id="jeu-nb-moins" aria-label="Retirer des particules"><span aria-hidden="true">−</span></button>
           <span class="jeu-valeur" id="jeu-nb-texte">Particules</span>
           <button type="button" class="jeu-plus" id="jeu-nb-plus" aria-label="Ajouter des particules"><span aria-hidden="true">+</span></button>
         </div>
+        <button type="button" class="jeu-chaos" id="jeu-chaos" aria-pressed="false" aria-label="Mode chaos" data-i18n-attr="aria-label:jeu.chaos_aria"><span data-i18n="jeu.chaos">CHAOS</span></button>
         <button type="button" class="jeu-stress" id="jeu-stress" data-etat="repos" aria-pressed="false" aria-label="⚠ Stress test : peut faire crasher votre PC"><span id="jeu-stress-texte">⚠ Stress test : peut faire crasher votre PC</span></button>
+        <p class="jeu-stress-info" id="jeu-stress-info" hidden></p>
       </div>
 
       <button type="button" class="jeu-poussiere" id="jeu-poussiere" aria-pressed="false">
@@ -2136,9 +2151,9 @@
 <!-- Traductions : un fichier par langue, puis le moteur. L'ordre compte (voir js/i18n.js).
      ?v=… : à changer à chaque modification de ces fichiers, sinon le navigateur peut garder l'ancienne version en cache
      (la page affichait alors les noms des clés, « pied.devise »…). -->
-<script src="lang/fr.js?v=20261204c"></script>
-<script src="lang/en.js?v=20261204c"></script>
-<script src="lang/ja.js?v=20261204c"></script>
+<script src="lang/fr.js?v=20261204d"></script>
+<script src="lang/en.js?v=20261204d"></script>
+<script src="lang/ja.js?v=20261204d"></script>
 <script src="js/i18n.js?v=20261124b"></script>
 <!-- Logo LED de la carte : onglet animé, écran d'entrée, introduction, chargement, pied de page (initLogosLed) -->
 <script src="js/logo-led.js?v=20261129a"></script>
@@ -2866,7 +2881,7 @@ const PIC_FACTEUR = 3;
 const PIC_ECART_MIN = 30;
 const PIC_TROU_MS = 3 * 60000;
 const PIC_DUREE_MAX_MS = 10 * 60000;
-const PIC_REF_ECART = 10;
+const PIC_REF_ECART = 10;   // hausse de la station (µg/m³) qui prouve que la pollution vient du quartier (voir vuParLaStation)
 const PIC_GRIS = "#9da5a3";
 let masquerPics = lireMemoire("masquer-pics") === true;
 const estPic = (l, k) => !!l.pic && CHAMPS_PIC.includes(k);
@@ -2916,8 +2931,13 @@ function marquerPics(lus, ref) {
     const pendant = p => p.t <= t1 && p.t + ref.res > t0;
     const dedans = s.filter(pendant);
     const autour = s.filter(p => !pendant(p) && Math.abs(p.t - t0) <= 2 * 3600000).map(p => p.v).sort((x, y) => x - y);
-    if (!dedans.length || !autour.length) return false;
-    return Math.max(...dedans.map(p => p.v)) - autour[autour.length >> 1] >= PIC_REF_ECART;
+    // La station publie avec 15 à 30 min de retard : un épisode récent qu'elle n'a pas encore pu voir n'est PAS un pic
+    // local (c'était un faux positif : la pollution du quartier était grisée avant l'arrivée des valeurs de la station).
+    if (!dedans.length) return Number.isFinite(ref.derniere) && lus[e.b].t >= ref.derniere && Date.now() - lus[e.b].t < 3 * 3600000;
+    if (!autour.length) return false;
+    // la hausse vue par la station compte dès 6 µg/m³, ou le quart de l'excès du capteur s'il est plus petit
+    const excesCapteur = Math.max(...lus.slice(e.a, e.b + 1).map(l => (l.v[e.k] === undefined ? 0 : l.v[e.k]))) - autour[autour.length >> 1];
+    return Math.max(...dedans.map(p => p.v)) - autour[autour.length >> 1] >= Math.min(PIC_REF_ECART, Math.max(3, 0.25 * excesCapteur));
   };
   episodes.forEach(e => { if (!vuParLaStation(e)) for (let i = e.a; i <= e.b; i++) lus[i].pic = true; });
   let nb = 0, avant = false;
@@ -4170,6 +4190,7 @@ const API_REF = "https://api.atmosud.org/observations/stations/mesures";
 const URL_REF_STATION = "https://www.atmosud.org/";
 const CODES_REF = { "68": "pm1", "39": "pm25", "24": "pm10", "17": "co2" };   // codes ISO des polluants
 const REF_QUART_MAX_MS = 7 * 86400000 + 3600000;   // au-delà : moyennes horaires de la station (réponse 4 fois plus légère)
+const REF_RECOMPLET_MS = 3600000;                // une fois par heure : toute la période est redemandée (AtmoSud publie parfois tard ou par morceaux)
 const REF_FRAICHEUR_MS = 5 * 60000;                // la station publie au quart d'heure, avec 15 à 30 min de retard
 // Nouvel essai après une panne d'AtmoSud (réponse trop lente ou absente) : rapide au début, car l'API est surtout
 // capricieuse par à-coups, puis espacé (2 min) ; la page se redessine toute seule à chaque essai.
@@ -4532,13 +4553,14 @@ function donneesRef(debut, fin) {
   const d = refDonnees;
   const couvre = d && d.res === res && d.debut <= debut + 60000 && d.fin >= Math.min(fin, d.quand) - 60000;
   const frais = d && Date.now() - d.quand < REF_FRAICHEUR_MS;
-  if (couvre && frais) return d;
+  const complet = d && Date.now() - (d.complet || d.quand) < REF_RECOMPLET_MS;   // trous comblés depuis moins d'une heure
+  if (couvre && frais && complet) return d;
   if (!refEnCours && !(refEchec && Date.now() - refEchec.quand < refReessai(refEchec.n))) {
     // données qui couvrent déjà la période mais un peu anciennes : on ne redemande que les 2 derniers intervalles
     // (et ce qui a suivi), raccordés au reste
-    const depuis = couvre && d.derniere ? Math.max(debut, d.derniere - 2 * res) : null;
+    const depuis = couvre && complet && d.derniere ? Math.max(debut, d.derniere - 2 * res) : null;
     refEnCours = chargerRef(depuis || debut, fin, res)
-      .then(r => { refDonnees = depuis ? fusionnerRef(d, r, debut) : r; refEchec = null; })
+      .then(r => { refDonnees = depuis ? Object.assign(fusionnerRef(d, r, debut), { complet: d.complet }) : Object.assign(r, { complet: Date.now() }); refEchec = null; })
       .catch(e => { refEchec = { quand: Date.now(), message: e.message, n: (refEchec ? refEchec.n : 0) + 1 }; })
       .finally(() => {
         refEnCours = null;
@@ -6040,10 +6062,10 @@ function creerNuage() {
   const CELLULE = 16;       // px : plus grand que le plus gros diamètre de collision
   const RESTITUTION = 1;    // 1 = choc parfaitement élastique
   const GAIN_CHOC = 0.45;   // px/image : chaque grain gagne en plus cette vitesse, dans la direction opposée à l'autre
-  // Mode jeu : physique de billard. Un coup de souris multiplie la vitesse du grain touché de façon exponentielle (tant que le
+  // Bouton CHAOS (mode jeu) : physique de billard. Un coup de souris multiplie la vitesse du grain touché de façon exponentielle (tant que le
   // curseur le touche, et chaque nouveau coup recommence), les chocs entre grains sont parfaitement élastiques et se transmettent
   // toute la vitesse (ni gain ni perte), les bords renvoient sans perte et le frottement est presque nul (la moitié de la
-  // vitesse part en ~2 min). Hors du jeu, rien ne change.
+  // vitesse part en ~2 min). Sans CHAOS, rien ne change.
   const FROTTEMENT_JEU = 0.9999;   // part de vitesse conservée à chaque image (60 images/s) : la vitesse met ~2 min à diminuer de moitié
   const REBOND_JEU = 1;            // bords parfaitement élastiques
   const AGITATION_JEU = 0.12;      // agitation brownienne réduite : le frottement faible l'accumulerait sinon
@@ -6071,8 +6093,10 @@ function creerNuage() {
   let rvb = "14,27,36";
   let compte = 0;
   let rect = null, rectLu = 0;
-  let jeuOn = false;       // mode jeu en cours (relu à chaque image)
+  let chaos = false;       // bouton CHAOS actif : physique de billard (voir FROTTEMENT_JEU)
+  let jeuOn = false;       // CHAOS actif ET mode jeu en cours (relu à chaque image)
   let vitMaxVue = 0;       // plus grande vitesse d'un grain à l'image précédente : nombre de sous-pas des chocs
+  let msJs = 0;            // temps moyen du fil principal par image (simulation + dessin), en ms : sert à estimer la charge (stress test)
   let fpsMoy = 60;         // images par seconde, moyenne lissée (stress test)
   // Stress test (PC) : repos → arme (confirmation, 4 s) → marche (le nombre de grains grimpe) → fini (plafond atteint)
   const stress = { etat: "repos", n: 0, meilleur: 0, bas: 0, armeJusque: 0, maj: 0 };
@@ -6246,7 +6270,7 @@ function creerNuage() {
         if (grains[k].vivant) { grains[k].vivant = false; vivants--; n--; }
       }
     }
-    jeuOn = hero.classList.contains("jeu");
+    jeuOn = chaos && hero.classList.contains("jeu");
     const actif = suivreCurseur(dt);
     // Rayon réduit : avant 150 px au repos et jusqu'à 270 px, toutes les particules voisines bougeaient et on ne
     // distinguait plus celle qu'on visait. Désormais ~40 px au repos, 80 px au plus. Le doigt, plus large, a ×1,5.
@@ -6337,8 +6361,10 @@ function creerNuage() {
     // en jeu, les grains rapides (jusqu'à 45 px/image) sautent par-dessus leurs voisins : plus de sous-pas, sauf si la machine peine
     const sousPas = jeuOn && grains.length < 3000 ? Math.min(4, Math.ceil(vitMaxVue * dt / 6)) : 1;
     const n = Math.max(sousPas, Math.ceil(dt / (tactileAccueil && !hero.classList.contains("jeu") ? 2.5 : 1.5)));
+    const debutTravail = performance.now();
     for (let k = 0; k < n; k++) avancer(dt / n);
     dessiner();
+    msJs += (performance.now() - debutTravail - msJs) * 0.1;
     image = requestAnimationFrame(boucle);
   }
 
@@ -6427,7 +6453,7 @@ function creerNuage() {
       vivants++;
     }
   }
-  // ---- Stress test : le nombre de grains grimpe d'environ 1,2 % par image jusqu'à ce que la machine passe sous SEUIL_FPS
+  // ---- Stress test : le nombre de grains grimpe d'environ 0,4 % par image (×1,3 par seconde) jusqu'à ce que la machine passe sous SEUIL_FPS
   // images/s de façon durable (ou sous 9 images/s : arrêt immédiat, pour ne pas figer le navigateur). Les grains ajoutés
   // sont retirés à la fin, et le plafond mesuré est affiché sur le bouton.
   let minuteurStress = 0;
@@ -6435,9 +6461,9 @@ function creerNuage() {
     if (fpsMoy >= SEUIL_FPS) {
       stress.bas = 0;
       if (vivants > stress.meilleur) stress.meilleur = vivants;
-      if (cible < PLAFOND_STRESS) { stress.n += Math.ceil(vivants * 0.012) + 8; ajusterCible(); }
+      if (cible < PLAFOND_STRESS) { stress.n += Math.ceil(vivants * 0.004) + 3; ajusterCible(); }
       else finStress();
-    } else if (++stress.bas > 75 || fpsMoy < 9) finStress();
+    } else if (++stress.bas > 120 || fpsMoy < 9) finStress();
     if (temps - stress.maj > 250) { stress.maj = temps; ecrireReglages(); }
   }
   function demarrerStress() {
@@ -6458,6 +6484,7 @@ function creerNuage() {
     if (stress.etat === "fini") minuteurStress = setTimeout(() => { if (stress.etat === "fini") { stress.etat = "repos"; ecrireReglages(); } }, 9000);
   }
   function reinitialiserJeu() {
+    chaos = false;
     clearTimeout(minuteurStress);
     if (stress.etat !== "repos") { stress.etat = "repos"; stress.n = 0; ajusterCible(); eteindre(Math.max(0, vivants - cible)); }
     if (!bonus) return;
@@ -6468,10 +6495,11 @@ function creerNuage() {
 
   // Textes et états des boutons du mode jeu, selon les réglages et la langue.
   const ids = n => document.getElementById(n);
-  const reglages = { nbMoins: ids("jeu-nb-moins"), nbPlus: ids("jeu-nb-plus"), nb: ids("jeu-nb-texte"), stress: ids("jeu-stress"), stressTexte: ids("jeu-stress-texte") };
+  const reglages = { nbMoins: ids("jeu-nb-moins"), nbPlus: ids("jeu-nb-plus"), nb: ids("jeu-nb-texte"), chaos: ids("jeu-chaos"), stress: ids("jeu-stress"), stressTexte: ids("jeu-stress-texte"), info: ids("jeu-stress-info") };
   function ecrireReglages() {
     const r = reglages;
     if (r.nb) r.nb.textContent = trad("jeu.plus", { n: nb(cible, 0) });
+    if (r.chaos) r.chaos.setAttribute("aria-pressed", String(chaos));
     if (r.stress && r.stressTexte) {
       const e = stress.etat;
       const texte = e === "arme" ? trad("jeu.stress_confirme")
@@ -6482,6 +6510,18 @@ function creerNuage() {
       r.stress.setAttribute("aria-pressed", String(e === "marche"));
       r.stress.setAttribute("aria-label", texte);
       if (r.stressTexte.textContent !== texte) r.stressTexte.textContent = texte;
+      // Charge estimée. Un navigateur n'a (volontairement) aucun accès à l'usage réel du processeur ou de la carte graphique :
+      // on le déduit de ce qu'il laisse voir : temps de calcul de la page par image, reste du temps d'image (rendu, carte
+      // graphique), mémoire JavaScript (Chrome seulement). Rien n'est envoyé nulle part, rien d'identifiant n'est lu.
+      if (r.info) {
+        r.info.hidden = !(e === "marche" || e === "fini");
+        if (!r.info.hidden) {
+          const image = 1000 / Math.max(1, fpsMoy), cpu = Math.min(100, 100 * msJs / image), rendu = Math.max(0, image - msJs);
+          const m = performance && performance.memory ? performance.memory.usedJSHeapSize / 1048576 : null;
+          const p = { cpu: nb(Math.round(cpu), 0), gpu: nb(Math.round(rendu * 10) / 10, 1), coeurs: nb(navigator.hardwareConcurrency || 0, 0) };
+          r.info.textContent = m === null ? trad("jeu.stress_info_sansram", p) : trad("jeu.stress_info", Object.assign(p, { ram: nb(Math.round(m), 0) }));
+        }
+      }
     }
     if (r.nbPlus) { r.nbPlus.setAttribute("aria-label", trad("jeu.plus_aria")); r.nbPlus.disabled = bonus >= bonusMax(); }
     if (r.nbMoins) { r.nbMoins.setAttribute("aria-label", trad("jeu.moins_aria")); r.nbMoins.disabled = cible <= MIN_GRAINS; }
@@ -6565,6 +6605,7 @@ function creerNuage() {
       const clic = (bouton, action) => { if (bouton) bouton.addEventListener("click", () => { action(); ecrireReglages(); }); };
       clic(reglages.nbMoins, () => changerNombre(-1));
       clic(reglages.nbPlus, () => changerNombre(1));
+      clic(reglages.chaos, () => { chaos = !chaos; });
       clic(reglages.stress, () => {
         if (tactile()) return;
         const t = performance.now();
@@ -6598,7 +6639,7 @@ function creerNuage() {
     stats() {
       let vmax = 0, somme = 0, energie = 0;
       for (const g of grains) { const v = Math.hypot(g.vx, g.vy); if (v > vmax) vmax = v; somme += v; energie += 0.5 * g.m * v * v; }
-      return { grains: grains.length, vivants, vmax, vmoy: grains.length ? somme / grains.length : 0, energie, fps: fpsMoy, echelle, stress: stress.etat, meilleur: stress.meilleur };
+      return { grains: grains.length, vivants, vmax, vmoy: grains.length ? somme / grains.length : 0, energie, fps: fpsMoy, echelle, stress: stress.etat, meilleur: stress.meilleur, msJs };
     },
     // niveau : 0 (bon) à 3 (très élevé)
     regler(indice) {
@@ -8709,7 +8750,7 @@ function demarrer() {
 // js/recap.js et js/recap.css ne sont chargés qu'au premier clic sur un bouton [data-recap] (ou à l'arrivée sur la page
 // avec #recap / #recap-semaine dans l'adresse) : la page principale ne s'alourdit pas. Survol ou toucher du bouton :
 // préchargement, pour que la story s'ouvre sans attendre.
-const VERSION_RECAP = "20261204a";
+const VERSION_RECAP = "20261204b";
 let promesseRecap = null;
 function chargerRecap() {
   if (!promesseRecap) {

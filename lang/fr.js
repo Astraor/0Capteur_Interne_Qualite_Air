@@ -45,10 +45,14 @@ window.I18N_DICT.fr = {
   "jeu.plus": "{n} particules",
   "jeu.plus_aria": "Ajouter des particules",
   "jeu.moins_aria": "Retirer des particules",
+  "jeu.chaos": "CHAOS",
+  "jeu.chaos_aria": "Mode chaos : coups de souris à effet exponentiel, chocs sans perte de vitesse",
   "jeu.stress": "⚠ Stress test : peut faire crasher votre PC",
   "jeu.stress_confirme": "⚠ Cliquez encore pour lancer (risque de blocage)",
   "jeu.stress_marche": "Stress test : {n} particules · {fps} images/s · arrêter",
   "jeu.stress_fin": "Plafond de ce PC : ≈ {n} particules",
+  "jeu.stress_info": "Charge estimée : CPU (fil de la page) ≈ {cpu} % · rendu et carte graphique ≈ {gpu} ms par image · mémoire JS {ram} Mo · {coeurs} cœurs",
+  "jeu.stress_info_sansram": "Charge estimée : CPU (fil de la page) ≈ {cpu} % · rendu et carte graphique ≈ {gpu} ms par image · mémoire n/d (ce navigateur ne la donne pas) · {coeurs} cœurs",
   "tampon.texte": "EN DIRECT · PM1 PM2.5 PM10 · CO2 · TEMPÉRATURE · ",
 
   /* ---------- Verdict ---------- */
@@ -626,6 +630,8 @@ window.I18N_DICT.fr = {
   "recap.st.m.lineaire_hr_d": "y = ax + b + c·(h − h₀)",
   "recap.st.m.hygroscopique": "Correction hygroscopique",
   "recap.st.m.hygroscopique_d": "y = ax + b sur masse sèche (κ-Köhler)",
+  "recap.st.m.lineaire_co2": "Droite à pente bornée",
+  "recap.st.m.lineaire_co2_d": "y = ax + b, pente entre 0,8 et 1,25",
   "recap.st.m.decalage": "Correction de décalage",
   "recap.st.m.decalage_d": "y = x + b",
   "recap.st.m.enrichi": "Régression granulométrique",

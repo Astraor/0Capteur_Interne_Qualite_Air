@@ -40,10 +40,14 @@ window.I18N_DICT.en = {
   "jeu.plus": "{n} particles",
   "jeu.plus_aria": "Add particles",
   "jeu.moins_aria": "Remove particles",
+  "jeu.chaos": "CHAOS",
+  "jeu.chaos_aria": "Chaos mode: mouse hits speed particles up exponentially, collisions lose no speed",
   "jeu.stress": "⚠ Stress test: may crash your PC",
   "jeu.stress_confirme": "⚠ Click again to start (may freeze your PC)",
   "jeu.stress_marche": "Stress test: {n} particles · {fps} fps · stop",
   "jeu.stress_fin": "This PC's limit: ≈ {n} particles",
+  "jeu.stress_info": "Estimated load: CPU (page thread) ≈ {cpu}% · rendering and GPU ≈ {gpu} ms per frame · JS memory {ram} MB · {coeurs} cores",
+  "jeu.stress_info_sansram": "Estimated load: CPU (page thread) ≈ {cpu}% · rendering and GPU ≈ {gpu} ms per frame · memory n/a (this browser does not expose it) · {coeurs} cores",
   "tampon.texte": "LIVE · PM1 PM2.5 PM10 · CO2 · TEMPERATURE · ",
 
   /* ---------- Verdict ---------- */
@@ -621,6 +625,8 @@ window.I18N_DICT.en = {
   "recap.st.m.lineaire_hr_d": "y = ax + b + c·(h − h₀)",
   "recap.st.m.hygroscopique": "Hygroscopic correction",
   "recap.st.m.hygroscopique_d": "y = ax + b on dry mass (κ-Köhler)",
+  "recap.st.m.lineaire_co2": "Bounded-slope line",
+  "recap.st.m.lineaire_co2_d": "y = ax + b, slope between 0.8 and 1.25",
   "recap.st.m.decalage": "Offset correction",
   "recap.st.m.decalage_d": "y = x + b",
   "recap.st.m.enrichi": "Size-resolved regression",

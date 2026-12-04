@@ -11,8 +11,9 @@
 //       - lineaire_hr   : y = ax + b + c·(h − h0)                 (régression multiple, type correction EPA)
 //       - hygroscopique : y = a·x / (1 + k·aw/(1 − aw)) + b, aw = h/100   (grossissement des particules humides,
 //                         loi de κ-Köhler ; k est cherché sur une grille)
-//     CO2 : décalage seul, y = x + b. La gamme extérieure (≈ 420-550 ppm) est trop étroite pour estimer une pente
-//     qu'on appliquerait ensuite à 1500 ppm en intérieur. Les heures où le capteur de CO2 est FIGÉ (même valeur à
+//     CO2 : décalage seul (y = x + b) OU droite à pente bornée (lineaire_co2, pente entre 0,8 et 1,25) : le modèle est
+//     choisi automatiquement par la même validation croisée (la droite doit gagner GAIN_COMPLEXITE). La gamme extérieure
+//     (≈ 420-550 ppm) est trop étroite pour estimer une pente libre qu'on appliquerait ensuite à 1500 ppm en intérieur. Les heures où le capteur de CO2 est FIGÉ (même valeur à
 //     quelques ppm près pendant au moins HEURES_FIGE h alors que la station varie : il ne mesurait pas) sont écartées avant
 //     tout calcul, voir ecarterCapteurFige : elles faussaient le décalage de plus de 30 ppm.
 //  3. Ajustement ROBUSTE (M-estimateur de Huber, moindres carrés repondérés) : un panache local (fumeur, travaux)
@@ -66,6 +67,7 @@ export const CHAMPS_PM = ["pm1", "pm25", "pm10"];
 // Seuils où l'incertitude élargie est évaluée : passage « Dégradé » → « Mauvais » de l'indice ATMO (PM1 : seuils PM2.5)
 export const SEUILS_INCERTITUDE = { pm1: 25, pm25: 25, pm10: 50, co2: 1000 };
 // Bornes physiques des coefficients (les mêmes sont vérifiées par le relais et par la carte)
+export const PENTE_CO2 = [0.8, 1.25];   // pente permise au CO2 (la gamme extérieure, ≈ 420-550 ppm, ne dit rien d'une pente à 1500 ppm)
 export const BORNES = {
   pm: { a: [0.2, 5], b: [-30, 30], c: [-2, 2], k: [0, 2], h0: [0, 100] },
   enrichi: { a: [0.2, 5], b: [-30, 30], c: [-2, 2], d: [-10, 10], e: [-2, 2], h0: [0, 100], f0: [0, 1], T0: [-30, 70] },
@@ -203,6 +205,18 @@ function ajusterModele(modele, d) {
     const r = huber(d.x.map(x => [x]), d.y);
     return r && { modele, a: r.beta[0], b: 0, c: 0, k: 0, h0 };
   }
+  if (modele === "lineaire_co2") {   // droite dont la pente reste physique (±20-25 % : gain d'un capteur NDIR), jamais la pente que donnerait une gamme étroite
+    const r = huber(d.x.map(x => [1, x]), d.y);
+    if (!r) return null;
+    let a = r.beta[1], b = r.beta[0];
+    if (a < PENTE_CO2[0] || a > PENTE_CO2[1]) {
+      a = Math.min(PENTE_CO2[1], Math.max(PENTE_CO2[0], a));
+      const r2 = huber(d.x.map(() => [1]), d.y.map((v, i) => v - a * d.x[i]));
+      if (!r2) return null;
+      b = r2.beta[0];
+    }
+    return { modele, a, b, c: 0, k: 0, h0 };
+  }
   if (modele === "lineaire") {
     const r = huber(d.x.map(x => [1, x]), d.y);
     return r && { modele, a: r.beta[1], b: r.beta[0], c: 0, k: 0, h0 };
@@ -297,7 +311,7 @@ function bornesTranche(j) {
 const coefficientsFinis = coef => ["a", "b", "c", "d", "e", "h0", "f0", "T0"].every(k => Number.isFinite(coef[k]));
 
 function coefficientsPlausibles(coef) {
-  if (coef.modele === "decalage") return dansBornes(coef.a, BORNES.co2.a) && dansBornes(coef.b, BORNES.co2.b);
+  if (coef.modele === "decalage" || coef.modele === "lineaire_co2") return dansBornes(coef.a, BORNES.co2.a) && dansBornes(coef.b, BORNES.co2.b);
   if (coef.modele === "enrichi") return Object.entries(BORNES.enrichi).every(([k, b]) => dansBornes(coef[k], b));
   const B = BORNES.pm;
   return dansBornes(coef.a, B.a) && dansBornes(coef.b, B.b) && dansBornes(coef.c, B.c) && dansBornes(coef.k, B.k)
@@ -349,7 +363,7 @@ function calibrerStandard(champ, d) {
   // (l'humidité et la pollution suivent toutes deux le rythme de la journée).
   // « ratio » (y = ax, un seul paramètre) est le modèle de départ : un modèle plus riche ne le remplace que s'il gagne
   // GAIN_COMPLEXITE. Avant, il n'était que dans la comparaison : il pouvait gagner le tournoi sans jamais être appliqué.
-  const candidats = co2 ? ["decalage"] : (jours >= 3 ? ["ratio", "lineaire", "lineaire_hr", "hygroscopique"] : ["ratio", "lineaire"]);
+  const candidats = co2 ? ["decalage", "lineaire_co2"] : (jours >= 3 ? ["ratio", "lineaire", "lineaire_hr", "hygroscopique"] : ["ratio", "lineaire"]);
   const evals = {};
   for (const m of candidats) {
     const pred = validationCroisee(m, d, blocs);
@@ -597,7 +611,7 @@ export function ecarterCapteurFige(d, champ = "co2") {
 }
 
 // ---------- comparaison des modèles (voir 9.) ----------
-export const MODELES_COMPARES = { pm: ["ratio", "lineaire", "lineaire_hr", "hygroscopique"], co2: ["decalage", "lineaire"] };   // = les candidats du calibrage (+ « lineaire » pour le CO2, jamais appliqué)
+export const MODELES_COMPARES = { pm: ["ratio", "lineaire", "lineaire_hr", "hygroscopique"], co2: ["decalage", "lineaire_co2"] };   // = les candidats du calibrage
 const coefCompact = c => Object.fromEntries(Object.entries(c).filter(([k, v]) => k !== "modele" && Number.isFinite(v)).map(([k, v]) => [k, arrondi(v, 4)]));
 
 // d : heures appariées d'une grandeur (apparier) ; bilan : son calibrage (calibrerGrandeur), pour savoir quel modèle
