@@ -28,11 +28,12 @@
      On la revoit en cliquant sur « 00 » (ordinateur) ou sur « Introduction » (téléphone) dans le sommaire.
      L'accueil (01, verdict « L'air est… ») reste affiché : la page s'ouvre dessus. */
   try { if (localStorage.getItem("intro-vue") === "1") document.documentElement.classList.add("intro-masquee"); } catch (e) {}
-  /* Visites suivantes (introduction déjà vue) : écran de chargement avec le logo LED de la carte, affiché dès la première
-     image (voir initLogosLed). Sauf animations réduites. Filet de sécurité : il disparaît au bout de 12 s quoi qu'il arrive. */
+  /* Toutes les visites (première arrivée comprise) : écran de chargement avec le logo LED de la carte, affiché dès la
+     première image (voir initLogosLed) : l'écran d'entrée ou les mesures n'apparaissent qu'une fois tout préchargé.
+     Sauf animations réduites. Filet de sécurité : il disparaît au bout de 12 s quoi qu'il arrive. */
   (function () {
     var r = document.documentElement;
-    if (!r.classList.contains("intro-masquee") || r.classList.contains("mouvement-reduit")) return;
+    if (r.classList.contains("mouvement-reduit")) return;
     r.classList.add("charge-led");
     setTimeout(function () { r.classList.remove("charge-led", "charge-fin"); }, 12000);
   })();
@@ -5972,7 +5973,7 @@ function sortirPleinEcran() {
 //   - écran d'entrée et pied de page : logo carré (comme l'icône d'onglet), qui s'allume quand il arrive à l'écran ;
 //   - introduction : le panneau 64 x 32 au-dessus du nom ; il s'allume quand l'introduction se découvre (écran d'entrée
 //     fermé, ou tout de suite sans écran d'entrée) et se rallume quand on remonte jusqu'à lui ;
-//   - chargement (visites suivantes, la page s'ouvre sur les mesures) : plein écran, le temps que les mesures arrivent ;
+//   - chargement (à chaque arrivée sur le site) : plein écran, le temps que tout soit préchargé ;
 //   - « Dernière mesure » en attente : le panneau se rallume en boucle.
 // Ensuite, la statue scintille de temps en temps (seulement quand le logo est à l'écran).
 let introLed = null, squeletteLed = null;
