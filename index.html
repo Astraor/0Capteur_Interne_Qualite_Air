@@ -7302,8 +7302,17 @@ function initStoryScrolling() {
       if (maximum !== memo.maxBarre && y === memo.yBarre) memo.decal += memo.brutBarre - brut;
       memo.decal *= Math.max(0, 1 - Math.abs(y - memo.yBarre) / (2 * vh));
     } else memo.decal = 0;
+    // Interrupteur coché / décoché : la page se recale (figerPosition) pour garder l'interrupteur au même endroit, ce qui
+    // change y ET la hauteur à la fois. Tant que ce recalage est actif (il est abandonné au premier geste de la personne),
+    // tout défilement vient de lui : la jauge garde la valeur qu'elle avait avant le clic. Ensuite l'écart s'efface au fil
+    // du défilement, comme ci-dessus.
+    if (ancrePage) {
+      if (memo.fige === undefined) memo.fige = memo.valeurBarre !== undefined ? memo.valeurBarre : brut;
+      memo.decal = memo.fige - brut;
+    } else memo.fige = undefined;
     memo.maxBarre = maximum; memo.yBarre = y; memo.brutBarre = brut;
     if (y <= 0 || y >= maximum) memo.decal = 0;
+    memo.valeurBarre = brut + memo.decal;
     const pb = maximum > 0 ? Math.round(borne(brut + memo.decal) * 2000) / 2000 : 0;
     if (barre && (tout || pb !== memo.barre)) { if (!tout) memo.barre = pb; pose(barre, "transform", "scaleX(" + pb + ")"); }
 
