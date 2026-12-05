@@ -4275,6 +4275,37 @@ const calibrageApplique = () => !!(calibrage && calibrage.mesures
   && Object.values(calibrage.mesures).some(m => m && (m.applique || (m.experimental && m.experimental.applique))));
 const correctionAppliquee = () => !!(correctionVoulue && calibrageApplique());
 
+// ---------- incertitude de la mesure corrigée (GUM) ----------
+// Même formule que le script de calibrage (incertitudeComposee) :
+//   u_c² = gᵀ·Σ·g + s_res² + (u_ref,rel · y)²,  g = ∂y/∂(a, b, c) = (x_sec, 1, h − h0),  U = k·u_c (k = 2)
+// Σ = covariance de (a, b, c) estimée par bootstrap des jours ; s_res = erreur validée ; u_ref = station de référence (hypothèse).
+// Renvoie null si le calibrage n'est pas appliqué à cette grandeur, n'a pas d'incertitude publiée, ou si le modèle
+// expérimental (non couvert par ce budget) la remplace.
+function incertitudeDisponible(champ) {
+  const m = calibrage && calibrage.mesures && calibrage.mesures[champ];
+  const inc = m && m.incertitude;
+  return !!(inc && Array.isArray(inc.cov) && inc.cov.length === 3 && estNombre(inc.s_res) && estNombre(inc.u_ref_rel)
+    && coefCorrection(champ, null, true) && !(m.experimental && m.experimental.applique));
+}
+function incertitudeMesure(champ, xb, h) {
+  if (!incertitudeDisponible(champ)) return null;
+  const m = calibrage.mesures[champ], inc = m.incertitude;
+  const y = corrigerMesure(champ, xb, { x_hum_pm: h }, true);
+  let g;
+  if (champ === "co2") g = [xb, 1, 0];
+  else {
+    const h0 = estNombre(m.h0) ? m.h0 : 50;
+    const hh = Number.isFinite(h) && h >= 0 && h <= 100 ? h : h0;
+    let xs = xb;
+    if (m.k > 0) { const aw = Math.min(Math.max(hh, 0), 95) / 100; xs = xb / (1 + m.k * aw / (1 - aw)); }
+    g = [xs, 1, hh - h0];
+  }
+  let up2 = 0;
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) up2 += g[i] * inc.cov[i][j] * g[j];
+  const u = Math.sqrt(Math.max(0, up2) + inc.s_res * inc.s_res + (inc.u_ref_rel * y) ** 2);
+  return { y, u, U: (inc.k || 2) * u };
+}
+
 // ---------- Modèle expérimental (calibrage enrichi par les classes de taille du NextPM) ----------
 // Le script de calibrage (calibrage-calcul.mjs, « 8. ») ajuste aussi, à chaque recalcul, un modèle qui tient compte de
 // la taille des particules : y = ax + b + c·(h − h0) + d·x·(f − f0) + e·(T − T0), f = part des particules < 1 µm
@@ -8224,7 +8255,16 @@ async function mesuresExport(debut, fin, pas, maintenant, progres) {
     lus = versMesures(points, freq, debut, fin, maintenant);
   }
   if (!enCache) marquerPics(lus, refDonnees);   // (mesures de la page : déjà marquées par afficherTout)
-  return pas ? regrouper(lus, enMs(pas)).filter(c => c.p).map(c => ({ t: c.t, v: c.p, pic: !!c.pic })) : lus;
+  if (!pas) return lus;
+  // Moyennes de la valeur corrigée (v), de la valeur brute (b) et de l'humidité du NextPM (h) sur les mêmes cases :
+  // l'export donne le brut et l'incertitude de chaque moyenne.
+  const moy = regrouper(lus, enMs(pas));
+  const brut = regrouper(lus.map(l => ({ t: l.t, v: Object.assign({}, l.b, Number.isFinite(l.h) ? { _h: l.h } : {}), pic: l.pic })), enMs(pas));
+  return moy.map((c, i) => ({ c, i })).filter(o => o.c.p).map(o => {
+    const bp = Object.assign({}, brut[o.i] && brut[o.i].p), h = bp._h;
+    delete bp._h;
+    return { t: o.c.t, v: o.c.p, pic: !!o.c.pic, b: bp, h: h === undefined ? NaN : h };
+  });
 }
 
 // Date de la toute première mesure (ms), cherchée une seule fois : tranches de 31 jours en remontant le temps
@@ -8292,10 +8332,19 @@ function texteCsv(lignes, format, pas) {
   // Mesures corrigées par le calibrage (si l'interrupteur est sur « corrigées ») : une colonne le dit, ligne par ligne
   const correction = correctionAppliquee()
     ? "calibrage " + String(calibrage.calcule_le || "").slice(0, 10) + " " + ((calibrage.station && calibrage.station.id) || STATION_REF.id)
+      + champs.filter(k => coefCorrection(k, null, true)).map(k => " " + k + "=" + calibrage.mesures[k].modele
+        + ((calibrage.mesures[k].experimental || {}).applique ? "+enrichi" : "") + "(w=" + calibrage.mesures[k].poids + ")").join("")
     : "";
+  // Colonnes de métrologie (seulement si les mesures sont corrigées) : valeur brute, incertitude-type composée u_c et
+  // incertitude élargie U (k = 2) de chaque grandeur corrigée, et l'humidité interne du NextPM qui entre dans la correction.
+  const champsU = correction ? champs.filter(k => incertitudeDisponible(k)) : [];
+  const champsBrut = correction ? champs.filter(k => coefCorrection(k, null, true) && lignes.some(l => l.b && l.b[k] !== undefined)) : [];
+  const avecHum = correction && lignes.some(l => Number.isFinite(l.h));
   // Pics locaux (voir « Pics locaux ») : gardés dans l'export, signalés par une colonne (1 = mesure ou moyenne concernée)
   const avecPics = lignes.some(l => l.pic);
-  const entete = ["date_locale", "horodatage_utc"].concat(champs.map(k => k + "_" + UNITES[k]), ["indice_atmo_pm", "polluant_decisif"],
+  const entete = ["date_locale", "horodatage_utc"].concat(champs.map(k => k + "_" + UNITES[k]),
+    champsBrut.map(k => k + "_brut_" + UNITES[k]), champsU.map(k => k + "_u_c_" + UNITES[k]), champsU.map(k => k + "_U_k2_" + UNITES[k]),
+    avecHum ? ["hum_nextpm_pct"] : [], ["indice_atmo_pm", "polluant_decisif"],
     avecPics ? ["pic_local"] : [], correction ? ["correction"] : []);
   const nombre = (k, x) => {
     let t = x.toFixed(CHAMPS[k].decimales + (pas ? 1 : 0));   // une décimale de plus pour une moyenne
@@ -8310,8 +8359,14 @@ function texteCsv(lignes, format, pas) {
       const i = indiceNiveau(k, l.v[k]);
       if (i > pire) { pire = i; nom = CHAMPS[k].nom; }
     });
+    const inc = {};
+    champsU.forEach(k => { if (l.b && l.b[k] !== undefined) inc[k] = incertitudeMesure(k, l.b[k], l.h); });
+    const plus = (k, x) => { const t = x.toFixed(CHAMPS[k].decimales + 1); return virgule ? t.replace(".", ",") : t; };
     const cols = [dateLocaleCsv(l.t), new Date(l.t).toISOString()]
       .concat(champs.map(k => (l.v[k] === undefined ? "" : nombre(k, l.v[k]))))
+      .concat(champsBrut.map(k => (l.b && l.b[k] !== undefined ? nombre(k, l.b[k]) : "")))
+      .concat(champsU.map(k => (inc[k] ? plus(k, inc[k].u) : "")), champsU.map(k => (inc[k] ? plus(k, inc[k].U) : "")))
+      .concat(avecHum ? [Number.isFinite(l.h) ? (virgule ? l.h.toFixed(1).replace(".", ",") : l.h.toFixed(1)) : ""] : [])
       .concat([pire < 0 ? "" : NIVEAUX[pire].nom, nom], avecPics ? [l.pic ? "1" : ""] : [], correction ? [correction] : []);
     // guillemets seulement si la cellule contient le séparateur, un guillemet ou un retour à la ligne
     sortie.push(cols.map(c => ((c.includes(sep) || /["\n]/.test(c)) ? '"' + c.replace(/"/g, '""') + '"' : c)).join(sep));
@@ -8319,8 +8374,84 @@ function texteCsv(lignes, format, pas) {
   return "﻿" + sortie.join("\r\n") + "\r\n";   // BOM : Excel lit les accents (µ, é) correctement
 }
 
-function telecharger(nom, texte) {
-  const blob = new Blob([texte], { type: "text/csv;charset=utf-8" });
+
+// Fiche de métrologie téléchargée avec l'export quand les mesures sont corrigées : modèles, lois et paramètres utilisés,
+// budget d'incertitude et hypothèses, pour pouvoir refaire le calcul (tableur) et le défendre.
+function ficheMetrologie() {
+  const fr = I18N.langue() === "fr";
+  const L = (a, b) => (fr ? a : b);
+  const n = (v, d) => (estNombre(v) ? String(Number(v.toFixed(d))) : "–");
+  const out = [];
+  const stationId = (calibrage.station && calibrage.station.id) || STATION_REF.id;
+  out.push(L("FICHE DE MÉTROLOGIE – La Bonne M'Air", "METROLOGY SHEET – La Bonne M'Air"));
+  out.push(L("Calibrage du ", "Calibration of ") + String(calibrage.calcule_le || "").slice(0, 16) + " UTC – " + L("référence : station ", "reference: station ") + stationId
+    + " (" + ((calibrage.station && calibrage.station.nom) || STATION_REF.nom) + ", AtmoSud, ODbL)");
+  out.push("");
+  out.push(L("1. LOIS DE CORRECTION (x = valeur brute du capteur, y = valeur corrigée, h = humidité interne du NextPM en %)",
+    "1. CORRECTION LAWS (x = raw sensor value, y = corrected value, h = NextPM internal humidity in %)"));
+  out.push("  ratio            : y = a·x");
+  out.push("  lineaire         : y = a·x + b");
+  out.push("  lineaire_hr      : y = a·x + b + c·(h − h0)   " + L("(régression multiple, type correction EPA)", "(multiple regression, EPA-type correction)"));
+  out.push("  hygroscopique    : y = a·x_sec + b,  x_sec = x / (1 + κ·aw/(1 − aw)),  aw = min(h, 95)/100   " + L("(loi de κ-Köhler : masse sèche des particules)", "(κ-Köhler law: dry particle mass)"));
+  out.push("  decalage (CO2)   : y = x + b");
+  out.push("  lineaire_co2     : y = a·x + b,  a ∈ [0,8 ; 1,25]");
+  out.push(L("  Progressivité : y = x + w·(f(x) − x), w ∈ [0, 1] minimise l'erreur des prédictions validées (coefficients publiés déjà « repliés »).",
+    "  Progressive correction: y = x + w·(f(x) − x), w ∈ [0, 1] minimises the error of the cross-validated predictions (published coefficients are already folded)."));
+  out.push(L("  Résultat final y ramené à ≥ 0 (concentrations).", "  Final y floored at 0 (concentrations)."));
+  out.push("");
+  out.push(L("2. MÉTHODE D'AJUSTEMENT ET DE CHOIX", "2. FITTING AND SELECTION METHOD"));
+  out.push(L("  - Appariement horaire capteur/station (≥ 3 quarts d'heure sur 4, ≥ 10 min par quart d'heure).", "  - Hourly sensor/station pairing (≥ 3 of 4 quarter-hours, ≥ 10 min per quarter-hour)."));
+  out.push(L("  - Régression robuste de Huber (moindres carrés repondérés, constante 1,345, échelle MAD).", "  - Huber robust regression (iteratively reweighted least squares, constant 1.345, MAD scale)."));
+  out.push(L("  - Validation croisée « une tranche laissée de côté » : un jour (4 h avant 3 jours) est prédit par le modèle ajusté sur les autres.", "  - Leave-one-slice-out cross-validation: each day (4 h before 3 days) is predicted by the model fitted on the others."));
+  out.push(L("  - Parcimonie : le modèle le plus simple est gardé sauf si un modèle plus riche réduit l'erreur validée d'au moins 3 %.", "  - Parsimony: the simplest model is kept unless a richer one cuts the validated error by at least 3 %."));
+  out.push(L("  - Application seulement si le gain d'erreur validée ≥ 10 % et si les coefficients restent dans des bornes physiques.", "  - Applied only if the validated-error gain is ≥ 10 % and coefficients stay within physical bounds."));
+  out.push(L("  - CO2 : heures où le capteur est figé (≥ 8 h, étendue ≤ 4 ppm alors que la station varie d'au moins 15 ppm) écartées.", "  - CO2: frozen-sensor hours (≥ 8 h, range ≤ 4 ppm while the station varies by ≥ 15 ppm) are excluded."));
+  out.push("");
+  out.push(L("3. BUDGET D'INCERTITUDE (GUM, JCGM 100 ; propagation par Monte-Carlo, JCGM 101)", "3. UNCERTAINTY BUDGET (GUM, JCGM 100; Monte-Carlo propagation, JCGM 101)"));
+  out.push("  u_c² = gᵀ·Σ·g + s_res² + (u_ref,rel·y)²,   g = ∂y/∂(a, b, c) = (x_sec, 1, h − h0),   U = k·u_c,  k = 2");
+  out.push(L("  - gᵀΣg (type A) : incertitude des coefficients ; Σ = covariance de (a, b, c) sur des tirages bootstrap des JOURS (heures d'un même jour corrélées).",
+    "  - gᵀΣg (type A): coefficient uncertainty; Σ = covariance of (a, b, c) over bootstrap draws of whole DAYS (hours of one day are correlated)."));
+  out.push(L("  - s_res (type A) : écart-type résiduel = RMSE de la validation croisée.", "  - s_res (type A): residual standard deviation = cross-validation RMSE."));
+  out.push(L("  - u_ref,rel (type B) : incertitude-type relative de la station. HYPOTHÈSE, non mesurée ici : PM 12,5 % (objectif européen de qualité des données, 25 % élargie) ; CO2 1 %. À remplacer par la valeur du laboratoire de référence.",
+    "  - u_ref,rel (type B): relative standard uncertainty of the station. ASSUMPTION, not measured here: PM 12.5 % (EU data quality objective, 25 % expanded); CO2 1 %. Replace with the reference laboratory's value."));
+  out.push(L("  - Lignes moyennées : calculées sur les moyennes du brut et de l'humidité (s_res non divisé par √n : estimation prudente).", "  - Averaged rows: computed on the averages of raw value and humidity (s_res not divided by √n: conservative)."));
+  out.push(L("  - Le modèle expérimental « enrichi » n'est pas couvert par ce budget : pas d'incertitude sur les grandeurs qu'il remplace.", "  - The experimental « enrichi » model is not covered by this budget: no uncertainty on the quantities it replaces."));
+  out.push("");
+  out.push(L("4. PARAMÈTRES UTILISÉS", "4. PARAMETERS USED"));
+  Object.keys(calibrage.mesures).forEach(k => {
+    const m = calibrage.mesures[k];
+    if (!m) return;
+    const ok = coefCorrection(k, null, true);
+    out.push("  " + nomChamp(k) + " (" + k + ") : " + (ok ? L("corrigé", "corrected") : L("NON corrigé (mesure brute)", "NOT corrected (raw value)"))
+      + " – " + L("modèle ", "model ") + (m.modele || "–") + ", w = " + n(m.poids, 2) + ", " + (m.heures || 0) + " h / " + (m.jours || 0) + " " + L("jours", "days") + ", " + (m.etat || "–"));
+    if (ok) {
+      out.push("      a = " + n(m.a, 4) + "  b = " + n(m.b, 3) + (k === "co2" ? "" : "  c = " + n(m.c, 4) + "  κ = " + n(m.k, 3) + "  h0 = " + n(m.h0, 1)));
+      if (m.avant && m.apres) out.push("      " + L("RMSE vs station : brut ", "RMSE vs station: raw ") + n(m.avant.rmse, 2) + " → " + L("corrigé (validé) ", "corrected (validated) ") + n(m.apres.rmse, 2)
+        + "  (" + L("gain ", "gain ") + n(m.gain_pct, 0) + " %)");
+      const inc = m.incertitude;
+      if (inc) {
+        out.push("      s_res = " + n(inc.s_res, 3) + "  u_ref,rel = " + n(inc.u_ref_rel, 4) + "  k = " + (inc.k || 2) + "  " + L("tirages bootstrap ", "bootstrap draws ") + inc.tirages
+          + " (" + inc.groupes + " " + L("jours/tranches", "days/slices") + ")");
+        out.push("      " + L("Σ(a,b,c) = ", "Σ(a,b,c) = ") + JSON.stringify(inc.cov));
+        if (inc.mc) out.push("      " + L("Validation Monte-Carlo en x = ", "Monte-Carlo check at x = ") + inc.mc.x + " : " + L("percentiles 2,5–97,5 % [", "2.5–97.5 % percentiles [") + inc.mc.p025 + " ; " + inc.mc.p975
+          + "] " + L("contre gaussien ±2σ [", "vs Gaussian ±2σ [") + inc.mc.gauss_inf + " ; " + inc.mc.gauss_sup + "]");
+        if (estNombre(inc.couverture_pct)) out.push("      " + L("Couverture observée : ", "Observed coverage: ") + inc.couverture_pct + " % " + L("des heures de colocalisation ont la station dans y ± U (95 % attendu)", "of co-location hours have the station within y ± U (95 % expected)")
+          + ", U " + L("moyen ", "mean ") + n(inc.U_moyenne, 2));
+      }
+    }
+  });
+  out.push("");
+  out.push(L("5. COLONNES DU CSV", "5. CSV COLUMNS"));
+  out.push(L("  <grandeur>_<unité> : valeur corrigée ; <grandeur>_brut_<unité> : valeur du capteur ; _u_c_ : incertitude-type composée ; _U_k2_ : incertitude élargie (k = 2) ;",
+    "  <quantity>_<unit>: corrected value; <quantity>_brut_<unit>: sensor value; _u_c_: combined standard uncertainty; _U_k2_: expanded uncertainty (k = 2);"));
+  out.push(L("  hum_nextpm_pct : humidité interne du NextPM utilisée par la correction ; correction : date du calibrage, station, modèle et poids w de chaque grandeur.",
+    "  hum_nextpm_pct: NextPM internal humidity used by the correction; correction: calibration date, station, model and weight w of each quantity."));
+  out.push(L("  Seuils de l'indice ATMO : https://www.atmo-france.org/article/lindice-atmo", "  ATMO index thresholds: https://www.atmo-france.org/article/lindice-atmo"));
+  return "﻿" + out.join("\r\n") + "\r\n";
+}
+
+function telecharger(nom, texte, type) {
+  const blob = new Blob([texte], { type: type || "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -8603,6 +8734,7 @@ function initExport() {
       const nom = "labonnemair_" + horodatageFichier(bornes.debut) + "_" + horodatageFichier(bornes.fin)
         + (pas ? "_moy" + pas : "_brut") + ".csv";
       telecharger(nom, texteCsv(lignes, format, pas));
+      if (correctionAppliquee()) setTimeout(() => telecharger(nom.replace(/\.csv$/, "_metrologie.txt"), ficheMetrologie(), "text/plain;charset=utf-8"), 400);
       messageExport("export.fait", false, { n: nb(lignes.length, 0) }, lignes.length);
     } catch (erreur) {
       if (erreur && erreur.i18n && erreur.i18n.cle === "export.erreur_brut") { messageExport("export.erreur_brut", true); champPas.focus(); }
