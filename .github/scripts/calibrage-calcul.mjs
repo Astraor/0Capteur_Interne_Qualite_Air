@@ -44,6 +44,10 @@
 //     plus une « règle de trois » (y = ax) comme modèle le plus naïf. Série horaire station / capteur brut /
 //     prédictions validées, duel du modèle enrichi sur les heures qui ont les classes de taille, et apprentissage jour
 //     après jour du modèle retenu. Rien de tout cela ne change le calibrage appliqué.
+// 10. INCERTITUDE (GUM, Supplément 1) : u_c² = gᵀΣg + s_res² + (u_ref,rel·y)², U = 2·u_c. Σ = covariance de (a, b, c) par
+//     bootstrap des JOURS (200 tirages, graine fixe) ; s_res = RMSE validé ; u_ref,rel = hypothèse (U_REF_REL). Validée par
+//     Monte-Carlo (percentiles contre ±2σ) et par la couverture observée (station dans y ± U). Publiée dans bilan.incertitude.
+//     Approximation : pour le modèle hygroscopique, κ est tiré à chaque bootstrap mais sa variance n'entre pas dans gᵀΣg.
 
 export const MINUTES_MIN = 10;        // minutes couvertes sur 15 pour qu'un quart d'heure du capteur compte
 export const QUARTS_MIN = 3;          // quarts d'heure appariés sur 4 pour qu'une heure compte
@@ -61,6 +65,11 @@ export const HEURES_MIN_TRANCHE_ENRICHI = 24;   // en dessous, le modèle enrich
 export const CLASSES = ["x_n03_05", "x_n05_1", "x_n1_25", "x_n25_5", "x_n5_10"];   // champs envoyés par la carte
 const HUBER_C = 1.345;                // réglage classique (95 % d'efficacité si les erreurs sont normales)
 const GRILLE_K = Array.from({ length: 50 }, (_, i) => +(0.02 * (i + 1)).toFixed(2));   // 0,02 … 1,00
+export const TIRAGES_INCERTITUDE = 200;   // tirages bootstrap (par jours) pour la covariance des coefficients
+export const K_COUVERTURE = 2;            // facteur d'élargissement : U = k·u_c (≈ 95 % pour une loi normale)
+// Incertitude-type RELATIVE de la station de référence (type B). HYPOTHÈSES, à remplacer par les valeurs du laboratoire :
+// PM : objectif de qualité des données européen (25 % élargie, k = 2 → 12,5 %) ; CO2 : 1 % (≈ 4 ppm à 420 ppm).
+export const U_REF_REL = { pm1: 0.125, pm25: 0.125, pm10: 0.125, co2: 0.01 };
 const H_MAX = 95;                     // humidité plafonnée (aw → 1 ferait exploser la correction)
 
 export const CHAMPS_PM = ["pm1", "pm25", "pm10"];
@@ -401,10 +410,86 @@ function calibrerStandard(champ, d) {
   bilan.etat = heures >= HEURES_VALIDE && jours >= JOURS_VALIDE ? "valide" : "provisoire";
   const gain = bilan.avant.rmse > 0 ? 1 - bilan.apres.rmse / bilan.avant.rmse : 0;
   bilan.gain_pct = arrondi(100 * gain, 0);
+  try { bilan.incertitude = incertitudeModele(champ, d, choix, w, blocs, coef, bilan.apres.rmse) || undefined; } catch { /* sans incertitude */ }
   if (!coefficientsPlausibles(coef)) { bilan.raison = "coefficients hors des bornes physiques : correction non appliquée"; bilan.refus = "bornes"; }
   else if (w <= 0 || gain < GAIN_MIN) { bilan.raison = `gain insuffisant (${bilan.gain_pct} % < ${100 * GAIN_MIN} %) : la mesure brute est gardée`; bilan.refus = "gain"; }
   else bilan.applique = true;
   return bilan;
+}
+
+
+// ---------- incertitude (GUM + Monte-Carlo, voir 10.) ----------
+// Générateur pseudo-aléatoire à graine fixe (mulberry32) : le résultat est reproductible d'une exécution à l'autre.
+function aleatoire(graine) {
+  let a = graine >>> 0;
+  return () => { a = (a + 0x6D2B79F5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+const quantileTri = (t, q) => { const i = (t.length - 1) * q, j = Math.floor(i); return t[j] + (t[Math.min(j + 1, t.length - 1)] - t[j]) * (i - j); };
+// Gradient de y par rapport à (a, b, c) : (x_sec, 1, h − h0). Même formule que predire.
+export function gradientCoef(coef, x, h) {
+  const hh = Number.isFinite(h) ? h : coef.h0;
+  return [sec(x, hh, coef.k || 0), 1, (coef.c || coef.modele === "lineaire_hr") ? hh - coef.h0 : 0];
+}
+// u_param² = gᵀ Σ g (loi de propagation des incertitudes, coefficients corrélés)
+export function varianceParametres(cov, g) {
+  let v = 0;
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) v += g[i] * cov[i][j] * g[j];
+  return Math.max(0, v);
+}
+// u_c² = u_param² + s_res² + (u_ref,rel · y)²   (le site utilise la même formule pour chaque ligne de l'export)
+export function incertitudeComposee(inc, coef, x, h, y) {
+  const up2 = varianceParametres(inc.cov, gradientCoef(coef, x, h));
+  return Math.sqrt(up2 + inc.s_res ** 2 + (inc.u_ref_rel * y) ** 2);
+}
+// Bootstrap PAR JOURS (les heures d'un même jour sont corrélées : on rééchantillonne des tranches entières) du modèle
+// retenu, puis repliement par le poids w. Renvoie la covariance de (a, b, c) et la validation Monte-Carlo.
+function incertitudeModele(champ, d, choix, w, blocs, coef, srmse) {
+  const groupes = [...new Set(blocs)];
+  if (groupes.length < 2) return null;
+  const parGroupe = new Map(groupes.map(g => [g, []]));
+  blocs.forEach((g, i) => parGroupe.get(g).push(i));
+  const alea = aleatoire(20261205);
+  const tirages = [];
+  for (let t = 0; t < TIRAGES_INCERTITUDE; t++) {
+    const idx = [];
+    for (let n = 0; n < groupes.length; n++) idx.push(...parGroupe.get(groupes[Math.floor(alea() * groupes.length)]));
+    const c = ajusterModele(choix, sousEnsemble(d, idx));
+    if (!c) continue;
+    const f = choix === "hygroscopique" ? c : replier(c, w);
+    // b dépend de h0 (moyenne de l'échantillon tiré) : on le ramène au h0 du modèle complet, sinon sa variance mélangerait
+    // un simple changement d'origine de l'humidité avec l'incertitude réelle de l'ordonnée à l'origine.
+    const bRef = Number.isFinite(f.c) && Number.isFinite(f.h0) && Number.isFinite(coef.h0) ? f.b + f.c * (coef.h0 - f.h0) : f.b;
+    if ([f.a, bRef].every(Number.isFinite)) tirages.push([f.a, bRef, f.c || 0]);
+  }
+  if (tirages.length < 30) return null;
+  const m = [0, 1, 2].map(j => moyenne(tirages.map(r => r[j])));
+  const cov = [0, 1, 2].map(i => [0, 1, 2].map(j => tirages.reduce((s, r) => s + (r[i] - m[i]) * (r[j] - m[j]), 0) / (tirages.length - 1)));
+  const inc = { methode: "bootstrap_par_jours", tirages: tirages.length, groupes: groupes.length, graine: 20261205,
+    cov: cov.map(l => l.map(v => Number(v.toPrecision(6)))), s_res: arrondi(srmse, 3),
+    u_ref_rel: U_REF_REL[champ], k: K_COUVERTURE, hypothese_ref: true };
+  // Validation Monte-Carlo 1 : à la valeur médiane du capteur, intervalle à 95 % par percentiles des tirages (loi réelle)
+  // contre l'intervalle gaussien ±2σ (loi de propagation du GUM). Un écart important = hypothèse de normalité douteuse.
+  const xm = mediane(d.x), hm = d.h && d.h.length ? mediane(d.h.filter(Number.isFinite)) : NaN;
+  const preds = tirages.map(r => {
+    const f = { ...coef, a: r[0], b: r[1], c: r[2] };
+    return predire(f, xm, hm);
+  }).sort((p, q) => p - q);
+  const sig = Math.sqrt(varianceParametres(cov, gradientCoef(coef, xm, hm)));
+  const y0 = predire(coef, xm, hm);
+  inc.mc = { x: arrondi(xm, 1), y: arrondi(y0, 2), p025: arrondi(quantileTri(preds, 0.025), 2), p975: arrondi(quantileTri(preds, 0.975), 2),
+    gauss_inf: arrondi(y0 - 2 * sig, 2), gauss_sup: arrondi(y0 + 2 * sig, 2) };
+  // Validation 2 : part des heures où la station tombe dans y ± U (U avec k = 2) ; 95 % attendu si le budget est juste
+  let dedans = 0, n = 0, somU = 0;
+  for (let i = 0; i < d.x.length; i++) {
+    const y = predire(coef, d.x[i], d.h && d.h[i]);
+    const u = incertitudeComposee(inc, coef, d.x[i], d.h && d.h[i], y);
+    if (!Number.isFinite(u)) continue;
+    n++; somU += K_COUVERTURE * u;
+    if (Math.abs(d.y[i] - y) <= K_COUVERTURE * u) dedans++;
+  }
+  inc.couverture_pct = n ? arrondi(100 * dedans / n, 0) : null;
+  inc.U_moyenne = n ? arrondi(somU / n, 2) : null;
+  return inc;
 }
 
 // ---------- modèle expérimental enrichi (voir 8.) ----------

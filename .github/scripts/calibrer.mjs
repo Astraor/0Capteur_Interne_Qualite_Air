@@ -168,6 +168,7 @@ async function calculer() {
       heures_min: C.HEURES_MIN, heures_valide: C.HEURES_VALIDE, gain_min_pct: 100 * C.GAIN_MIN,
       regression: "Huber (IRLS)", validation: `croisée par jour (avant 3 jours : par tranches de ${C.BLOC_COURT_H} h)`,
       correction: "progressive : y = x + w·(f(x) − x), w choisi sur les prédictions validées (coefficients publiés déjà mélangés)",
+      incertitude: "GUM : u_c² = gᵀΣg + s_res² + (u_ref,rel·y)², U = 2·u_c ; Σ = covariance de (a, b, c) par bootstrap des jours (200 tirages, graine fixe), s_res = RMSE validé, u_ref,rel = hypothèse (PM 12,5 %, CO2 1 %), validation Monte-Carlo (percentiles / gaussien) et couverture observée",
       experimental: "enrichi : y = ax + b + c·(h − h0) + d·x·(f − f0) + e·(T − T0), f = part des particules < 1 µm (classes de taille), T = température du NextPM",
     },
     decalage_horloge: C.diagnosticDecalage(quarts),
