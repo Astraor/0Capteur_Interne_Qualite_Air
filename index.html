@@ -2831,9 +2831,52 @@ function lirePoints(points, periode, maintenant, freq) {
   if (lus.length === 0) return null;
   lus.sort((a, b) => a.t - b.t);
   const uniques = sansDoublons(lus);
+  if (!decalage) ecarterIsoles(uniques);
   completerClasses(uniques);
   appliquerEnrichi(uniques);
   return { lus: uniques, rejouees: dureeRejouee(uniques), sansAge };
+}
+
+// ---------- Mesures isolées aberrantes (particules) ----------
+// Le canal PM10 du NextPM compte peu de grosses particules par seconde : il lance de temps en temps UNE mesure très haute
+// (ex. 53,7 µg/m³ entre deux séries à 14), alors que PM1 et PM2.5 ne bougent pas. Corrigée (×1,3), elle s'affichait à
+// +350 % de la station. Une mesure est écartée si, pour une même grandeur de particules :
+//   - elle dépasse de plus de 2 fois la médiane de ses voisines (±6 mesures, à 3 min au plus) ET de 8 µg/m³ au moins ;
+//   - ses voisines immédiates ne sont pas, TOUTES DEUX, aussi hautes (un vrai pic dure plusieurs mesures : il reste).
+// Les moyennes horaires comparées à la station n'en sont presque pas changées (RMSE de la validation croisée : PM10 2,40
+// → 2,42, PM2.5 1,12 → 1,10) : cela nettoie les points affichés, pas le calibrage. Les 3 dernières mesures ne sont pas
+// jugées (leur voisinage n'est pas complet) ; seules les mesures brutes (pas de moyenne du serveur) sont concernées.
+const ISOLE = { champs: ["pm1", "pm25", "pm10"], facteur: 2, ecartMin: 8, voisins: 6, fenetreMs: 180000, minVoisins: 8, nonJugees: 3 };
+function ecarterIsoles(lus) {
+  const n = lus.length;
+  let total = 0;
+  const marques = [];
+  ISOLE.champs.forEach(k => {
+    for (let i = 0; i < n - ISOLE.nonJugees; i++) {
+      const x = lus[i].b && lus[i].b[k];
+      if (x === undefined) continue;
+      const vois = [];
+      for (let j = Math.max(0, i - ISOLE.voisins); j <= Math.min(n - 1, i + ISOLE.voisins); j++) {
+        const y = j !== i && lus[j].b ? lus[j].b[k] : undefined;
+        if (y !== undefined && Math.abs(lus[j].t - lus[i].t) <= ISOLE.fenetreMs) vois.push(y);
+      }
+      if (vois.length < ISOLE.minVoisins) continue;
+      vois.sort((a, b) => a - b);
+      const m = vois.length % 2 ? vois[(vois.length - 1) / 2] : (vois[vois.length / 2 - 1] + vois[vois.length / 2]) / 2;
+      const haute = y => y !== undefined && y > ISOLE.facteur * m && y - m >= ISOLE.ecartMin;
+      if (!haute(x)) continue;
+      if (i > 0 && haute(lus[i - 1].b && lus[i - 1].b[k]) && haute(lus[i + 1].b && lus[i + 1].b[k])) continue;   // pas isolée
+      marques.push([i, k, x]);
+    }
+  });
+  // retrait seulement après avoir tout jugé sur les valeurs d'origine ; la valeur écartée reste notée (export)
+  marques.forEach(([i, k, x]) => {
+    const l = lus[i];
+    delete l.v[k]; if (l.vc) delete l.vc[k]; delete l.b[k];
+    (l.ecartes = l.ecartes || {})[k] = x;
+    total++;
+  });
+  return total;
 }
 
 // Durée (ms) couverte par les mesures rejouées (lus trié, sans doublons) : chaque mesure rejouée vaut l'écart jusqu'à la
@@ -8227,6 +8270,7 @@ function versMesures(points, freq, debut, fin, maintenant) {
   });
   lus.sort((a, b) => a.t - b.t);
   const uniques = sansDoublons(lus);
+  if (!decalage) ecarterIsoles(uniques);
   completerClasses(uniques);
   appliquerEnrichi(uniques);
   return uniques;
@@ -8341,12 +8385,14 @@ function texteCsv(lignes, format, pas) {
   const champsU = correction ? champs.filter(k => incertitudeDisponible(k)) : [];
   const champsBrut = correction ? champs.filter(k => coefCorrection(k, null, true) && lignes.some(l => l.b && l.b[k] !== undefined)) : [];
   const avecHum = correction && lignes.some(l => Number.isFinite(l.h));
+  // Mesure isolée aberrante écartée (voir ecarterIsoles) : sa case reste vide, sa valeur d'origine est notée ici
+  const avecEcartees = lignes.some(l => l.ecartes);
   // Pics locaux (voir « Pics locaux ») : gardés dans l'export, signalés par une colonne (1 = mesure ou moyenne concernée)
   const avecPics = lignes.some(l => l.pic);
   const entete = ["date_locale", "horodatage_utc"].concat(champs.map(k => k + "_" + UNITES[k]),
     champsBrut.map(k => k + "_brut_" + UNITES[k]), champsU.map(k => k + "_u_c_" + UNITES[k]), champsU.map(k => k + "_U_k2_" + UNITES[k]),
     avecHum ? ["hum_nextpm_pct"] : [], ["indice_atmo_pm", "polluant_decisif"],
-    avecPics ? ["pic_local"] : [], correction ? ["correction"] : []);
+    avecPics ? ["pic_local"] : [], avecEcartees ? ["valeur_ecartee"] : [], correction ? ["correction"] : []);
   const nombre = (k, x) => {
     let t = x.toFixed(CHAMPS[k].decimales + (pas ? 1 : 0));   // une décimale de plus pour une moyenne
     return virgule ? t.replace(".", ",") : t;
@@ -8368,7 +8414,8 @@ function texteCsv(lignes, format, pas) {
       .concat(champsBrut.map(k => (l.b && l.b[k] !== undefined ? nombre(k, l.b[k]) : "")))
       .concat(champsU.map(k => (inc[k] ? plus(k, inc[k].u) : "")), champsU.map(k => (inc[k] ? plus(k, inc[k].U) : "")))
       .concat(avecHum ? [Number.isFinite(l.h) ? (virgule ? l.h.toFixed(1).replace(".", ",") : l.h.toFixed(1)) : ""] : [])
-      .concat([pire < 0 ? "" : NIVEAUX[pire].nom, nom], avecPics ? [l.pic ? "1" : ""] : [], correction ? [correction] : []);
+      .concat([pire < 0 ? "" : NIVEAUX[pire].nom, nom], avecPics ? [l.pic ? "1" : ""] : [],
+        avecEcartees ? [l.ecartes ? Object.keys(l.ecartes).map(k => k + "=" + (virgule ? String(l.ecartes[k]).replace(".", ",") : l.ecartes[k])).join(" ") : ""] : [], correction ? [correction] : []);
     // guillemets seulement si la cellule contient le séparateur, un guillemet ou un retour à la ligne
     sortie.push(cols.map(c => ((c.includes(sep) || /["\n]/.test(c)) ? '"' + c.replace(/"/g, '""') + '"' : c)).join(sep));
   });
@@ -8406,6 +8453,8 @@ function ficheMetrologie() {
   out.push(L("  - Validation croisée « une tranche laissée de côté » : un jour (4 h avant 3 jours) est prédit par le modèle ajusté sur les autres.", "  - Leave-one-slice-out cross-validation: each day (4 h before 3 days) is predicted by the model fitted on the others."));
   out.push(L("  - Parcimonie : le modèle le plus simple est gardé sauf si un modèle plus riche réduit l'erreur validée d'au moins 3 %.", "  - Parsimony: the simplest model is kept unless a richer one cuts the validated error by at least 3 %."));
   out.push(L("  - Application seulement si le gain d'erreur validée ≥ 10 % et si les coefficients restent dans des bornes physiques.", "  - Applied only if the validated-error gain is ≥ 10 % and coefficients stay within physical bounds."));
+  out.push(L("  - Particules : une mesure isolée (> 2 × la médiane de ses 12 voisines à ±3 min ET ≥ 8 µg/m³ au-dessus, voisines immédiates non toutes deux hautes) est écartée des courbes et des moyennes ; sa valeur est notée dans la colonne valeur_ecartee. Les 3 dernières mesures ne sont pas jugées.",
+    "  - Particles: an isolated reading (> 2 × the median of its 12 neighbours within ±3 min AND ≥ 8 µg/m³ above it, immediate neighbours not both high) is dropped from curves and averages; its value is kept in the valeur_ecartee column. The last 3 readings are not judged."));
   out.push(L("  - CO2 : heures où le capteur est figé (≥ 8 h, étendue ≤ 4 ppm alors que la station varie d'au moins 15 ppm) écartées.", "  - CO2: frozen-sensor hours (≥ 8 h, range ≤ 4 ppm while the station varies by ≥ 15 ppm) are excluded."));
   out.push("");
   out.push(L("3. BUDGET D'INCERTITUDE (GUM, JCGM 100 ; propagation par Monte-Carlo, JCGM 101)", "3. UNCERTAINTY BUDGET (GUM, JCGM 100; Monte-Carlo propagation, JCGM 101)"));
