@@ -503,7 +503,11 @@
   .ouv-scene { position: relative; height: 100vh; height: 100svh; overflow: hidden; }
   .js .ouv-scene { position: sticky; top: 0; }
   @supports (height: 100dvh) { .js .ouv-scene { height: 100dvh; } }
-  .ouv-etoiles { position: absolute; inset: -40px 0; width: 100%; height: calc(100% + 80px); display: block; }
+  .ouv-etoiles { position: absolute; top: -40px; left: 0; width: 100%; height: calc(100% + 80px); display: block; }
+  /* Téléphone : la barre d'adresse qui se replie au premier défilement change la hauteur de la scène (100dvh) sans changer le
+     dessin du ciel, qui était alors étiré et décalait toutes les étoiles. Le ciel prend la plus grande hauteur possible
+     (100lvh, constante) et reste calé en haut : la scène n'en montre que ce qui lui tient, sans déformation. */
+  @supports (height: 100lvh) { .ouv-etoiles { height: calc(100lvh + 80px); } }
   /* La basilique est détourée (img/basilique-*.webp, fond transparent, sans le ciel ni le titre de l'affiche) : elle se
      pose directement sur le ciel étoilé de la page. Elle monte du bas de l'écran, où sa base se fond dans le noir (fondu
      compris dans l'image), et occupe 92 % de la hauteur. Sur un écran en hauteur, elle déborde un peu de la largeur
@@ -7862,7 +7866,7 @@ function initEtoilesOuverture() {
       const brillante = hasard() < 0.05;
       const minuscule = !brillante && hasard() < 0.7;
       etoiles.push({
-        x: hasard() * larg, y: hasard() * haut,
+        u: hasard(), v: hasard(),   // position en fraction de la largeur et de la hauteur : le ciel garde sa forme à toute taille
         r: brillante ? 1.1 + hasard() * 0.8 : minuscule ? 0.3 + hasard() * 0.35 : 0.6 + hasard() * 0.6,
         base: brillante ? 0.55 + hasard() * 0.3 : minuscule ? 0.15 + hasard() * 0.3 : 0.3 + hasard() * 0.4,
         phase: hasard() * 6.2832, vitesse: 0.0005 + hasard() * 0.0015,
@@ -7883,14 +7887,15 @@ function initEtoilesOuverture() {
         let a = e.base * (0.72 + 0.28 * Math.sin(t * e.vitesse + e.phase)) + 0.5 * eclat;
         if (a > 1) a = 1;
         ctx.globalAlpha = a;
+        const x = e.u * larg, y = e.v * haut;
         ctx.beginPath();
-        ctx.arc(e.x, e.y, e.r * (1 + 0.5 * eclat), 0, 6.2832);
+        ctx.arc(x, y, e.r * (1 + 0.5 * eclat), 0, 6.2832);
         ctx.fill();
         if (e.brillante || eclat > 0.35) {   // petite croix de lumière, comme sur l'affiche (plus longue pendant l'éclat)
           const l = (e.brillante ? e.r * 4.5 : e.r * 5) * (1 + eclat);
           ctx.globalAlpha = a * 0.45;
-          ctx.fillRect(e.x - l, e.y - 0.35, 2 * l, 0.7);
-          ctx.fillRect(e.x - 0.35, e.y - l, 0.7, 2 * l);
+          ctx.fillRect(x - l, y - 0.35, 2 * l, 0.7);
+          ctx.fillRect(x - 0.35, y - l, 0.7, 2 * l);
         }
       }
     }
@@ -7905,6 +7910,7 @@ function initEtoilesOuverture() {
   let dernierDessin = 0;
   function mesurer() {
     const ratio = Math.min(window.devicePixelRatio || 1, tactileCiel ? 1.5 : 2);
+    if (canvas.clientWidth === larg && canvas.clientHeight === haut && canvas.width > 1) return;   // rien n'a changé
     larg = canvas.clientWidth; haut = canvas.clientHeight;
     canvas.width = Math.max(1, Math.round(larg * ratio));
     canvas.height = Math.max(1, Math.round(haut * ratio));
@@ -7928,12 +7934,10 @@ function initEtoilesOuverture() {
   }
   mesurer();
   majEtoilesOuverture = mesurer;   // l'introduction masquée réapparaît : le ciel était de taille nulle
-  let largeurAvant = window.innerWidth;
-  window.addEventListener("resize", () => {   // la barre d'adresse du téléphone (hauteur seule) ne ressème pas les étoiles
-    if (window.innerWidth === largeurAvant) return;
-    largeurAvant = window.innerWidth;
-    mesurer();
-  });
+  // Les positions sont des fractions de la taille du ciel : le redimensionner (fenêtre, rotation, plein écran) l'étire sans
+  // déplacer une étoile par rapport aux autres. mesurer() ne fait rien tant que la taille du ciel n'a pas changé (la barre
+  // d'adresse du téléphone, qui n'agit que sur la hauteur dynamique, ne le touche pas : voir .ouv-etoiles).
+  window.addEventListener("resize", mesurer);
   if ("IntersectionObserver" in window) {
     new IntersectionObserver(e => { visible = e[e.length - 1].isIntersecting; actualiser(); }).observe(document.getElementById("ouverture"));
   }
