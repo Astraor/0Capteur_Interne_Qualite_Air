@@ -259,7 +259,15 @@
 
   // ---------- Calcul du récap ----------
   function calculer(d) {
-    if (d.periode && d.periode.type === "station") return calculerStation(d);
+    if (d.periode && d.periode.type === "station") {
+      const S = calculerStation(d);
+      if (!S) return null;
+      // une analyse complète par grandeur (PM2.5, PM10, PM1, CO₂) : les écrans « par grandeur » se refont au choix de la puce
+      S.parChamp = {};
+      GRANDEURS_STATION.forEach(k => { const Sk = k === S.champ ? S : calculerStation(d, k); if (Sk) S.parChamp[k] = Sk; });
+      S.champs = GRANDEURS_STATION.filter(k => S.parChamp[k]);
+      return S;
+    }
     const { lus, debut, fin, periode } = d;
     const annee = periode.type === "annee";
     if (!lus || !lus.length) return null;
@@ -444,10 +452,12 @@
   const uniteDe = k => (k === "co2" ? "ppm" : "µg/m³");
   const decDe = k => (k === "co2" ? 0 : 1);
   const nomModele = id => t("st.m." + id);
-  function calculerStation(d) {
+  const GRANDEURS_STATION = ["pm25", "pm10", "pm1", "co2"];   // ordre des puces de choix de la grandeur
+  function calculerStation(d, forcer) {
     const C = d.comparaison;
     if (!C || C.format !== 1 || !C.mesures) return null;
-    const champ = ["pm25", "pm10", "pm1"].find(k => C.mesures[k] && C.mesures[k].serie && C.mesures[k].modeles);
+    const champ = forcer ? (C.mesures[forcer] && C.mesures[forcer].serie && C.mesures[forcer].modeles ? forcer : null)
+      : ["pm25", "pm10", "pm1"].find(k => C.mesures[k] && C.mesures[k].serie && C.mesures[k].modeles);
     if (!champ) return null;
     const M = C.mesures[champ], ser = M.serie;
     const t0 = Date.parse(ser.t0), n = ser.y ? ser.y.length : 0;
@@ -1003,6 +1013,7 @@
     },
     // ---- 3. Premier face-à-face : moyennes brutes ----
     {
+      parMesure: true,
       si: S => S.surplus !== null,
       faire(S) {
         const e = ecran("st-face", { fond: COULEURS.orange, encre: COULEURS.encre, transition: "zoom", duree: 9000 });
@@ -1025,14 +1036,15 @@
           duel.append(col);
         });
         c.append(duel);
-        if (Number.isFinite(S.brut.r)) c.append(a(h("p", "rc-sous rc-fort", t("st.face.correlation", { r: nb(S.brut.r, 2) })), "monte", 6));
-        c.append(a(h("p", "rc-note", t("st.face.note", { champ: nomDe(S.champ), u: S.unite })), "monte", 7));
+        if (Number.isFinite(S.brut.r)) c.append(a(h("p", "rc-sous rc-fort", t(S.brut.r >= 0.9 ? "st.face.correlation" : "st.face.correlation_faible", { r: nb(S.brut.r, 2) })), "monte", 6));
+        c.append(a(h("p", "rc-note", t(S.champ === "co2" ? "st.face.note_gaz" : "st.face.note", { champ: nomDe(S.champ), u: S.unite })), "monte", 7));
         e.resume = t("st.face.sur") + " : " + valeurU(S, S.moyY) + " / " + valeurU(S, S.moyX);
         return e;
       },
     },
     // ---- 4. Heure par heure : les trois courbes ----
     {
+      parMesure: true,
       si: S => S.heures >= 6,
       faire(S) {
         const e = ecran("st-courbe", { fond: COULEURS.papier, encre: COULEURS.encre, transition: "rideau", duree: 10000 });
@@ -1066,6 +1078,7 @@
     },
     // ---- 5. Le grand rangement : nuage de points brut -> corrigé ----
     {
+      parMesure: true,
       si: S => S.heures >= 6,
       faire(S) {
         const e = ecran("st-nuage", { fond: COULEURS.encre, encre: COULEURS.papier, accent: COULEURS.cyan, transition: "zoom", duree: 9500 });
@@ -1090,6 +1103,7 @@
     },
     // ---- 6. L'humidité qui gonfle ----
     {
+      parMesure: true,
       si: S => !!S.humidite,
       faire(S) {
         const Hu = S.humidite;
@@ -1132,6 +1146,7 @@
     },
     // ---- 7. Le tournoi des corrections ----
     {
+      parMesure: true,
       si: S => S.candidats.length >= 1,
       faire(S) {
         const e = ecran("st-tournoi", { fond: COULEURS.jaune, encre: COULEURS.encre, transition: "rideau", duree: 11000 });
@@ -1180,6 +1195,7 @@
     },
     // ---- 8. Le modèle expérimental (taille des particules) ----
     {
+      parMesure: true,
       si: S => !!S.enrichi,
       faire(S) {
         const E = S.enrichi, k = S.champ;
@@ -1216,6 +1232,7 @@
     },
     // ---- 9. Le capteur apprend, jour après jour ----
     {
+      parMesure: true,
       si: S => S.apprentissage.length >= 2,
       faire(S) {
         const A = S.apprentissage, dernier = A[A.length - 1];
@@ -1254,7 +1271,8 @@
     },
     // ---- 10. Même couleur ATMO que la station ? ----
     {
-      si: S => S.heures >= 6,
+      parMesure: true,
+      si: S => S.heures >= 6 && CHAMPS_INDICE.includes(S.champ),
       faire(S) {
         const A = S.accord;
         const e = ecran("st-couleurs", { fond: COULEURS.papier, encre: COULEURS.encre, transition: "cercle", duree: 9500 });
@@ -1798,18 +1816,67 @@
   }
 
   // ---------- Story ----------
-  function demarrerStory(evt) {
-    const S = etat.donnees && etat.donnees.stats;
-    if (!S) return;
-    etat.ecrans.forEach(e => e.el.remove());
+  // Liste des écrans de la story. Période « station » : les écrans par grandeur (parMesure) sont faits pour la grandeur
+  // choisie (etat.mesure) et portent une rangée de puces PM2.5 / PM10 / PM1 / CO₂ pour en changer.
+  function construireEcrans(S) {
     etat.ecrans = [];
     (S.station ? ECRANS_STATION : ECRANS).forEach(def => {
-      try { if (def.si(S)) etat.ecrans.push(def.faire(S)); } catch (err) { console.warn("[Récap'air] écran ignoré", err); }
+      try {
+        const Sk = S.station && def.parMesure ? (S.parChamp[etat.mesure] || S) : S;
+        if (!def.si(Sk)) return;
+        const e = def.faire(Sk);
+        e.def = def;
+        if (S.station && def.parMesure && S.champs.length > 1) ajouterPuces(e, S);
+        etat.ecrans.push(e);
+      } catch (err) { console.warn("[Récap'air] écran ignoré", err); }
     });
+  }
+  function garnirScene() {
     etat.ecrans.forEach(e => etat.scene.append(e.el));
     colonnesTout(window.matchMedia(MQ_PAYSAGE).matches);
     etat.barres.replaceChildren();
     etat.ecrans.forEach(() => { const seg = h("span"); seg.append(h("i")); etat.barres.append(seg); });
+  }
+  function ajouterPuces(e, S) {
+    const nav = h("div", "rc-puces", null, { role: "group", "aria-label": t("st.mesure.choix") });
+    S.champs.forEach(k => {
+      const b = h("button", "rc-puce-mesure" + (k === etat.mesure ? " actif" : ""), nomDe(k), { type: "button", "aria-pressed": k === etat.mesure ? "true" : "false" });
+      b.addEventListener("click", ev => { ev.stopPropagation(); choisirMesure(k); });
+      nav.append(b);
+    });
+    e.el.append(nav);
+    e.el.classList.add("rc-a-puces");
+  }
+  // Change de grandeur : tous les écrans par grandeur sont refaits, on reste sur le même (ou le plus proche avant lui)
+  function choisirMesure(k) {
+    const S = etat.donnees && etat.donnees.stats;
+    if (!S || !S.station || k === etat.mesure || !S.parChamp[k]) return;
+    const courant = etat.ecrans[etat.i], def = courant && courant.def;
+    arreterProgression(); terminerTransition();
+    etat.mesure = k;
+    etat.ecrans.forEach(e => e.el.remove());
+    construireEcrans(S);
+    garnirScene();
+    let i = def ? etat.ecrans.findIndex(e => e.def === def) : 0;
+    if (i < 0) {   // cet écran n'existe pas pour la grandeur choisie : le dernier écran qui le précède dans la story
+      const rang = ECRANS_STATION.indexOf(def);
+      i = 0;
+      etat.ecrans.forEach((e, n) => { if (ECRANS_STATION.indexOf(e.def) < rang) i = n; });
+    }
+    etat.i = -1;
+    etat.ecrans[i].transition = "fondu";
+    aller(i, 1, null);
+    const puce = etat.ecrans[i].el.querySelector(".rc-puce-mesure.actif");
+    if (puce) puce.focus({ preventScroll: true });   // le clavier reste sur la rangée de puces
+  }
+
+  function demarrerStory(evt) {
+    const S = etat.donnees && etat.donnees.stats;
+    if (!S) return;
+    etat.mesure = S.station ? S.champ : null;
+    etat.ecrans.forEach(e => e.el.remove());
+    construireEcrans(S);
+    garnirScene();
     etat.enLecture = true;
     etat.racine.classList.add("rc-lecture");
     let origine = null;

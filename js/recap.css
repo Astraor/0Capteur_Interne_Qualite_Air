@@ -630,3 +630,24 @@ html.mouvement-reduit .rc *, html.mouvement-reduit .rc *::before, html.mouvement
   .rc-col-v .rc-cl { padding-top: 1.7cqh; padding-bottom: 2.4cqh; }
   .rc-col-v .rc-gaufre { margin-top: 0; }
 }
+
+
+/* ---------- Choix de la grandeur (période « station ») : rangée de puces PM2.5 / PM10 / PM1 / CO₂ au bas des écrans par grandeur ---------- */
+.rc-a-puces { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 128px); }
+.rc-puces {
+  position: absolute; z-index: 6; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom, 0px) + 74px);
+  display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; padding: 0 12px; pointer-events: none;
+}
+.rc-puce-mesure {
+  pointer-events: auto; min-height: 34px; padding: 8px 14px; border: 2px solid currentColor; border-radius: 999px;
+  background: transparent; color: var(--e); font: 600 12px/1 var(--mono); letter-spacing: .06em; cursor: pointer;
+  transition: background-color .2s, color .2s, transform .2s;
+}
+.rc-puce-mesure.actif { background: var(--e); color: var(--f); }
+.rc-puce-mesure:focus-visible { outline: 3px solid currentColor; outline-offset: 2px; }
+@media (hover: hover) { .rc-puce-mesure:not(.actif):hover { background: rgba(127, 127, 127, .22); } }
+.rc-puce-mesure:active { transform: scale(.95); }
+@media (min-width: 900px) and (min-aspect-ratio: 7 / 5) {
+  .rc-a-puces { padding-bottom: 122px; }
+  .rc-puces { bottom: 70px; }
+}
