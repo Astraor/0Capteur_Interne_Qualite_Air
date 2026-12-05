@@ -564,7 +564,13 @@
   .ouv-fleche { display: inline-block; margin-left: 6px; }
   /* pendant l'ouverture et les points forts (scènes noires plein écran), les barres de la page s'effacent */
   .sommaire-story, .progression-lecture, .bascule-plein { transition: opacity .4s ease; }
-  html.scene-libre .sommaire-story, html.scene-libre .progression-lecture, html.scene-libre .bascule-plein { opacity: 0; pointer-events: none; }
+  html.scene-libre .sommaire-story, html.scene-libre .progression-lecture { opacity: 0; pointer-events: none; }
+  /* Le bouton plein écran reste visible en bas à droite pendant l'introduction : style clair sur fond noir */
+  html.scene-libre .bascule-plein { border-color: rgba(242, 244, 240, .6); background: rgba(8, 16, 22, .55); color: #f2f4f0; box-shadow: 0 2px 14px rgba(0, 0, 0, .45); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+  @media (hover: hover) { html.scene-libre .bascule-plein:hover { background: #f2f4f0; color: var(--encre); } }
+  html.scene-libre .bascule-plein:focus-visible { outline: 3px solid #f2f4f0; outline-offset: 3px; }
+  /* téléphone : la carte « Introduction » du bas est effacée pendant l'introduction, le bouton descend dans le coin */
+  @media (max-width: 899px) { html.scene-intro .bascule-plein { bottom: calc(16px + env(safe-area-inset-bottom, 0px)); } html.scene-intro .bascule-aide { bottom: calc(22px + env(safe-area-inset-bottom, 0px)); } }
 
   /* ---------- Points forts : cartes qui défilent à l'horizontale pendant qu'on fait défiler la page ---------- */
   .reel { position: relative; background: #000; color: #f2f4f0; }
@@ -2886,6 +2892,7 @@ const PIC_FENETRE_MS = 15 * 60000;
 const PIC_FACTEUR = 3;
 const PIC_ECART_MIN = 30;
 const PIC_TROU_MS = 3 * 60000;
+const PIC_MESURES_MIN = 2;   // mesures de l'épisode qui doivent dépasser le seuil de déclenchement (une seule : bruit du capteur)
 const PIC_DUREE_MAX_MS = 10 * 60000;
 const PIC_REF_ECART = 10;   // hausse de la station (µg/m³) qui prouve que la pollution vient du quartier (voir vuParLaStation)
 const PIC_GRIS = "#9da5a3";
@@ -2925,7 +2932,12 @@ function marquerPics(lus, ref) {
       let a = i, b = i;
       while (a > 0 && lus[a].t - lus[a - 1].t <= PIC_TROU_MS && sorti(a - 1)) a--;
       for (let n = i + 1; n < lus.length && lus[n].t - lus[b].t <= PIC_TROU_MS; n++) if (sorti(n)) b = n;
-      if (lus[b].t - lus[a].t <= PIC_DUREE_MAX_MS) episodes.push({ a, b, k });
+      // Une SEULE mesure isolée très au-dessus des autres n'est pas un pic : c'est le bruit de comptage du capteur optique
+      // (ex. un PM10 à 46 µg/m³ entre deux mesures à 20, sans que PM1 ni PM2.5 bougent). Un vrai pic local (fumée,
+      // cuisson, aérosol) dépasse le seuil sur au moins PIC_MESURES_MIN mesures de l'épisode.
+      let hautes = 0;
+      for (let n = a; n <= b; n++) if (x(n) !== undefined && x(n) > PIC_FACTEUR * b0 && x(n) - b0 >= PIC_ECART_MIN) hautes++;
+      if (hautes >= PIC_MESURES_MIN && lus[b].t - lus[a].t <= PIC_DUREE_MAX_MS) episodes.push({ a, b, k });
       i = b + 1;
     }
   });
