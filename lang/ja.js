@@ -219,7 +219,7 @@ window.I18N_DICT.ja = {
   "graphe.ech_manuel_titre": "軸の最小値と最大値を指定する",
   "graphe.ech_min": "最小",
   "graphe.ech_max": "最大",
-  "graphe.molette_actif": "グラフ有効 · マウスをグラフの外に出すと終了",
+  "graphe.molette_actif": "グラフ有効 · ページの他の場所をクリックすると終了",
   "graphe.molette_astuce": "クリックしてグラフを有効にします（範囲選択・ホイール）",
   "graphe.aide_zoom_souris": "拡大：まずグラフをクリックして有効にし、ドラッグで範囲を選択するかホイールを使います（マウスをグラフの外に出すと終了）。概要の枠とダブルクリック（全体表示）も使えます。",
   "graphe.aide_zoom_tactile": "拡大：概要の枠をドラッグ、または端をドラッグして広げたり狭めたりします。",

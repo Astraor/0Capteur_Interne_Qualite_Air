@@ -2213,9 +2213,9 @@
 <!-- Traductions : un fichier par langue, puis le moteur. L'ordre compte (voir js/i18n.js).
      ?v=… : à changer à chaque modification de ces fichiers, sinon le navigateur peut garder l'ancienne version en cache
      (la page affichait alors les noms des clés, « pied.devise »…). -->
-<script src="lang/fr.js?v=20261206b"></script>
-<script src="lang/en.js?v=20261206b"></script>
-<script src="lang/ja.js?v=20261206b"></script>
+<script src="lang/fr.js?v=20261206c"></script>
+<script src="lang/en.js?v=20261206c"></script>
+<script src="lang/ja.js?v=20261206c"></script>
 <script src="js/i18n.js?v=20261124b"></script>
 <!-- Logo LED de la carte : onglet animé, écran d'entrée, introduction, chargement, pied de page (initLogosLed) -->
 <script src="js/logo-led.js?v=20261129a"></script>
@@ -4283,7 +4283,15 @@ function initZoomGraphe(id) {
   };
   canvas.addEventListener("pointerenter", e => { if (e.pointerType === "mouse") { survol = true; afficherEtat(); } });
   canvas.addEventListener("click", () => { if (!ecranTactile()) { molette = true; afficherEtat(); } });
-  canvas.addEventListener("pointerleave", () => { molette = false; survol = false; afficherEtat(); });
+  // La souris peut quitter le graphe : il reste actif (large). On en sort par un clic n'importe où ailleurs sur la page,
+  // sauf sur le bandeau du haut et sa languette, ni sur le graphe lui-même et ses boutons de zoom.
+  canvas.addEventListener("pointerleave", () => { survol = false; afficherEtat(); });
+  document.addEventListener("click", e => {
+    if (!molette) return;
+    const t = e.target;
+    if (!(t instanceof Element) || t.closest(".zone-graphe, .graphe-nav, #mesures, #barre-pliage, .bandeau-actif")) return;
+    molette = false; afficherEtat();
+  });
   afficherEtat();
   I18N.surChangement(afficherEtat);
   canvas.addEventListener("wheel", e => {

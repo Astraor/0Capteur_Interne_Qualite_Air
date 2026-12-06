@@ -226,7 +226,7 @@ window.I18N_DICT.fr = {
   "graphe.ech_manuel_titre": "Choisir le minimum et le maximum de l'axe",
   "graphe.ech_min": "min",
   "graphe.ech_max": "max",
-  "graphe.molette_actif": "Graphe actif · sortez la souris du graphe pour quitter",
+  "graphe.molette_actif": "Graphe actif · cliquez ailleurs sur la page pour quitter",
   "graphe.molette_astuce": "Cliquez pour activer le graphe (sélection, molette)",
   "graphe.aide_zoom_souris": "Zoom : cliquez d'abord sur le graphe pour l'activer, puis glissez pour choisir une plage ou utilisez la molette (sortez la souris du graphe pour le quitter) ; la fenêtre de l'aperçu et le double-clic (tout revoir) marchent aussi.",
   "graphe.aide_zoom_tactile": "Zoom : faites glisser la fenêtre de l'aperçu, ou ses bords pour l'agrandir ou la réduire.",

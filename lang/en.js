@@ -221,7 +221,7 @@ window.I18N_DICT.en = {
   "graphe.ech_manuel_titre": "Choose the axis minimum and maximum",
   "graphe.ech_min": "min",
   "graphe.ech_max": "max",
-  "graphe.molette_actif": "Chart active · move the mouse off the chart to exit",
+  "graphe.molette_actif": "Chart active · click elsewhere on the page to exit",
   "graphe.molette_astuce": "Click to activate the chart (selection, wheel)",
   "graphe.aide_zoom_souris": "Zoom: click the chart first to activate it, then drag to pick a range or use the wheel (move the mouse off the chart to leave it); the overview window and double-click (see everything) work too.",
   "graphe.aide_zoom_tactile": "Zoom: drag the overview window, or its edges to widen or narrow it.",
