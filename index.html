@@ -891,6 +891,18 @@
   .chapitre .bloc-corps { align-self: center; width: 100%; }
   .chapitre .zone-graphe { height: clamp(260px, 42vh, 430px); }
   .bloc.large.chapitre { min-height: auto; padding-top: clamp(44px, 8vw, 100px); }
+
+  /* Ordinateur : en arrivant sur le chapitre du graphe (03), il passe sur toute la largeur de la page. Le titre se place au-dessus,
+     le graphe est un peu plus haut. Sur téléphone et tablette, le graphe a déjà presque toute la largeur : rien ne change.
+     --elar-g / --elar-d (posées par le script) : distance de la section aux bords de la fenêtre. */
+  @media (min-width: 1000px) and (hover: hover) and (pointer: fine) {
+    .chapitre.elargi:not(.large) { grid-template-columns: 1fr; margin-left: calc(-1 * var(--elar-g, 0px)); margin-right: calc(-1 * var(--elar-d, 0px)); padding-left: 96px; padding-right: var(--gouttiere); }
+    .chapitre.elargi:not(.large) .bloc-tete { position: static; display: grid; grid-template-columns: minmax(220px, 300px) 1fr; column-gap: clamp(24px, 4vw, 56px); align-items: start; }
+    .chapitre.elargi:not(.large) .bloc-tete .numero-chapitre { grid-row: 1 / span 2; }
+    .chapitre.elargi:not(.large) .bloc-tete h2, .chapitre.elargi:not(.large) .bloc-tete .note { grid-column: 2; }
+    .chapitre.elargi:not(.large) .bloc-tete .note { max-width: 70ch; }
+    .chapitre.elargi .zone-graphe { height: clamp(300px, 46vh, 560px); }
+  }
   .bloc.chapitre::before { height: 2px; background: var(--accent); }
 
   @media (min-width: 900px) {
@@ -3249,6 +3261,9 @@ function outilsSeuils(lignes) {
     afterDataLimits(chart, args) {
       const echelle = args.scale;
       if (!echelle || !lignes.length) return;
+      // Échelle « Manuelle » ou « Serrée » : c'est la personne qui décide de la plage. Sans cette sortie, l'axe était étiré
+      // jusqu'au seuil le plus proche (ex. 0–50 devenait 0–106 à cause du seuil à 100) et le réglage semblait sans effet.
+      if (echelle.id !== "x" && reglageAxe(chart.canvas.id, echelle.id).mode !== "auto") return;
       const min = echelle.min, max = echelle.max;
       if (!Number.isFinite(min) || !Number.isFinite(max)) return;
       const etendue = Math.max(max - min, 1e-6);
@@ -8838,6 +8853,44 @@ function initChiffresReel() {
 // Tant que la position n'est pas retrouvée, on n'écrase pas la mémorisée (la page est encore tout en haut).
 // Section masquée (l'introduction, aux visites suivantes) : on retombe sur la première section suivante qui est affichée.
 // Pas de retour si l'adresse contient un #lien.
+// ---------- Graphe sur toute la largeur (ordinateur) ----------
+// Quand le chapitre du graphe (03) occupe le milieu de l'écran, il prend la classe « elargi » (voir le CSS) ; il la perd quand
+// on s'en éloigne. L'agrandissement est animé depuis l'ancien cadre du contenu. Chart.js suit la largeur tout seul.
+function initGrapheLarge() {
+  const section = document.getElementById("chapitre-air");
+  const pc = window.matchMedia ? window.matchMedia("(min-width: 1000px) and (hover: hover) and (pointer: fine)") : null;
+  const main = document.querySelector("main");
+  if (!section || !pc || !main || !("IntersectionObserver" in window)) return;
+  let large = false;
+  // Bords de la fenêtre par rapport au contenu normal de la page (mesurés sur <main>, donc sans effet de la classe elle-même)
+  const regler = () => {
+    const cs = getComputedStyle(main), r = main.getBoundingClientRect();
+    const gauche = r.left + parseFloat(cs.paddingLeft);
+    const droite = document.documentElement.clientWidth - (r.right - parseFloat(cs.paddingRight));
+    section.style.setProperty("--elar-g", Math.max(0, gauche) + "px");
+    section.style.setProperty("--elar-d", Math.max(0, droite) + "px");
+  };
+  function basculer(vers) {
+    if (vers === large || (vers && (!pc.matches || section.hidden))) return;
+    const corps = section.querySelector(".bloc-corps");
+    const avant = corps.getBoundingClientRect();
+    large = vers;
+    regler();
+    section.classList.toggle("elargi", vers);
+    if (document.documentElement.classList.contains("mouvement-reduit") || !corps.animate) return;
+    const apres = corps.getBoundingClientRect();
+    if (!avant.width || !apres.width || !avant.height || !apres.height) return;
+    corps.animate([
+      { transformOrigin: "0 0", transform: "translate(" + (avant.left - apres.left) + "px, " + (avant.top - apres.top) + "px) scale(" + (avant.width / apres.width) + ", " + (avant.height / apres.height) + ")", opacity: 0.55 },
+      { transformOrigin: "0 0", transform: "none", opacity: 1 },
+    ], { duration: 600, easing: "cubic-bezier(.2, .7, .2, 1)" });
+  }
+  new IntersectionObserver(([e]) => basculer(e.isIntersecting), { rootMargin: "-35% 0px -35% 0px" }).observe(section);
+  window.addEventListener("resize", () => { if (large) regler(); });
+  const change = () => { if (!pc.matches) basculer(false); };
+  if (pc.addEventListener) pc.addEventListener("change", change); else if (pc.addListener) pc.addListener(change);
+}
+
 function initMarquePage() {
   const CLE = "position-page", VALIDITE_MS = 30 * 86400000;
   const SECTIONS = ["ouverture", "manifeste", "atouts", "piste", "chapitre-mesures", "chapitre-air", "thum", "aller-plus-loin"];
@@ -9083,6 +9136,7 @@ function demarrer() {
   securise(initChiffresReel);
   securise(initIntroVue);
   securise(initMarquePage);
+  securise(initGrapheLarge);
   securise(initBarreMobile);
   securise(initVersion);
   securise(initRecap);
