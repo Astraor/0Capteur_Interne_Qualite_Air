@@ -1826,7 +1826,7 @@
 
       <button type="button" class="periode" data-periode="-7d" aria-label="7 jours" data-i18n-attr="aria-label:p.aria7d" aria-pressed="false">7<span class="long" data-i18n="p.long_j"> jours</span><span class="court" data-i18n="p.court_j"> j</span></button>
 
-      <button type="button" class="periode" id="bouton-perso" data-periode="perso" aria-label="Durée personnalisée" aria-pressed="false" aria-expanded="false" aria-controls="perso"><span id="perso-texte">Perso</span></button>
+      <button type="button" class="periode" id="bouton-perso" data-periode="perso" aria-label="Durée personnalisée" aria-pressed="false" aria-expanded="false" aria-controls="perso"><span id="perso-texte">Sur mesure</span></button>
     </div>
 
     <!-- Pas de la moyenne : les options sont écrites par le script (elles dépendent de la période choisie) -->
@@ -2275,7 +2275,7 @@ const FREQ_API = { "-6h": "", "-24h": "", "-7d": "5m" };
 const FREQ_SECOURS = { "-6h": "1m", "-24h": "1m", "-7d": "5m" };
 const DUREE_PERIODE = { "-6h": 6 * 3600000, "-24h": 24 * 3600000, "-7d": 7 * 86400000 };
 
-// Durée personnalisée (bouton « Perso ») : bornes acceptées, en minutes.
+// Durée personnalisée (bouton « Sur mesure ») : bornes acceptées, en minutes.
 const PERSO_MIN = 5;
 const PERSO_MAX = 31 * 24 * 60;   // 31 jours : la plus longue période que le serveur sert en une requête (avec une moyenne)
 // Pour une durée personnalisée, la moyenne affichée (« Auto ») prend le plus fin de ces pas qui donne au plus POINTS_MAX points.
@@ -8185,7 +8185,7 @@ function choisirPeriode(cle) {
   rafraichir();
 }
 
-// Boutons de période : celui de la période en cours est enfoncé (« Perso » pour une durée personnalisée).
+// Boutons de période : celui de la période en cours est enfoncé (« Sur mesure » pour une durée personnalisée).
 function marquerPeriode() {
   const bouton = document.querySelector('.periode[data-periode="' + periodeActuelle + '"]');
   const perso = document.getElementById("bouton-perso");
@@ -8205,7 +8205,7 @@ function restaurerPeriode() {
   marquerPeriode();
 }
 
-// Texte et nom accessible du bouton « Perso » : la durée choisie s'il y en a une, sinon « Perso ».
+// Texte et nom accessible du bouton « Sur mesure » : la durée choisie s'il y en a une, sinon « Sur mesure ».
 function majPerso() {
   const perso = document.getElementById("bouton-perso");
   if (!perso) return;
@@ -8233,7 +8233,7 @@ function fermerPerso(rendreLeFocus) {
   if (rendreLeFocus) bouton.focus();
 }
 
-// Bouton « Perso » : un nombre + une unité (minutes, heures, jours), de 5 minutes à 7 jours.
+// Bouton « Sur mesure » : un nombre + une unité (minutes, heures, jours), de 5 minutes à 7 jours.
 function initPerso() {
   const panneau = document.getElementById("perso");
   const bouton = document.getElementById("bouton-perso");

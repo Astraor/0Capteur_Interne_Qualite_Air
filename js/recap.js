@@ -172,7 +172,10 @@
   // Les mesures rejouées après une coupure ne sont PAS redemandées en brut (remplacerRejeus) : sur une année, cela
   // ajoutait une requête par coupure (des dizaines) pour déplacer quelques mesures de moins d'une heure.
   // Chaque requête a un délai maximal (le serveur AirCarto peut ne jamais répondre) et une seconde chance.
-  const MOIS_VIDES_MAX = 3;
+  // Année : on remonte les mois un par un et on s'arrête au premier mois sans mesure, ou à un trou de plus de TROU_MAX_JOURS
+  // jours entre deux mesures : le récap ne couvre que la période mesurée sans interruption (« disponible pour N mois »).
+  const MOIS_VIDES_MAX = 1;
+  const TROU_MAX_JOURS = 7;
   const DELAI_REQUETE_MS = 30000;
   const memoire = new Map();   // cle -> { quand, promesse }
   const attendre = ms => new Promise(ok => setTimeout(ok, ms));
@@ -216,11 +219,32 @@
       recus.forEach(p => { const cle = p.time + "|" + (p.device_id || ""); if (!vus.has(cle)) { vus.add(cle); points.push(p); } });
       if (recus.length) vides = 0;
       else if (++vides >= MOIS_VIDES_MAX) break;
+      // trou entre ce mois et le plus récent déjà lu : les mois plus anciens ne comptent plus, on s'arrête là
+      if (recus.length && points.length > recus.length) {
+        const plusRecentRecus = Math.max(...recus.map(p => new Date(p.time).getTime()));
+        const plusAncienDejaLu = Math.min(...points.filter(p => !recus.includes(p)).map(p => new Date(p.time).getTime()));
+        if (plusAncienDejaLu - plusRecentRecus > TROU_MAX_JOURS * 86400000) break;
+      }
       b = a;
     }
+    // trous à l'intérieur des mois lus : on ne garde que la période continue la plus récente
+    const heures = points.map(p => new Date(p.time).getTime()).filter(Number.isFinite).sort((x, y) => x - y);
+    let coupe = 0;
+    for (let i = heures.length - 1; i > 0; i--) {
+      if (heures[i] - heures[i - 1] > TROU_MAX_JOURS * 86400000) { coupe = heures[i]; break; }
+    }
+    const gardes = coupe ? points.filter(p => new Date(p.time).getTime() >= coupe) : points;
+    const premier = gardes.length ? Math.min(...gardes.map(p => new Date(p.time).getTime())) : debut;
+    // début de la période couverte : le 1er du mois de la première mesure (le 1er janvier si l'année est entière)
+    const d0 = new Date(Math.max(debut, premier));
+    const debutReel = Math.max(debut, new Date(d0.getFullYear(), d0.getMonth(), 1).getTime());
+    const complet = debutReel <= debut && !coupe;
+    const aujourdhui = new Date(fin - 1);
+    const d1 = new Date(debutReel);
+    const moisDispo = (aujourdhui.getFullYear() - d1.getFullYear()) * 12 + aujourdhui.getMonth() - d1.getMonth() + 1;
     progres(t("acc.calcul"), 1);
     await attendre(30);   // laisse le navigateur afficher le message avant le calcul
-    return { lus: versMesures(points, freq, debut, fin, maintenant), debut, fin };
+    return { lus: versMesures(gardes, freq, debutReel, fin, maintenant), debut: debutReel, fin, partiel: !complet, moisDispo };
   }
   async function chargerSemaine(progres, continuer) {
     const maintenant = Date.now();
@@ -440,7 +464,7 @@
     const aura = { type, traits, couleurs: AURAS[type] };
 
     return {
-      annee, periode, debut, fin, heures, jours, couverture, repartition, pctBonH,
+      annee, periode, debut, fin, partiel: !!d.partiel, moisDispo: d.moisDispo || 0, heures, jours, couverture, repartition, pctBonH,
       jourMeilleur, jourPire, champJour, pic, co2, horloge, jourSemaine, mois, compare, confort, aura,
       moyennePm: moyPm, champPm: champPic,
     };
@@ -574,6 +598,10 @@
         c.append(a(h("p", "rc-titre", t(S.annee ? "intro.titre_annee" : "intro.titre_semaine")), "monte", 4));
         const fin = S.annee ? Math.min(S.fin, Date.now()) : S.fin;
         c.append(a(h("p", "rc-sous", t("intro.plage", { debut: dateSimple(S.annee ? S.debut : S.debut), fin: dateSimple(fin) })), "monte", 5));
+        // année sans un an de mesures continues : on dit combien de mois le récap couvre
+        if (S.annee && S.partiel && S.moisDispo > 0) {
+          c.append(a(h("p", "rc-sous rc-accent", t(S.moisDispo === 1 ? "intro.mois_dispo_un" : "intro.mois_dispo", { n: S.moisDispo })), "monte", 5));
+        }
         c.append(a(h("p", "rc-note", t("intro.lieu")), "monte", 6));
         e.resume = t(S.annee ? "intro.titre_annee" : "intro.titre_semaine");
         return e;

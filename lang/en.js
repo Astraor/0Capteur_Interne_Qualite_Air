@@ -461,6 +461,8 @@ window.I18N_DICT.en = {
   "recap.intro.titre_annee": "Your year in air",
   "recap.intro.titre_semaine": "Your week in air",
   "recap.intro.plage": "From {debut} to {fin}",
+  "recap.intro.mois_dispo": "Récap’air available for {n} months",
+  "recap.intro.mois_dispo_un": "Récap’air available for 1 month",
   "recap.intro.lieu": "Marseille · La Bonne M’air sensor",
   "recap.veille.sur": "The sensor watched over your air for",
   "recap.veille.unite.one": "hour",

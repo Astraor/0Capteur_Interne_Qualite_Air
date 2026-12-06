@@ -457,6 +457,8 @@ window.I18N_DICT.ja = {
   "recap.intro.titre_annee": "あなたの1年の空気",
   "recap.intro.titre_semaine": "あなたの1週間の空気",
   "recap.intro.plage": "{debut}〜{fin}",
+  "recap.intro.mois_dispo": "Récap’air：{n}か月分を利用できます",
+  "recap.intro.mois_dispo_un": "Récap’air：1か月分を利用できます",
   "recap.intro.lieu": "マルセイユ · La Bonne M’air センサー",
   "recap.veille.sur": "センサーがあなたの空気を見守った時間",
   "recap.veille.unite.other": "時間",
