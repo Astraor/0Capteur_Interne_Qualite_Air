@@ -3775,8 +3775,10 @@ function appliquerVue(id, temps, echelles, zeros) {
     const o = echelles[axe];
     if (!o) return;
     const r = reglageAxe(id, axe);
-    o.min = undefined; o.max = undefined; o.grace = 0; o.beginAtZero = !!zeros[axe];   // zeros : réglage « Auto » de l'axe
-    if (r.mode === "serre") { o.beginAtZero = false; o.grace = "8%"; }
+    o.min = undefined; o.max = undefined; o.grace = 0; o.bounds = "ticks"; o.beginAtZero = !!zeros[axe];   // zeros : réglage « Auto » de l'axe
+    // Serrée : l'axe épouse exactement les valeurs affichées (+ 4 % de marge), sans arrondir aux graduations ni partir de 0 ;
+    // en Auto, Chart.js arrondit aux graduations « rondes », ce qui laissait l'axe presque identique (surtout pour le CO₂).
+    if (r.mode === "serre") { o.beginAtZero = false; o.bounds = "data"; o.grace = "4%"; }
     else if (r.mode === "manuel" && estNombre(r.min) && estNombre(r.max) && r.max > r.min) { o.min = r.min; o.max = r.max; }
   });
 }
