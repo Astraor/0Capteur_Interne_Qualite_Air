@@ -96,9 +96,9 @@
     --mono: "Chivo Mono", "Noto Sans JP", "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, ui-monospace, monospace;
   }
   html[lang="ja"] body { line-height: 1.75; line-break: strict; }
-  html[lang="ja"] .mot, html[lang="ja"] .bloc-tete h2, html[lang="ja"] .bloc.large .bloc-tete h2, html[lang="ja"] .texte-ligne h3,
+  html[lang="ja"] .mot, html[lang="ja"] .bloc-tete h2, html[lang="ja"] .bloc.large > h2, html[lang="ja"] .texte-ligne h3,
   html[lang="ja"] .manifeste-texte, html[lang="ja"] .ep-titre, html[lang="ja"] .prefixe { letter-spacing: 0; }
-  html[lang="ja"] .mot, html[lang="ja"] .bloc.large .bloc-tete h2 { line-height: 1.12; }
+  html[lang="ja"] .mot, html[lang="ja"] .bloc.large > h2 { line-height: 1.12; }
   html[lang="ja"] .bloc-tete h2, html[lang="ja"] .texte-ligne h3, html[lang="ja"] .ep-titre { line-height: 1.2; }
   html[lang="ja"] .manifeste-texte { line-height: 1.3; max-width: 14em; }
   /* text-size-adjust : empêche le téléphone de gonfler le texte en mode paysage.
@@ -918,7 +918,7 @@
     main.conteneur { padding-left: 76px; }   /* laisse la place au rail */
     .chapitre:not(.large) { min-height: min(78svh, 850px); }
     /* le titre du chapitre reste visible pendant qu'on lit son contenu */
-    .chapitre .bloc-tete { position: sticky; top: 96px; align-self: start; }
+    .chapitre:not(.large) .bloc-tete { position: sticky; top: 96px; align-self: start; }
     /* seul le chapitre en cours est « allumé » */
     .js .chapitre .bloc-tete h2, .js .chapitre .numero-chapitre .n { transition: color .5s ease; }
     .js .chapitre:not(.en-cours) .bloc-tete h2, .js .chapitre:not(.en-cours) .numero-chapitre .n { color: var(--doux); }
@@ -968,8 +968,7 @@
   .note { margin: 0; max-width: 34ch; font-size: .9rem; color: var(--doux); }
   @media (min-width: 900px) {
     .bloc { grid-template-columns: minmax(220px, 300px) 1fr; }
-    /* 04 : comme 02 et 03, le titre reste à gauche (épinglé) pendant qu'on lit le texte à droite */
-    .bloc.large.chapitre .bloc-tete h2 { font-size: clamp(1.9rem, 3.4vw, 2.7rem); font-weight: 800; font-stretch: 68%; line-height: 1; letter-spacing: -.005em; margin: 0 0 8px; }
+    .bloc.large { grid-template-columns: 1fr; }
   }
 
   /* Apparition au défilement */
@@ -1293,7 +1292,7 @@
   @media (hover: hover) { .ligne:hover { background: rgba(14, 27, 36, .05); } }
 
   /* ---------- Comprendre les mesures ---------- */
-  .bloc.large .bloc-tete h2 {
+  .bloc.large > h2 {
     margin: 0; font-family: var(--titre); font-weight: 900; font-stretch: 62%;
     font-size: clamp(2.8rem, 9vw, 6.4rem); line-height: .86; letter-spacing: -.015em; text-transform: uppercase;
     overflow-wrap: break-word;   /* filet de sécurité si la police condensée n'a pas pu se charger */
@@ -2028,10 +2027,8 @@
   -->
 
   <section class="bloc large chapitre" id="aller-plus-loin" data-titre="Comprendre les mesures" data-i18n-attr="data-titre:chap.comprendre" aria-labelledby="titre-comprendre">
-    <div class="bloc-tete revele">
-      <p class="numero-chapitre"><span class="n" data-n>00</span><span class="total" data-total>/ 00</span><span class="accroche" data-i18n="acc.comprendre">Pour aller plus loin</span></p>
-      <h2 id="titre-comprendre" data-i18n="chap.comprendre">Comprendre les mesures</h2>
-    </div>
+    <p class="numero-chapitre revele"><span class="n" data-n>00</span><span class="total" data-total>/ 00</span><span class="accroche" data-i18n="acc.comprendre">Pour aller plus loin</span></p>
+    <h2 id="titre-comprendre" class="revele" data-i18n="chap.comprendre">Comprendre les mesures</h2>
 
     <div>
       <div class="texte-ligne revele">
