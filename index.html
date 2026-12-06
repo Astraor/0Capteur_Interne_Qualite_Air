@@ -914,6 +914,12 @@
     #chapitre-air .zone-graphe { contain: layout style; }   /* la largeur qui change ne fait pas recalculer le reste de la page */
   }
 
+  /* 02 : comme le graphe de 03, le cadre des mesures s'élargit jusqu'au bord droit de la fenêtre quand le chapitre arrive
+     au centre de l'écran (--larg, de 0 à 1, posée par le script) ; la colonne du titre, à gauche, ne bouge pas. */
+  @media (min-width: 1000px) and (hover: hover) and (pointer: fine) {
+    #chapitre-mesures .bloc-corps { margin-right: calc(var(--larg, 0) * (var(--gouttiere) - var(--elar-d, 0px))); }
+  }
+
   @media (min-width: 900px) {
     main.conteneur { padding-left: 76px; }   /* laisse la place au rail */
     .chapitre:not(.large) { min-height: min(78svh, 850px); }
@@ -5400,8 +5406,9 @@ function ecrireLegendeJauge(carte, info, base, corrigee, va, ref) {
   if (va) {
     boite.append(ligne("brut", "carte.v_brut", base), ligne("cor", "carte.v_corrige", corrigee));
     if (estNombre(va.exp)) boite.append(ligne("exp", "carte.v_exp", va.exp, info.couleur));
-  } else if (ref) {
-    boite.append(ligne("brut", "carte.v_capteur", corrigee));
+  } else {
+    // pas de correction à comparer : la mesure brute du capteur est tout de même affichée (« Capteur » si la station l'accompagne)
+    boite.append(ligne("brut", ref ? "carte.v_capteur" : "carte.v_brut", corrigee));
   }
   if (ref) {
     const l = ligne("ref", "carte.v_ref", ref.v);
@@ -8929,6 +8936,42 @@ function initChiffresReel() {
 // change jamais (la page ne saute pas). Redessiner Chart.js à chaque image serait lourd (texte, courbes, aperçu) : pendant
 // le mouvement, son dessin est donc simplement étiré (transformation GPU) et le redessin net n'a lieu qu'une fois, quand
 // la largeur ne bouge plus (60 ms). Les mouvements d'aller-retour sont absorbés : on ne fait que suivre une valeur.
+// Cadre des mesures (02) : s'élargit vers la droite quand le chapitre arrive au centre de l'écran, comme le graphe (03).
+function initMesuresLarge() {
+  const section = document.getElementById("chapitre-mesures");
+  const main = document.querySelector("main");
+  const pc = window.matchMedia ? window.matchMedia("(min-width: 1000px) and (hover: hover) and (pointer: fine)") : null;
+  if (!section || !main || !pc) return;
+  const sobre = () => document.documentElement.classList.contains("mouvement-reduit");
+  let p = 0, appliquee = -1, raf = 0, dernierT = 0;
+  const regler = () => {   // distance du bord droit du contenu au bord de la fenêtre
+    const cs = getComputedStyle(main), r = main.getBoundingClientRect();
+    section.style.setProperty("--elar-d", Math.max(0, document.documentElement.clientWidth - (r.right - parseFloat(cs.paddingRight))) + "px");
+  };
+  const voulue = () => {   // 1 quand le centre du chapitre est à moins de 0,35 écran du centre de l'écran, 0 au-delà de 0,75
+    if (!pc.matches || section.hidden) return 0;
+    const r = section.getBoundingClientRect(), vh = window.innerHeight || 1;
+    const d = Math.abs(r.top + r.height / 2 - vh / 2) / vh;
+    const x = Math.min(1, Math.max(0, (0.75 - d) / 0.4));
+    return x * x * (3 - 2 * x);
+  };
+  function image(t) {
+    raf = 0;
+    const v = voulue(), dt = Math.min(64, t - (dernierT || t - 16));
+    dernierT = t;
+    p = sobre() ? Math.round(v) : p + (v - p) * (1 - Math.exp(-dt / 130));
+    if (Math.abs(v - p) < 0.01) p = v;
+    if (Math.abs(p - appliquee) > 0.0004 || (p === v && p !== appliquee)) { appliquee = p; section.style.setProperty("--larg", p.toFixed(4)); }
+    if (p !== v) raf = requestAnimationFrame(image); else dernierT = 0;
+  }
+  const lancer = () => { if (!raf) raf = requestAnimationFrame(image); };
+  regler();
+  window.addEventListener("scroll", lancer, { passive: true });
+  window.addEventListener("resize", () => { regler(); lancer(); });
+  if (pc.addEventListener) pc.addEventListener("change", lancer); else if (pc.addListener) pc.addListener(lancer);
+  lancer();
+}
+
 function initGrapheLarge() {
   const section = document.getElementById("chapitre-air");
   const pc = window.matchMedia ? window.matchMedia("(min-width: 1000px) and (hover: hover) and (pointer: fine)") : null;
@@ -9273,6 +9316,7 @@ function demarrer() {
   securise(initIntroVue);
   securise(initMarquePage);
   securise(initGrapheLarge);
+  securise(initMesuresLarge);
   securise(initBarreMobile);
   securise(initVersion);
   securise(initRecap);
