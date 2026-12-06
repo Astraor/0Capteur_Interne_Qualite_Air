@@ -909,6 +909,7 @@
     /* Pendant que la largeur change, le graphe n'est pas redessiné à chaque image : son dessin est étiré (GPU), puis redessiné net d'un coup à l'arrêt */
     #chapitre-air #graphe-air { transform-origin: 0 0; }
     #chapitre-air.largeur-gele #graphe-air { will-change: transform; }
+    #chapitre-air .zone-graphe { contain: layout style; }   /* la largeur qui change ne fait pas recalculer le reste de la page */
   }
 
   @media (min-width: 900px) {
@@ -8967,7 +8968,10 @@ function initGrapheLarge() {
   let dernierRedessin = 0, coutRedessin = 40;
   const redessiner = t => {
     const chart = graphes["graphe-air"];
-    if (!gele || !chart || !chart.__resizeOrigine || t - dernierRedessin < Math.max(90, coutRedessin * 5)) return;
+    if (!gele || !chart || !chart.__resizeOrigine || t - dernierRedessin < Math.max(120, coutRedessin * 6)) return;
+    // tant que l'étirement reste sous 2 % (invisible), inutile de redessiner : le mouvement reste fluide
+    const zone = canvas.parentElement;
+    if (zone && chart.width && Math.abs(zone.clientWidth / chart.width - 1) < 0.02) return;
     const debut = performance.now();
     chart.__resizeOrigine();
     coutRedessin = performance.now() - debut;
@@ -8979,8 +8983,8 @@ function initGrapheLarge() {
     const v = voulue(), dt = Math.min(64, t - (dernierT || t - 16));
     dernierT = t;
     // suit la valeur voulue avec une inertie (≈ 120 ms) : absorbe les à-coups de la molette ; sans animation : tout ou rien
-    p = sobre() ? Math.round(v) : p + (v - p) * (1 - Math.exp(-dt / 90));
-    if (Math.abs(v - p) < 0.012) p = v;     // écart de quelques pixels : on y est, le redessin net peut venir tout de suite
+    p = sobre() ? Math.round(v) : p + (v - p) * (1 - Math.exp(-dt / 130));
+    if (Math.abs(v - p) < 0.01) p = v;     // écart de quelques pixels : on y est, le redessin net peut venir tout de suite
     if (Math.abs(p - appliquee) > 0.0004 || (p === v && p !== appliquee)) {
       figer();
       appliquee = p;
