@@ -904,9 +904,11 @@
     #chapitre-air .bloc-tete h2, #chapitre-air .bloc-tete .note { grid-column: 2; }
     #chapitre-air .bloc-tete .note { max-width: 70ch; }
     #chapitre-air .zone-graphe { height: clamp(300px, 46vh, 560px); }
-    #chapitre-air .bloc-corps { width: auto; margin-left: 0; margin-right: 0; transition: margin .8s cubic-bezier(.22, .61, .36, 1); }
-    #chapitre-air.elargi .bloc-corps { margin-left: calc(96px - var(--elar-g, 96px)); margin-right: calc(var(--gouttiere) - var(--elar-d, 0px)); }
-    html.mouvement-reduit #chapitre-air .bloc-corps { transition: none; }
+    /* --p (0 à 1) suit le défilement : le script la met à jour à chaque image, la largeur grandit avec la page qu'on fait défiler */
+    #chapitre-air .bloc-corps { width: auto; margin-left: calc(var(--p, 0) * (96px - var(--elar-g, 96px))); margin-right: calc(var(--p, 0) * (var(--gouttiere) - var(--elar-d, 0px))); }
+    /* Pendant que la largeur change, le graphe n'est pas redessiné à chaque image : son dessin est étiré (GPU), puis redessiné net d'un coup à l'arrêt */
+    #chapitre-air #graphe-air { transform-origin: 0 0; }
+    #chapitre-air.largeur-gele #graphe-air { will-change: transform; }
   }
 
   @media (min-width: 900px) {
@@ -4189,6 +4191,7 @@ function initZoomGraphe(id) {
   canvas.addEventListener("pointerdown", e => {
     const chart = graphe();
     if (!chart || e.pointerType !== "mouse" || e.button !== 0) return;
+    if (!molette) return;     // graphe pas encore activé : ce premier clic sert seulement à l'activer (pas de sélection involontaire)
     const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, zone = chart.chartArea;
     if (x < zone.left || x > zone.right || y < zone.top || y > zone.bottom) return;
     choix = { x0: x, x1: x, pointeur: e.pointerId };
@@ -4215,7 +4218,7 @@ function initZoomGraphe(id) {
   };
   canvas.addEventListener("pointerup", finChoix);
   canvas.addEventListener("pointercancel", e => { if (choix && e.pointerId === choix.pointeur) { choix = null; selection.hidden = true; } });
-  canvas.addEventListener("dblclick", () => { const chart = graphe(); if (chart && zooms[id]) { delete zooms[id]; rafraichirVue(chart); } });
+  canvas.addEventListener("dblclick", () => { const chart = graphe(); if (molette && chart && zooms[id]) { delete zooms[id]; rafraichirVue(chart); } });
   // dernière position de la souris sur le graphe (pour relire la valeur sous le curseur après un zoom sans bouger)
   const noterSouris = e => {
     const chart = graphe();
@@ -4235,11 +4238,26 @@ function initZoomGraphe(id) {
   etiquette.setAttribute("aria-hidden", "true");
   zone.append(etiquette);
   let molette = false, astuceVue = 0;
+  // Échap en plein écran : le navigateur sort du plein écran avant que la page ne voie la touche. Tant que le graphe est actif,
+  // on demande donc au navigateur (Keyboard Lock, Chrome / Edge) de nous remettre la touche : Échap ne fait alors que quitter
+  // le graphe (une pression longue quitte le plein écran). Ailleurs, aucun verrou : le comportement habituel.
+  const verrou = () => {
+    const k = navigator.keyboard;
+    if (!k || !k.lock) return;
+    try {
+      if (molette && elementPlein()) { const r = k.lock(["Escape"]); if (r && r.catch) r.catch(() => {}); }
+      else if (k.unlock) k.unlock();
+    } catch (err) { /* non disponible */ }
+  };
   const regler = actif => {
+    const avant = molette;
     molette = actif;
     zone.classList.toggle("molette-active", actif);
     etiquette.textContent = actif ? trad("graphe.molette_actif") : "";
+    if (avant !== actif) verrou();
   };
+  document.addEventListener("fullscreenchange", verrou);
+  document.addEventListener("webkitfullscreenchange", verrou);
   const astuce = () => {   // une fois toutes les 8 s au plus, quand on fait défiler la page par-dessus le graphe
     const t = performance.now();
     if (t - astuceVue < 8000) return;
@@ -4251,7 +4269,11 @@ function initZoomGraphe(id) {
   canvas.addEventListener("click", () => { if (!ecranTactile()) regler(true); });
   canvas.addEventListener("pointerleave", () => regler(false));
   document.addEventListener("pointerdown", e => { if (molette && e.target !== canvas) regler(false); });
-  window.addEventListener("keydown", e => { if (molette && e.key === "Escape") regler(false); });
+  window.addEventListener("keydown", e => {
+    if (!molette || e.key !== "Escape") return;
+    regler(false);
+    e.preventDefault(); e.stopPropagation();   // Échap sert seulement à quitter le graphe
+  }, true);
   canvas.addEventListener("wheel", e => {
     const chart = graphe();
     if (!chart) return;
@@ -4275,11 +4297,13 @@ function initZoomGraphe(id) {
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { const chart = graphe(); if (chart) fixerHauteurLecture(chart); });
   // l'aperçu se redessine, et la hauteur du cadre de lecture est recalculée, quand la largeur change
   if ("ResizeObserver" in window) {
-    new ResizeObserver(() => { const chart = graphe(); if (chart) dessinerApercu(chart, nav); }).observe(apercu);
+    const enMouvement = () => !!document.querySelector("#chapitre-air.largeur-gele");
+    new ResizeObserver(() => { if (enMouvement()) return; const chart = graphe(); if (chart) dessinerApercu(chart, nav); }).observe(apercu);
+    window.addEventListener("largeur-fin", () => { const chart = graphe(); if (!chart) return; dessinerApercu(chart, nav); fixerHauteurLecture(chart); });
     let largeurAvant = canvas.parentElement.clientWidth, attente = 0;
     new ResizeObserver(() => {
       const l = canvas.parentElement.clientWidth;
-      if (l === largeurAvant) return;
+      if (l === largeurAvant || enMouvement()) return;
       largeurAvant = l;
       cancelAnimationFrame(attente);
       attente = requestAnimationFrame(() => { const chart = graphe(); if (chart) fixerHauteurLecture(chart); });
@@ -8890,31 +8914,90 @@ function initChiffresReel() {
 // Section masquée (l'introduction, aux visites suivantes) : on retombe sur la première section suivante qui est affichée.
 // Pas de retour si l'adresse contient un #lien.
 // ---------- Graphe sur toute la largeur (ordinateur) ----------
-// Quand le chapitre du graphe (03) occupe le milieu de l'écran, il prend la classe « elargi » : le CSS élargit son corps
-// jusqu'aux bords de la fenêtre par une transition de marges (la hauteur ne change pas : la page ne saute pas). Chart.js suit
-// la largeur tout seul. La classe est retirée quand on s'éloigne du chapitre.
+// La largeur du corps du chapitre 03 est liée au DÉFILEMENT : plus le chapitre approche du milieu de l'écran, plus --p
+// (0 à 1) grandit, et le graphe s'étire jusqu'aux bords de la fenêtre ; il se resserre quand on s'en éloigne. La hauteur ne
+// change jamais (la page ne saute pas). Redessiner Chart.js à chaque image serait lourd (texte, courbes, aperçu) : pendant
+// le mouvement, son dessin est donc simplement étiré (transformation GPU) et le redessin net n'a lieu qu'une fois, quand
+// la largeur ne bouge plus (200 ms). Les mouvements d'aller-retour sont absorbés : on ne fait que suivre une valeur.
 function initGrapheLarge() {
   const section = document.getElementById("chapitre-air");
   const pc = window.matchMedia ? window.matchMedia("(min-width: 1000px) and (hover: hover) and (pointer: fine)") : null;
   const main = document.querySelector("main");
-  if (!section || !pc || !main || !("IntersectionObserver" in window)) return;
-  let large = false;
-  // Bords de la fenêtre par rapport au contenu normal de la page (mesurés sur <main>)
-  const regler = () => {
+  const canvas = document.getElementById("graphe-air");
+  if (!section || !pc || !main || !canvas) return;
+  const sobre = () => document.documentElement.classList.contains("mouvement-reduit");
+  let p = 0, appliquee = 0, raf = 0, calme = 0, gele = false, dernierT = 0;
+  const regler = () => {   // bords de la fenêtre par rapport au contenu normal de la page (mesurés sur <main>)
     const cs = getComputedStyle(main), r = main.getBoundingClientRect();
     section.style.setProperty("--elar-g", Math.max(0, r.left + parseFloat(cs.paddingLeft)) + "px");
     section.style.setProperty("--elar-d", Math.max(0, document.documentElement.clientWidth - (r.right - parseFloat(cs.paddingRight))) + "px");
   };
-  function basculer(vers) {
-    if (vers === large || (vers && (!pc.matches || section.hidden))) return;
-    large = vers;
-    if (vers) regler();
-    section.classList.toggle("elargi", vers);
+  // progression voulue d'après la position du chapitre : 1 quand son centre est à moins de 0,35 écran du centre de l'écran,
+  // 0 quand il est à plus de 0,75 écran, courbe douce entre les deux
+  const voulue = () => {
+    if (!pc.matches || section.hidden) return 0;
+    const r = section.getBoundingClientRect(), vh = window.innerHeight || 1;
+    const d = Math.abs(r.top + r.height / 2 - vh / 2) / vh;
+    const x = Math.min(1, Math.max(0, (0.75 - d) / 0.4));
+    return x * x * (3 - 2 * x);
+  };
+  // Chart.js appelle chart.resize() à chaque changement de largeur : suspendu pendant le mouvement. (Le graphe est
+  // détruit et recréé à chaque redessin : on s'assure à chaque image que celui en cours est bien suspendu.)
+  const suspendre = chart => {
+    if (!chart) return;
+    if (!chart.__resizeOrigine) {
+      chart.__resizeOrigine = chart.resize.bind(chart);
+      chart.resize = (...a) => { if (chart.__gele) return undefined; return chart.__resizeOrigine(...a); };
+    }
+    chart.__gele = true;
+  };
+  const figer = () => {
+    if (gele) return;
+    gele = true;
+    section.classList.add("largeur-gele");
+  };
+  const degeler = () => {
+    if (!gele) return;
+    gele = false;
+    section.classList.remove("largeur-gele");
+    canvas.style.transform = "";
+    const chart = graphes["graphe-air"];
+    if (chart && chart.__resizeOrigine) { chart.__gele = false; chart.__resizeAttente = false; chart.__resizeOrigine(); }
+    window.dispatchEvent(new Event("largeur-fin"));
+  };
+  const etirer = () => {
+    const chart = graphes["graphe-air"], zone = canvas.parentElement;
+    if (!gele || !chart || !chart.width || !zone) return;
+    suspendre(chart);
+    canvas.style.transform = "scaleX(" + (zone.clientWidth / chart.width).toFixed(4) + ")";
+  };
+  function image(t) {
+    raf = 0;
+    const v = voulue(), dt = Math.min(64, t - (dernierT || t - 16));
+    dernierT = t;
+    // suit la valeur voulue avec une inertie (≈ 120 ms) : absorbe les à-coups de la molette ; sans animation : tout ou rien
+    p = sobre() ? Math.round(v) : p + (v - p) * (1 - Math.exp(-dt / 120));
+    if (Math.abs(v - p) < 0.002) p = v;
+    if (Math.abs(p - appliquee) > 0.0004 || (p === v && p !== appliquee)) {
+      figer();
+      appliquee = p;
+      section.style.setProperty("--p", p.toFixed(4));
+      etirer();
+    }
+    if (p !== v) raf = requestAnimationFrame(image);
+    else { dernierT = 0; clearTimeout(calme); calme = setTimeout(degeler, 200); }
   }
-  new IntersectionObserver(([e]) => basculer(e.isIntersecting), { rootMargin: "-30% 0px -30% 0px" }).observe(section);
-  window.addEventListener("resize", () => { if (large) regler(); });
-  const change = () => { if (!pc.matches) basculer(false); };
+  const lancer = () => {
+    clearTimeout(calme);
+    calme = setTimeout(degeler, 400);     // filet de sécurité si la boucle s'arrête
+    if (!raf) raf = requestAnimationFrame(image);
+  };
+  regler();
+  window.addEventListener("scroll", lancer, { passive: true });
+  window.addEventListener("resize", () => { regler(); lancer(); });
+  const change = () => lancer();
   if (pc.addEventListener) pc.addEventListener("change", change); else if (pc.addListener) pc.addListener(change);
+  lancer();
 }
 
 function initMarquePage() {
