@@ -7395,8 +7395,8 @@ function initStoryScrolling() {
   function ecrireChapitre(f, p, e) {
     if (f.numero && ecrit()) f.numero.style.setProperty("--p", p);
     const anime = e < 1;
-    // le texte garde sa taille : il glisse seulement (aucun agrandissement ni rétrécissement)
-    if (f.n) pose(f.n, "translate", anime ? "0 " + ((1 - e) * 24).toFixed(1) + "px" : "");
+    // le grand numéro (02, 03, 04…) arrive gros puis rétrécit jusqu'à sa taille normale ; le texte, lui, garde sa taille
+    if (f.n) pose(f.n, "scale", anime ? (1 + (1 - e) * 0.9).toFixed(3) : "");
     if (f.corps) {
       pose(f.corps, "translate", anime ? "0 " + ((1 - e) * 70).toFixed(1) + "px" : "");
       if (ecrit() && f.anime !== anime) { f.anime = anime; f.corps.style.willChange = anime ? "transform" : ""; }
