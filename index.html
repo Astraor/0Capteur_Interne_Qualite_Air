@@ -917,7 +917,8 @@
   /* 02 : comme le graphe de 03, le cadre des mesures s'élargit jusqu'au bord droit de la fenêtre quand le chapitre arrive
      au centre de l'écran (--larg, de 0 à 1, posée par le script) ; la colonne du titre, à gauche, ne bouge pas. */
   @media (min-width: 1000px) and (hover: hover) and (pointer: fine) {
-    #chapitre-mesures .bloc-corps { margin-right: calc(var(--larg, 0) * (var(--gouttiere) - var(--elar-d, 0px))); }
+    /* width:auto (et non 100 %) : sinon la marge négative ne change rien à la largeur et le cadre reste figé */
+    #chapitre-mesures .bloc-corps { width: auto; justify-self: stretch; margin-right: calc(var(--larg, 0) * (var(--gouttiere) - var(--elar-d, 0px))); }
   }
 
   @media (min-width: 900px) {
@@ -930,13 +931,16 @@
     .js .chapitre:not(.en-cours) .bloc-tete h2, .js .chapitre:not(.en-cours) .numero-chapitre .n { color: var(--doux); }
   }
   /* 04 : seul le badge (numéro) suit la lecture, comme le bloc de gauche de 02 ; le titre et le texte ne bougent pas.
-     Une fois collé en haut (classe badge-colle, posée par le script), le numéro se réduit et seul lui reste visible. */
+     Les intitulés des lignes occupent déjà la colonne de gauche : une fois collé en haut (classe badge-colle, posée par le
+     script), le numéro se réduit et glisse dans la marge, à gauche du texte, pour ne jamais passer sur un intitulé.
+     Le script pose gutter-ok seulement si la marge est assez large (--gout = place disponible) ; sinon le numéro défile
+     simplement avec le chapitre. */
   @media (min-width: 900px) {
     #aller-plus-loin { display: flex; flex-direction: column; gap: 20px; }
-    #aller-plus-loin > .numero-chapitre { position: sticky; top: 96px; z-index: 30; align-self: flex-start; }
-    #aller-plus-loin .numero-chapitre .n { transition: scale .35s ease, background-color .2s ease; }
-    #aller-plus-loin.badge-colle > .numero-chapitre { pointer-events: none; }
-    #aller-plus-loin.badge-colle .numero-chapitre .n { scale: .5; background: var(--fond); padding: 2px 10px 0 0; }
+    #aller-plus-loin.gutter-ok > .numero-chapitre { position: sticky; top: 96px; z-index: 30; align-self: flex-start; transition: margin-left .35s ease, opacity .9s var(--courbe), transform .9s var(--courbe); }
+    #aller-plus-loin .numero-chapitre .n { transition: scale .35s ease; }
+    #aller-plus-loin.badge-colle > .numero-chapitre { pointer-events: none; margin-left: calc(-1 * var(--gout, 0px)); }
+    #aller-plus-loin.badge-colle .numero-chapitre .n { scale: .5; }
     #aller-plus-loin .numero-chapitre .total, #aller-plus-loin .numero-chapitre .accroche, #aller-plus-loin .numero-chapitre::after { transition: opacity .25s ease; }
     #aller-plus-loin.badge-colle .numero-chapitre .total, #aller-plus-loin.badge-colle .numero-chapitre .accroche, #aller-plus-loin.badge-colle .numero-chapitre::after { opacity: 0; }
   }
@@ -7414,7 +7418,13 @@ function initStoryScrolling() {
     if (f.numero && ecrit()) f.numero.style.setProperty("--p", p);
     const anime = e < 1;
     if (f.el.id === "aller-plus-loin" && f.numero && ecrit()) {
-      const colle = f.numero.getBoundingClientRect().top <= 97;   // badge collé en haut (sticky)
+      // place disponible dans la marge, à gauche du texte (le rail du sommaire occupe les ~110 premiers pixels)
+      const titre = f.titreEl || (f.titreEl = f.el.querySelector("h2"));
+      const gout = titre ? Math.max(0, Math.round(titre.getBoundingClientRect().left - 120)) : 0;
+      const ok = gout >= 40;
+      if (ok !== f.gutterOk) { f.gutterOk = ok; f.el.classList.toggle("gutter-ok", ok); }
+      if (ok && gout !== f.gout) { f.gout = gout; f.el.style.setProperty("--gout", gout + "px"); }
+      const colle = ok && f.numero.getBoundingClientRect().top <= 97;   // badge collé en haut (sticky)
       if (colle !== f.colle) { f.colle = colle; f.el.classList.toggle("badge-colle", colle); }
     }
     // le grand numéro (02, 03, 04…) arrive gros puis rétrécit jusqu'à sa taille normale ; le texte, lui, garde sa taille
