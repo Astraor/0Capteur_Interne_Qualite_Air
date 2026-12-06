@@ -199,6 +199,7 @@ window.I18N_DICT.ja = {
   "graphe.pas_de_mesure": "測定なし",
   "lg.capteur": "センサー",
   "lg.corrige": "補正後センサー",
+  "lg.brut": "センサー生値",
   "lg.station": "ロンシャン",
   "lg.exp": "試験モデル",
   "lg.exp_court": "試験モデル",

@@ -1147,6 +1147,7 @@
   .lg-col { display: inline-flex; align-items: center; gap: 7px; font: 600 .7rem/1.2 var(--mono); color: var(--doux); text-transform: uppercase; letter-spacing: .04em; }
   .lg-trait { flex: none; width: 22px; height: 0; border-top: 2.5px solid var(--encre); }
   .lg-trait.ref { border-top-style: dashed; border-top-width: 2px; }
+  .lg-trait.brut { border-top-color: var(--doux); }   /* mesure brute : pas de courbe, seulement une colonne de lecture */
   /* modèle expérimental : un trait ponctué de ronds creux (comme sur le graphe) */
   .lg-trait.exp { height: 8px; border: 0; background: radial-gradient(circle at 50% 50%, var(--fond) 0 1.9px, var(--encre) 2.1px 3.7px, transparent 3.9px) 0 0 / 11px 8px repeat-x, linear-gradient(var(--encre), var(--encre)) 0 50% / 100% 1.6px no-repeat; }
   .lg-ecart { align-self: center; padding: 2px 4px; border-radius: 2px; background: rgba(14, 27, 36, .09); font: 700 .62rem/1 var(--mono); font-style: normal; white-space: nowrap; }
@@ -2211,9 +2212,9 @@
 <!-- Traductions : un fichier par langue, puis le moteur. L'ordre compte (voir js/i18n.js).
      ?v=… : à changer à chaque modification de ces fichiers, sinon le navigateur peut garder l'ancienne version en cache
      (la page affichait alors les noms des clés, « pied.devise »…). -->
-<script src="lang/fr.js?v=20261205b"></script>
-<script src="lang/en.js?v=20261205b"></script>
-<script src="lang/ja.js?v=20261205b"></script>
+<script src="lang/fr.js?v=20261206b"></script>
+<script src="lang/en.js?v=20261206b"></script>
+<script src="lang/ja.js?v=20261206b"></script>
 <script src="js/i18n.js?v=20261124b"></script>
 <!-- Logo LED de la carte : onglet animé, écran d'entrée, introduction, chargement, pied de page (initLogosLed) -->
 <script src="js/logo-led.js?v=20261129a"></script>
@@ -3458,15 +3459,15 @@ function lecturePleine(chart, cadre) {
   const optionPics = document.getElementById("option-pics");
   const avecPics = !!(optionPics && !optionPics.hidden);
   const jeux = [];
+  const correctionPossible = !!document.querySelector('[data-option="correction"]:not([hidden])');   // en-tête « Capteur corrigé » + colonne « Capteur brut » : plus larges
   champs.forEach((c, i) => {
     const grand = c === "co2" ? 1200 : c === "pm10" ? 60 : 30;   // niveau « Mauvais » : un nom de niveau de longueur courante (le garde-fou rehausserLecture relève au besoin)
     // valeurs choisies pour que les écarts affichés soient les plus larges (+100 %, +200 %)
-    const base = { champ: c, label: nomChamp(c), data: [grand], decimales: CHAMPS[c].decimales, unite: CHAMPS[c].unite, borderColor: CHAMPS[c].couleur, pics: avecPics && i === 0 ? [true] : null };
+    const base = { champ: c, label: nomChamp(c), data: [grand], brut: correctionPossible ? [grand * 0.7] : undefined, decimales: CHAMPS[c].decimales, unite: CHAMPS[c].unite, borderColor: CHAMPS[c].couleur, pics: avecPics && i === 0 ? [true] : null };
     jeux.push(base, { ...base, data: [grand / 2], ref: true, pics: null });
     if (CHAMPS_PIC.includes(c) && experimentalDisponible()) jeux.push({ ...base, data: [grand * 1.5], exp: true, pics: null });
   });
   if (!jeux.some(d => d.ref)) return null;
-  const correctionPossible = !!document.querySelector('[data-option="correction"]:not([hidden])');   // en-tête « Capteur corrigé » : plus long
   return { __lecture: cadre, __idx: undefined, __pire: correctionPossible, data: { labels: ["—"], datasets: jeux }, isDatasetVisible: () => true };
 }
 
@@ -3487,9 +3488,9 @@ function ecrireLecture(chart, idx) {
   let picVu = false;
   // Station ou modèle expérimental affichés : une ligne par mesure, une colonne par source (capteur, station,
   // modèle expérimental). En vrac, une dizaine de valeurs s'entassaient et débordaient du cadre.
-  if (affiches.some(d => d.ref || d.exp)) {
-    const sources = [["base", (chart.__pire || correctionAppliquee()) ? "lg.corrige" : "lg.capteur"], ["ref", "lg.station"], ["exp", "lg.exp_court"]]
-      .filter(([s]) => affiches.some(d => (s === "ref" ? d.ref : s === "exp" ? d.exp : !d.ref && !d.exp)));
+  if (affiches.some(d => d.ref || d.exp || d.brut)) {
+    const sources = [["base", (chart.__pire || correctionAppliquee()) ? "lg.corrige" : "lg.capteur"], ["brut", "lg.brut"], ["ref", "lg.station"], ["exp", "lg.exp_court"]]
+      .filter(([s]) => affiches.some(d => (s === "ref" ? d.ref : s === "exp" ? d.exp : s === "brut" ? (!d.ref && !d.exp && d.brut) : !d.ref && !d.exp)));
     const grille = el("div", "lg-grille");
     grille.style.setProperty("--n", sources.length);
     grille.append(el("span", "lg-coin"));
@@ -3509,7 +3510,7 @@ function ecrireLecture(chart, idx) {
       sources.forEach(([s]) => {
         const d = affiches.find(x => x.champ === c && (s === "ref" ? x.ref : s === "exp" ? x.exp : !x.ref && !x.exp));
         const cellule = el("span", "lg-cellule");
-        const v = d ? d.data[idx] : null;
+        const v = d ? (s === "brut" ? (d.brut ? d.brut[idx] : null) : d.data[idx]) : null;
         if (v == null) cellule.append(el("span", "lg-unite", d ? "—" : ""));
         else {
           cellule.append(el("b", "", nb(v, d.decimales)));
@@ -4908,7 +4909,8 @@ function initStationRef() {
 
 // refs (facultatif) : courbes de la station de référence, alignées sur serie : { pm25: [valeur ou null…] } (serieRef)
 // exps (facultatif) : courbes du modèle expérimental, même format
-function dessiner(idCanvas, serie, champs, animer, refs, exps) {
+// bruts (facultatif) : mesures brutes du capteur, même format ; seulement quand le graphe montre les mesures corrigées (colonne « Capteur brut » du cadre de lecture)
+function dessiner(idCanvas, serie, champs, animer, refs, exps, bruts) {
   if (typeof Chart === "undefined") { detruireGraphe(idCanvas); viderPuces(idCanvas); return 0; }
   // seulement les champs réellement mesurés
   const utiles = champs.filter(c => serie.some(r => r.p && estNombre(r.p[c])));
@@ -4933,6 +4935,7 @@ function dessiner(idCanvas, serie, champs, animer, refs, exps) {
       unite: CHAMPS[c].unite,
       decimales: CHAMPS[c].decimales,
       data,   // null = trou
+      brut: bruts && bruts[c] ? bruts[c] : undefined,   // mesure brute du capteur (lecture seulement : pas de courbe)
       pics: avecPics ? pics : null,
       borderColor: couleur,
       backgroundColor: seul ? (contexte => degrade(contexte.chart, couleur)) : couleur,
@@ -5026,14 +5029,15 @@ function dessiner(idCanvas, serie, champs, animer, refs, exps) {
   // Avant, les 3 graphes étaient détruits puis reconstruits entièrement, ce qui figeait la page un instant,
   // y compris en plein défilement.
   const signature = utiles.join(",") + "|" + etroit + "|" + document.getElementById("afficher-seuils").checked + "|" + I18N.langue()
-    + "|ref:" + jeux.filter(d => d.ref).map(d => d.champ).join(",") + "|exp:" + jeux.filter(d => d.exp).map(d => d.champ).join(",");
+    + "|ref:" + jeux.filter(d => d.ref).map(d => d.champ).join(",") + "|exp:" + jeux.filter(d => d.exp).map(d => d.champ).join(",")
+    + "|brut:" + jeux.filter(d => d.brut).map(d => d.champ).join(",");
   const ancien = graphes[idCanvas];
   if (ancien && !animer && ancien.__signature === signature) {
     ancien.__courtes = courtes;
     ancien.__temps = serie.map(r => r.t);
     ancien.data.labels = longues;
     ancien.data.datasets.forEach((d, i) => {
-      d.data = jeux[i].data; d.pics = jeux[i].pics || null;
+      d.data = jeux[i].data; d.pics = jeux[i].pics || null; d.brut = jeux[i].brut;
       // options qui dépendent des données (ronds à part, segments des pics, lissage selon la densité)
       ["tension", "pointRadius", "pointBackgroundColor", "pointBorderColor", "segment", "marques"].forEach(k => { d[k] = jeux[i][k]; });
     });
@@ -5930,13 +5934,24 @@ function afficherTout() {
     });
     if (!Object.keys(exps).length) exps = null;
   }
+  // Mesures corrigées affichées : mesures brutes du capteur sur les mêmes cases, pour la colonne « Capteur brut » du cadre de lecture
+  let bruts = null;
+  if (correctionAppliquee()) {
+    const cases = regrouper(lus.map(l => ({ t: l.t, v: l.b || {}, pic: l.pic })), enMs(moyenne), masquerPics);
+    bruts = {};
+    CHAMPS_PIC.concat("co2").forEach(k => {
+      const valeurs = cases.map(c => (c.p && estNombre(c.p[k]) ? c.p[k] : null));
+      if (valeurs.some(v => v !== null) && valeurs.length === serie.length) bruts[k] = valeurs;
+    });
+    if (!Object.keys(bruts).length) bruts = null;
+  }
   [["graphe-air", ["pm1", "pm25", "pm10", "co2"]],
    ["graphe-meteo", ["temp", "hum"]]].forEach(([id, champs]) => {
     const canvas = document.getElementById(id);
     if (!canvas) return;                      // chapitre absent de la page (mis en commentaire)
     const bloc = canvas.closest(".bloc");
     bloc.hidden = false;                      // visible pendant le dessin, pour que Chart.js mesure la place
-    const n = dessiner(id, serie, champs, animer, id === "graphe-air" ? refs : null, id === "graphe-air" ? exps : null);
+    const n = dessiner(id, serie, champs, animer, id === "graphe-air" ? refs : null, id === "graphe-air" ? exps : null, id === "graphe-air" ? bruts : null);
     bloc.hidden = (n === 0);                  // pas de mesure : on cache la section
   });
 

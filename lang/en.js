@@ -201,6 +201,7 @@ window.I18N_DICT.en = {
   "graphe.pas_de_mesure": "no reading",
   "lg.capteur": "Sensor",
   "lg.corrige": "Corrected sensor",
+  "lg.brut": "Raw sensor",
   "lg.station": "Longchamp",
   "lg.exp": "Experimental model",
   "lg.exp_court": "Exp. model",

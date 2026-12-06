@@ -206,6 +206,7 @@ window.I18N_DICT.fr = {
   "graphe.pas_de_mesure": "pas de mesure",
   "lg.capteur": "Capteur",
   "lg.corrige": "Capteur corrigé",
+  "lg.brut": "Capteur brut",
   "lg.station": "Longchamp",
   "lg.exp": "Modèle expérimental",
   "lg.exp_court": "Modèle exp.",
