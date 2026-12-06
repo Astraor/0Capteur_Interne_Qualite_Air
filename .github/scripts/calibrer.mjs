@@ -142,7 +142,8 @@ async function calculer() {
 
   const [ref, points] = [await mesuresStation(cfg.station, debut, finRef), await mesuresCapteur(sourceCapteur(), carte, debut, finCapteur)];
   console.log(`Station ${cfg.station} : ${ref.length} valeurs ; capteur : ${points.length} mesures.`);
-  const { quarts, heures } = C.apparier(points, ref, periodes);
+  const { quarts, heures, episodes } = C.apparier(points, ref, periodes);
+  if (episodes) console.log(`Particules : ${episodes} quart(s) d'heure avec un épisode local (pic bien au-dessus de la médiane), écartés du calibrage.`);
   // capteur de CO2 figé (valeur constante alors que la station varie) : ces heures ne disent rien de l'air, on les écarte
   heures.co2 = C.ecarterCapteurFige(heures.co2, "co2");
   const mesures = {};

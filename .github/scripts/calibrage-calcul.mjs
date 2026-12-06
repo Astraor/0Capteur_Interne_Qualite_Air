@@ -581,6 +581,13 @@ export function partFines(classes) {
   return total > 0 ? (classes[0] + classes[1]) / total : NaN;
 }
 
+// Épisode local : une source toute proche du capteur (cuisson, aérosol, fumée, bougie…) fait monter les particules pendant
+// quelques minutes, ce que la station, à des centaines de mètres, ne voit pas. Ce sont de vraies mesures (courbe lisse,
+// capteur en état), mais elles n'apprennent rien sur l'écart capteur / station : un quart d'heure où le pic dépasse
+// EPISODE.facteur fois la médiane ET la médiane de EPISODE.ecartMin µg/m³ (sur au moins EPISODE.nMin mesures) est écarté du
+// calibrage, pour les trois tailles de particules. Elles restent affichées, sans changement, sur le site.
+export const EPISODE = { facteur: 4, ecartMin: 20, nMin: 8 };
+
 // pointsCapteur : [{ t (ms, heure réelle), pm1, pm25, pm10, co2, hum, temp, classes: [5] ou undefined, statut, uptime }]
 // ref : [{ t (début du quart d'heure, ms), champ, valeur }] ; periodes : [{ debut, fin }] (ms, fin = Infinity si ouverte)
 // Renvoie { quarts, heures } : heures[champ] = { x, y, h, jour, t }.
@@ -592,13 +599,13 @@ export function apparier(pointsCapteur, ref, periodes) {
     if (Number.isFinite(p.uptime) && p.uptime < UPTIME_MIN_S) continue;
     const q = Math.floor(p.t / QUART_MS) * QUART_MS;
     let c = cases.get(q);
-    if (!c) cases.set(q, c = { pm: { pm1: 0, pm25: 0, pm10: 0, n: 0, min: new Set() }, co2: { s: 0, n: 0, min: new Set() }, h: [], T: [], fines: [] });
+    if (!c) cases.set(q, c = { pm: { pm1: 0, pm25: 0, pm10: 0, n: 0, min: new Set(), v25: [] }, co2: { s: 0, n: 0, min: new Set() }, h: [], T: [], fines: [] });
     const minute = Math.floor(p.t / 60000);
     const pmOk = (p.statut === undefined || p.statut === 0)
       && CHAMPS_PM.every(k => Number.isFinite(p[k]) && p[k] >= 0 && p[k] < 1000);
     if (pmOk) {
       CHAMPS_PM.forEach(k => { c.pm[k] += p[k]; });
-      c.pm.n++; c.pm.min.add(minute);
+      c.pm.n++; c.pm.min.add(minute); c.pm.v25.push(p.pm25);
       if (Number.isFinite(p.hum) && p.hum >= 0 && p.hum <= 100) c.h.push(p.hum);
       if (Number.isFinite(p.temp) && p.temp > -40 && p.temp < 80) c.T.push(p.temp);
       const f = partFines(p.classes);
@@ -614,9 +621,13 @@ export function apparier(pointsCapteur, ref, periodes) {
   }
   // quarts d'heure appariés
   const quarts = [];
+  let episodes = 0;
   for (const [t, c] of cases) {
     const r = refs.get(t);
     if (!r) continue;
+    const v = c.pm.v25;
+    const local = v.length >= EPISODE.nMin && (() => { const m = mediane(v), mx = Math.max(...v); return mx > EPISODE.facteur * m && mx - m >= EPISODE.ecartMin; })();
+    if (local) { episodes++; c.pm.min.clear(); }   // plus assez de minutes valables : ce quart d'heure ne compte pas pour les particules
     const q = { t, x: {}, y: {}, h: c.h.length ? moyenne(c.h) : NaN, T: c.T.length ? moyenne(c.T) : NaN,
                 f: c.fines.length ? moyenne(c.fines) : NaN };
     if (c.pm.min.size >= MINUTES_MIN) CHAMPS_PM.forEach(k => { if (Number.isFinite(r[k])) { q.x[k] = c.pm[k] / c.pm.n; q.y[k] = r[k]; } });
@@ -657,7 +668,7 @@ export function apparier(pointsCapteur, ref, periodes) {
     const Ts = H.T.filter(Number.isFinite), Tm = Ts.length ? moyenne(Ts) : 20;
     H.T = H.T.map(v => (Number.isFinite(v) ? v : Tm));
   }
-  return { quarts, heures };
+  return { quarts, heures, episodes };
 }
 
 // ---------- capteur figé ----------
