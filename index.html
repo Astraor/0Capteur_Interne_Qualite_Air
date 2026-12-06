@@ -914,13 +914,6 @@
     #chapitre-air .zone-graphe { contain: layout style; }   /* la largeur qui change ne fait pas recalculer le reste de la page */
   }
 
-  /* 02 : comme le graphe de 03, le cadre des mesures s'élargit jusqu'au bord droit de la fenêtre quand le chapitre arrive
-     au centre de l'écran (--larg, de 0 à 1, posée par le script) ; la colonne du titre, à gauche, ne bouge pas. */
-  @media (min-width: 1000px) and (hover: hover) and (pointer: fine) {
-    /* width:auto (et non 100 %) : sinon la marge négative ne change rien à la largeur et le cadre reste figé */
-    #chapitre-mesures .bloc-corps { width: auto; justify-self: stretch; margin-right: calc(var(--larg, 0) * (var(--gouttiere) - var(--elar-d, 0px))); }
-  }
-
   @media (min-width: 900px) {
     main.conteneur { padding-left: 76px; }   /* laisse la place au rail */
     .chapitre:not(.large) { min-height: min(78svh, 850px); }
@@ -930,19 +923,15 @@
     .js .chapitre .bloc-tete h2, .js .chapitre .numero-chapitre .n { transition: color .5s ease; }
     .js .chapitre:not(.en-cours) .bloc-tete h2, .js .chapitre:not(.en-cours) .numero-chapitre .n { color: var(--doux); }
   }
-  /* 04 : seul le badge (numéro) suit la lecture, comme le bloc de gauche de 02 ; le titre et le texte ne bougent pas.
+  /* 04 : seul le bloc du numéro suit la lecture, comme celui de 02 : on voit toujours « 04 » et sa barre de progression.
      Les intitulés des lignes occupent déjà la colonne de gauche : une fois collé en haut (classe badge-colle, posée par le
-     script), le numéro se réduit et glisse dans la marge, à gauche du texte, pour ne jamais passer sur un intitulé.
-     Le script pose gutter-ok seulement si la marge est assez large (--gout = place disponible) ; sinon le numéro défile
-     simplement avec le chapitre. */
+     script), le bloc glisse dans la marge, à gauche du texte, pour ne jamais passer sur un intitulé. Le script pose
+     gutter-ok seulement si la marge est assez large (--gout = place disponible) ; sinon le bloc défile avec le chapitre. */
   @media (min-width: 900px) {
     #aller-plus-loin { display: flex; flex-direction: column; gap: 20px; }
-    #aller-plus-loin.gutter-ok > .numero-chapitre { position: sticky; top: 96px; z-index: 30; align-self: flex-start; transition: margin-left .35s ease, opacity .9s var(--courbe), transform .9s var(--courbe); }
-    #aller-plus-loin .numero-chapitre .n { transition: scale .35s ease; }
+    #aller-plus-loin > .numero-chapitre { align-self: flex-start; }   /* largeur du contenu (mesurée par le script) */
+    #aller-plus-loin.gutter-ok > .numero-chapitre { position: sticky; top: 96px; z-index: 30; transition: margin-left .35s ease, opacity .9s var(--courbe), transform .9s var(--courbe); }
     #aller-plus-loin.badge-colle > .numero-chapitre { pointer-events: none; margin-left: calc(-1 * var(--gout, 0px)); }
-    #aller-plus-loin.badge-colle .numero-chapitre .n { scale: .5; }
-    #aller-plus-loin .numero-chapitre .total, #aller-plus-loin .numero-chapitre .accroche, #aller-plus-loin .numero-chapitre::after { transition: opacity .25s ease; }
-    #aller-plus-loin.badge-colle .numero-chapitre .total, #aller-plus-loin.badge-colle .numero-chapitre .accroche, #aller-plus-loin.badge-colle .numero-chapitre::after { opacity: 0; }
   }
   @media (max-width: 899px) {
     .sommaire-story {
@@ -1004,16 +993,6 @@
   .rangee { display: grid; grid-template-columns: minmax(170px, 250px) 1fr; gap: 14px clamp(20px, 4vw, 56px); align-items: center; padding: 24px 0; border-top: 1px solid var(--filet); }
   .rangee:first-child { border-top: 0; padding-top: 4px; }
   .rangee-tete, .stat-tete { display: grid; justify-items: start; gap: 3px; }
-  /* Colonne « capteur brut » (visible quand une correction est affichée) : à côté du grand chiffre corrigé, dans la place libre */
-  .colonne-brut { display: grid; justify-items: start; align-self: start; gap: 3px; }
-  .colonne-brut[hidden], .col-nom[hidden] { display: none; }
-  .col-nom { display: inline-flex; align-items: center; gap: 7px; font-size: .72rem; font-weight: 600; font-stretch: 105%; color: var(--doux); }
-  .col-nom::before { content: ""; flex: none; box-sizing: border-box; }
-  .col-nom.brut::before { width: 3px; height: 12px; background: var(--encre); border-radius: 1px; }
-  .col-nom.cor::before { width: 9px; height: 9px; transform: rotate(45deg); background: var(--cobalt); margin-right: 2px; }
-  .chiffre.brut { font-size: clamp(2.2rem, 4.6vw, 3.4rem); color: var(--doux); }
-  @media (max-width: 640px) { .colonne-brut, .col-nom.cor { display: none; } }   /* téléphone : la légende sous le chiffre donne déjà le brut */
-  @media (min-width: 641px) { .rangee.a-brut { grid-template-columns: minmax(170px, 250px) minmax(110px, 190px) 1fr; } }
   .mesure-nom { font-size: .76rem; font-weight: 700; font-stretch: 118%; text-transform: uppercase; letter-spacing: .06em; }
   .mesure-detail { font-size: .8rem; color: var(--doux); }
   .chiffre {
@@ -2232,9 +2211,9 @@
 <!-- Traductions : un fichier par langue, puis le moteur. L'ordre compte (voir js/i18n.js).
      ?v=… : à changer à chaque modification de ces fichiers, sinon le navigateur peut garder l'ancienne version en cache
      (la page affichait alors les noms des clés, « pied.devise »…). -->
-<script src="lang/fr.js?v=20261206a"></script>
-<script src="lang/en.js?v=20261206a"></script>
-<script src="lang/ja.js?v=20261206a"></script>
+<script src="lang/fr.js?v=20261205b"></script>
+<script src="lang/en.js?v=20261205b"></script>
+<script src="lang/ja.js?v=20261205b"></script>
 <script src="js/i18n.js?v=20261124b"></script>
 <!-- Logo LED de la carte : onglet animé, écran d'entrée, introduction, chargement, pied de page (initLogosLed) -->
 <script src="js/logo-led.js?v=20261129a"></script>
@@ -5420,9 +5399,8 @@ function ecrireLegendeJauge(carte, info, base, corrigee, va, ref) {
   if (va) {
     boite.append(ligne("brut", "carte.v_brut", base), ligne("cor", "carte.v_corrige", corrigee));
     if (estNombre(va.exp)) boite.append(ligne("exp", "carte.v_exp", va.exp, info.couleur));
-  } else {
-    // pas de correction à comparer : la mesure brute du capteur est tout de même affichée (« Capteur » si la station l'accompagne)
-    boite.append(ligne("brut", ref ? "carte.v_capteur" : "carte.v_brut", corrigee));
+  } else if (ref) {
+    boite.append(ligne("brut", "carte.v_capteur", corrigee));
   }
   if (ref) {
     const l = ligne("ref", "carte.v_ref", ref.v);
@@ -5445,10 +5423,7 @@ function creerCarte(champ) {
     carte.badgeEl = el("span", "badge");
     carte.incertEl = INCERTITUDES[champ] ? el("span", "incert") : null;
     const tete = el("div", "rangee-tete");
-    // calibrage actif : deux colonnes de chiffres, « capteur corrigé » (grand chiffre) et « capteur brut » (colonne en plus)
-    carte.colCorEl = el("span", "col-nom cor", trad("carte.col_corrige"));
-    carte.colCorEl.hidden = true;
-    tete.append(nom, carte.colCorEl, chiffre);
+    tete.append(nom, chiffre);
     if (carte.incertEl) tete.append(carte.incertEl);
     tete.append(carte.badgeEl, carte.detailEl);
     carte.variantesEl = el("span", "reperes-legende");
@@ -5469,17 +5444,8 @@ function creerCarte(champ) {
     refLigne.append(carte.pinRef.racine);
     const boite = el("div", "jauge-boite");
     boite.append(refLigne, jauge.echelle);
-    carte.brutEl = el("div", "colonne-brut");
-    carte.brutEl.hidden = true;
-    const espace = el("span", "mesure-nom", "\u00a0");   // même ligne que le nom de la mesure : les deux chiffres restent alignés
-    espace.setAttribute("aria-hidden", "true");
-    carte.colBrutEl = el("span", "col-nom brut", trad("carte.col_brut"));
-    carte.brutNombreEl = el("span", "", nb(0, info.decimales));
-    const chiffreBrut = el("span", "chiffre brut");
-    chiffreBrut.append(carte.brutNombreEl, el("small", "", info.unite));
-    carte.brutEl.append(espace, carte.colBrutEl, chiffreBrut);
     carte.racine = el("div", "rangee");
-    carte.racine.append(tete, carte.brutEl, boite);
+    carte.racine.append(tete, boite);
   } else {
     carte.racine = el("div", "stat-tete");
     carte.racine.append(nom, chiffre, carte.detailEl);
@@ -5502,13 +5468,6 @@ function majCarte(carte, s, perime, va) {
     carte.badgeEl.style.background = niv.fond;
     carte.badgeEl.style.color = niv.couleur;
     const base = va ? va.brut.valeur : d.valeur;
-    // colonne « capteur brut » : seulement quand une correction est affichée (sinon le grand chiffre est déjà le brut)
-    carte.brutEl.hidden = !va;
-    carte.colCorEl.hidden = !va;
-    carte.racine.classList.toggle("a-brut", !!va);
-    carte.colCorEl.textContent = trad("carte.col_corrige");
-    carte.colBrutEl.textContent = trad("carte.col_brut");
-    if (va) carte.brutNombreEl.textContent = nb(base, info.decimales);
     const sj = va ? { min: va.brut.min, max: va.brut.max } : s;
     carte.repereEl.style.setProperty("--pos", positionJauge(carte.champ, base) + "%");
     const pMin = positionJauge(carte.champ, sj.min), pMax = positionJauge(carte.champ, sj.max);
@@ -7450,7 +7409,7 @@ function initStoryScrolling() {
       // place disponible dans la marge, à gauche du texte (le rail du sommaire occupe les ~110 premiers pixels)
       const titre = f.titreEl || (f.titreEl = f.el.querySelector("h2"));
       const gout = titre ? Math.max(0, Math.round(titre.getBoundingClientRect().left - 120)) : 0;
-      const ok = gout >= 40;
+      const ok = gout >= f.numero.offsetWidth + 24;   // le bloc du numéro doit tenir dans la marge
       if (ok !== f.gutterOk) { f.gutterOk = ok; f.el.classList.toggle("gutter-ok", ok); }
       if (ok && gout !== f.gout) { f.gout = gout; f.el.style.setProperty("--gout", gout + "px"); }
       const colle = ok && f.numero.getBoundingClientRect().top <= 97;   // badge collé en haut (sticky)
@@ -8975,42 +8934,6 @@ function initChiffresReel() {
 // change jamais (la page ne saute pas). Redessiner Chart.js à chaque image serait lourd (texte, courbes, aperçu) : pendant
 // le mouvement, son dessin est donc simplement étiré (transformation GPU) et le redessin net n'a lieu qu'une fois, quand
 // la largeur ne bouge plus (60 ms). Les mouvements d'aller-retour sont absorbés : on ne fait que suivre une valeur.
-// Cadre des mesures (02) : s'élargit vers la droite quand le chapitre arrive au centre de l'écran, comme le graphe (03).
-function initMesuresLarge() {
-  const section = document.getElementById("chapitre-mesures");
-  const main = document.querySelector("main");
-  const pc = window.matchMedia ? window.matchMedia("(min-width: 1000px) and (hover: hover) and (pointer: fine)") : null;
-  if (!section || !main || !pc) return;
-  const sobre = () => document.documentElement.classList.contains("mouvement-reduit");
-  let p = 0, appliquee = -1, raf = 0, dernierT = 0;
-  const regler = () => {   // distance du bord droit du contenu au bord de la fenêtre
-    const cs = getComputedStyle(main), r = main.getBoundingClientRect();
-    section.style.setProperty("--elar-d", Math.max(0, document.documentElement.clientWidth - (r.right - parseFloat(cs.paddingRight))) + "px");
-  };
-  const voulue = () => {   // 1 quand le centre du chapitre est à moins de 0,35 écran du centre de l'écran, 0 au-delà de 0,75
-    if (!pc.matches || section.hidden) return 0;
-    const r = section.getBoundingClientRect(), vh = window.innerHeight || 1;
-    const d = Math.abs(r.top + r.height / 2 - vh / 2) / vh;
-    const x = Math.min(1, Math.max(0, (0.75 - d) / 0.4));
-    return x * x * (3 - 2 * x);
-  };
-  function image(t) {
-    raf = 0;
-    const v = voulue(), dt = Math.min(64, t - (dernierT || t - 16));
-    dernierT = t;
-    p = sobre() ? Math.round(v) : p + (v - p) * (1 - Math.exp(-dt / 130));
-    if (Math.abs(v - p) < 0.01) p = v;
-    if (Math.abs(p - appliquee) > 0.0004 || (p === v && p !== appliquee)) { appliquee = p; section.style.setProperty("--larg", p.toFixed(4)); }
-    if (p !== v) raf = requestAnimationFrame(image); else dernierT = 0;
-  }
-  const lancer = () => { if (!raf) raf = requestAnimationFrame(image); };
-  regler();
-  window.addEventListener("scroll", lancer, { passive: true });
-  window.addEventListener("resize", () => { regler(); lancer(); });
-  if (pc.addEventListener) pc.addEventListener("change", lancer); else if (pc.addListener) pc.addListener(lancer);
-  lancer();
-}
-
 function initGrapheLarge() {
   const section = document.getElementById("chapitre-air");
   const pc = window.matchMedia ? window.matchMedia("(min-width: 1000px) and (hover: hover) and (pointer: fine)") : null;
@@ -9365,7 +9288,6 @@ function demarrer() {
   securise(initIntroVue);
   securise(initMarquePage);
   securise(initGrapheLarge);
-  securise(initMesuresLarge);
   securise(initBarreMobile);
   securise(initVersion);
   securise(initRecap);
