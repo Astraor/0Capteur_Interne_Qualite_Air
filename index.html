@@ -893,7 +893,7 @@
   .bloc.large.chapitre { min-height: auto; padding-top: clamp(44px, 8vw, 100px); }
 
   /* Ordinateur : chapitre du graphe (03). La mise en page est la même de bout en bout (titre au-dessus, graphe dessous) : rien
-     ne change de hauteur, donc la page ne saute pas. En arrivant sur le chapitre, le CORPS (graphe, outils) s'élargit
+     ne change de hauteur, donc la page ne saute pas. En arrivant sur le chapitre, le GRAPHE s'élargit
      jusqu'aux bords de la fenêtre, par une simple transition des marges ; il se resserre quand on s'en éloigne.
      --elar-g / --elar-d (posées par le script) : distance de la section aux bords de la fenêtre.
      Sur téléphone et tablette, le graphe a déjà presque toute la largeur : rien ne change. */
@@ -905,7 +905,9 @@
     #chapitre-air .bloc-tete .note { max-width: 70ch; }
     #chapitre-air .zone-graphe { height: clamp(300px, 46vh, 560px); }
     /* --p (0 à 1) suit le défilement : le script la met à jour à chaque image, la largeur grandit avec la page qu'on fait défiler */
-    #chapitre-air .bloc-corps { width: auto; margin-left: calc(var(--p, 0) * (96px - var(--elar-g, 96px))); margin-right: calc(var(--p, 0) * (var(--gouttiere) - var(--elar-d, 0px))); }
+    /* Seul le graphe s'élargit : les textes (interrupteurs, lignes sous le graphe, zoom) gardent leur largeur et ne se
+       réécrivent plus à chaque image du défilement. */
+    #chapitre-air .zone-graphe { margin-left: calc(var(--p, 0) * (96px - var(--elar-g, 96px))); margin-right: calc(var(--p, 0) * (var(--gouttiere) - var(--elar-d, 0px))); }
     /* Pendant que la largeur change, le graphe n'est pas redessiné à chaque image : son dessin est étiré (GPU), puis redessiné net d'un coup à l'arrêt */
     #chapitre-air #graphe-air { transform-origin: 0 0; }
     #chapitre-air.largeur-gele #graphe-air { will-change: transform; }
