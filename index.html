@@ -1274,18 +1274,18 @@
   .ech-manuel input { width: 6.5em; min-height: 32px; padding: 0 8px; border: 2px solid var(--encre); border-radius: 3px; background: var(--fond); color: var(--encre); font: 500 .85rem/1 var(--mono); }
   .ech-manuel input[aria-invalid="true"] { border-color: #c0392b; }
   .aide-zoom { margin: 8px 0 0; font: 500 .72rem/1.4 var(--mono); color: var(--doux); }
-  /* zoom à la molette : actif après un clic sur le graphe (voir initZoomGraphe) */
-  .zone-graphe .molette-etat { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 3; max-width: calc(100% - 24px); display: inline-flex; align-items: center; gap: 7px; padding: 4px 12px 4px 10px; border-radius: 99px; background: rgba(28, 32, 30, .72); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); color: #fff; font: 600 .72rem/1.3 var(--mono); letter-spacing: .01em; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .2s; }
-  .zone-graphe .molette-etat::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: #8fb0ff; animation: pouls-invite 1.8s ease-out infinite; }
-  @keyframes pouls-invite { 0% { box-shadow: 0 0 0 0 rgba(143, 176, 255, .7); } 70%, 100% { box-shadow: 0 0 0 7px rgba(143, 176, 255, 0); } }
-  html.mouvement-reduit .zone-graphe .molette-etat::before { animation: none; }
-  .zone-graphe.molette-active .molette-etat, .zone-graphe.molette-invite .molette-etat { opacity: .95; }
-  /* graphe actif : petite étiquette bleue en haut à gauche, hors de la courbe */
-  .zone-graphe.molette-active .molette-etat { top: 6px; left: 56px; transform: none; max-width: calc(100% - 72px); background: var(--cobalt); -webkit-backdrop-filter: none; backdrop-filter: none; font-size: .7rem; padding: 3px 10px; white-space: normal; }
-  .zone-graphe.molette-active .molette-etat::before { display: none; }
+  /* zoom à la molette : actif après un clic sur le graphe (voir initZoomGraphe).
+     L'indication est HORS du graphe, sur une ligne à part juste dessous : elle ne cache plus aucune courbe. */
+  .molette-etat { display: flex; align-items: center; gap: 7px; width: fit-content; max-width: 100%; min-height: 26px; margin: 6px 0 0; font: 600 .72rem/1.3 var(--mono); letter-spacing: .01em; color: var(--doux); pointer-events: none; transition: color .2s, background .2s; }
+  .molette-etat:empty { display: none; }
+  .molette-etat::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--cobalt); animation: pouls-invite 1.8s ease-out infinite; }
+  @keyframes pouls-invite { 0% { box-shadow: 0 0 0 0 rgba(35, 71, 168, .45); } 70%, 100% { box-shadow: 0 0 0 7px rgba(35, 71, 168, 0); } }
+  html.mouvement-reduit .molette-etat::before { animation: none; }
+  .molette-etat.actif { padding: 3px 10px; border-radius: 99px; background: var(--cobalt); color: #fff; font-size: .7rem; }
+  .molette-etat.actif::before { display: none; }
   .zone-graphe.molette-survol { outline: 2px solid var(--cobalt); outline-offset: -2px; }
   .zone-graphe.molette-active { outline: 2px dashed var(--cobalt); outline-offset: -2px; }
-  html.mouvement-reduit .zone-graphe .molette-etat { transition: none; }
+  html.mouvement-reduit .molette-etat { transition: none; }
   @media print { .graphe-nav { display: none !important; } }
 
   /* ---------- Tableaux ---------- */
@@ -4259,9 +4259,9 @@ function initZoomGraphe(id) {
   // l'indique en haut à droite : « Cliquez pour activer » au survol, puis « Graphe actif » une fois dedans. Le pincement du
   // pavé tactile (qui arrive avec Ctrl) et Ctrl + molette zooment toujours ; sur écran tactile, rien de tout cela.
   const zone = canvas.parentElement;
-  const etiquette = el("span", "molette-etat");
+  const etiquette = el("p", "molette-etat");
   etiquette.setAttribute("aria-hidden", "true");
-  zone.append(etiquette);
+  zone.after(etiquette);   // sous le graphe, jamais dessus
   let molette = false;
   // « Cliquez pour activer » est affiché tout le temps tant que le graphe n'est pas actif (même souris ailleurs), sauf sur
   // écran tactile ; le cadre bleu, lui, n'apparaît qu'au survol.
@@ -4271,6 +4271,7 @@ function initZoomGraphe(id) {
     zone.classList.toggle("molette-active", molette);
     zone.classList.toggle("molette-invite", !molette && souris);
     zone.classList.toggle("molette-survol", !molette && survol);
+    etiquette.classList.toggle("actif", molette);
     etiquette.textContent = molette ? trad("graphe.molette_actif") : souris ? trad("graphe.molette_astuce") : "";
   };
   canvas.addEventListener("pointerenter", e => { if (e.pointerType === "mouse") { survol = true; afficherEtat(); } });
