@@ -7339,7 +7339,8 @@ function initStoryScrolling() {
       pose(scene.bas, "translate", "0 " + (p * -120).toFixed(1) + "px");
     }
     if (scene.titre) {
-      pose(scene.titre, "scale", (1 + p * 0.5).toFixed(4));
+      // le titre ne change plus de taille (un texte qui grandit est redessiné à chaque image et paraît trembler) : il monte et s'efface
+      pose(scene.titre, "translate", "0 " + (p * -60).toFixed(1) + "px");
       pose(scene.titre, "opacity", borne((0.95 - p) * 2.2).toFixed(3));
       pose(scene.titre, "filter", (flou && p > 0.45) ? "blur(" + ((p - 0.45) * 18).toFixed(1) + "px)" : "");
     }
@@ -7363,7 +7364,6 @@ function initStoryScrolling() {
     }
     if (e.marque) {
       pose(e.marque, "opacity", (1 - sortie).toFixed(3));
-      pose(e.marque, "scale", (1 - sortie * 0.16).toFixed(4));
       pose(e.marque, "translate", "0 " + (-sortie * 70).toFixed(1) + "px");
       pose(e.marque, "filter", (flou && sortie > 0 && sortie < 1) ? "blur(" + (sortie * 8).toFixed(1) + "px)" : "");
       const vis = sortie >= 1 ? "hidden" : "";
@@ -7393,10 +7393,10 @@ function initStoryScrolling() {
   function ecrireChapitre(f, p, e) {
     if (f.numero && ecrit()) f.numero.style.setProperty("--p", p);
     const anime = e < 1;
-    if (f.n) pose(f.n, "scale", anime ? (1 + (1 - e) * 0.9).toFixed(3) : "");
+    // le texte garde sa taille : il glisse seulement (aucun agrandissement ni rétrécissement)
+    if (f.n) pose(f.n, "translate", anime ? "0 " + ((1 - e) * 24).toFixed(1) + "px" : "");
     if (f.corps) {
       pose(f.corps, "translate", anime ? "0 " + ((1 - e) * 70).toFixed(1) + "px" : "");
-      pose(f.corps, "scale", anime ? (0.93 + e * 0.07).toFixed(4) : "");
       if (ecrit() && f.anime !== anime) { f.anime = anime; f.corps.style.willChange = anime ? "transform" : ""; }
     }
   }
@@ -9008,37 +9008,34 @@ function initGrapheLarge() {
   lancer();
 }
 
+// Marque-page par chapitre : on retient le numéro du chapitre en cours (01, 02…), pas la position exacte dans la page.
+// À la visite suivante, la page revient au début de ce chapitre, comme un clic sur son repère du sommaire. Comme les
+// mesures arrivent après l'affichage (les chapitres apparaissent et la page s'allonge), le retour est refait tant que la
+// page bouge, puis s'arrête dès que la personne agit (molette, toucher, clavier, clic) ou après quelques secondes.
 function initMarquePage() {
-  const CLE = "position-page", VALIDITE_MS = 30 * 86400000;
-  const SECTIONS = ["ouverture", "manifeste", "atouts", "piste", "chapitre-mesures", "chapitre-air", "thum", "aller-plus-loin"];
+  const CLE = "chapitre-page", VALIDITE_MS = 30 * 86400000;
+  const ORDRE = ["hero", "chapitre-mesures", "chapitre-air", "thum", "aller-plus-loin"];   // 00 (introduction) n'est pas mémorisé
   try { if ("scrollRestoration" in history) history.scrollRestoration = "manual"; } catch (e) { /* tant pis */ }
-  const visible = el => el && el.offsetHeight > 0;
-  let enAttente = false;   // retour à la position mémorisée en cours : on ne réécrit pas la mémoire
+  try { localStorage.removeItem("position-page"); } catch (e) { /* ancien marque-page (position exacte) abandonné */ }
+  const visible = el => !!el && !el.hidden && el.offsetHeight > 0;
+  let enAttente = false;   // retour en cours : on ne réécrit pas la mémoire
   const noter = () => {
     if (enAttente) return;
     try {
-      const y = window.scrollY;
-      if (y < 80) { localStorage.removeItem(CLE); return; }
-      let ancre = null, decalage = 0;
-      SECTIONS.forEach(id => {
-        const el = document.getElementById(id);
-        if (!visible(el)) return;
-        const haut = el.getBoundingClientRect().top;
-        if (haut <= 1) { ancre = id; decalage = Math.round(-haut); }
-      });
-      if (ancre) localStorage.setItem(CLE, JSON.stringify({ ancre, decalage, y: Math.round(y), t: Date.now() }));
+      const id = sommaire.actif;
+      if (!ORDRE.includes(id) || window.scrollY < 80) localStorage.removeItem(CLE);
+      else localStorage.setItem(CLE, JSON.stringify({ id, t: Date.now() }));
     } catch (e) { /* stockage bloqué : pas de marque-page */ }
   };
-  let derniere = -1;
-  setInterval(() => { if (document.hidden || window.scrollY === derniere) return; derniere = window.scrollY; noter(); }, 2000);
+  let minuteurNote = 0;
+  window.addEventListener("scroll", () => { clearTimeout(minuteurNote); minuteurNote = setTimeout(noter, 500); }, { passive: true });
   window.addEventListener("pagehide", noter);
   document.addEventListener("visibilitychange", () => { if (document.hidden) noter(); });
 
-  // Retour à la position mémorisée
   if (location.hash) return;
   let m = null;
   try { m = JSON.parse(localStorage.getItem(CLE)); } catch (e) { /* illisible */ }
-  if (!m || !m.ancre || Date.now() - m.t > VALIDITE_MS) return;
+  if (!m || !ORDRE.includes(m.id) || Date.now() - m.t > VALIDITE_MS) return;
   enAttente = true;
   const racine = document.documentElement;
   const arreter = e => {
@@ -9053,31 +9050,34 @@ function initMarquePage() {
     fin = true; enAttente = false;
     clearTimeout(minuterie);
     evenements.forEach(e => window.removeEventListener(e, arreter, true));
+    noter();
   };
   evenements.forEach(e => window.addEventListener(e, arreter, { capture: true, passive: true }));
   const debut = Date.now();
   let finVoile = 0;   // instant où l'écran de chargement est parti
-  // première section affichée à partir de celle mémorisée (l'introduction est masquée aux visites suivantes)
-  const cibleSection = () => {
-    const i = SECTIONS.indexOf(m.ancre);
-    for (let k = Math.max(0, i); k < SECTIONS.length; k++) {
-      const el = document.getElementById(SECTIONS[k]);
-      if (visible(el)) return { el, decalage: SECTIONS[k] === m.ancre ? m.decalage : 0 };
-    }
-    return null;
+  // haut du chapitre : l'accueil est épinglé dans sa piste, on vise le haut de la piste (comme le repère 01)
+  const hautDe = id => {
+    const el = document.getElementById(id === "hero" ? "piste" : id);
+    return visible(el) ? Math.round(el.getBoundingClientRect().top + window.scrollY) : null;
+  };
+  const cible = tard => {
+    let h = hautDe(m.id);
+    if (h !== null || !tard) return h;
+    // chapitre toujours absent après l'attente (pas de données) : premier chapitre affiché qui suit
+    for (let k = ORDRE.indexOf(m.id) + 1; k < ORDRE.length && h === null; k++) h = hautDe(ORDRE[k]);
+    return h;
   };
   const essayer = () => {
     if (fin) return;
     const maintenant = Date.now();
     if (!racine.classList.contains("charge-led") && !finVoile) finVoile = maintenant;
     if (maintenant - debut > 20000 || (finVoile && maintenant - finVoile > 8000)) { fini(); return; }
-    const c = cibleSection();
-    if (c) {
-      const cible = Math.round(c.el.getBoundingClientRect().top + window.scrollY + c.decalage);
+    const haut = cible(finVoile && maintenant - finVoile > 5000);
+    if (haut !== null) {
       const maxi = document.documentElement.scrollHeight - window.innerHeight;
-      // page pas encore assez haute : on attend qu'elle grandisse (les mesures arrivent), sans se coller au bas
-      if (maxi >= cible - 2 && Math.abs(window.scrollY - cible) > 2) {
-        try { window.scrollTo({ top: cible, behavior: "instant" }); } catch (e) { window.scrollTo(0, cible); }
+      // page pas encore assez haute : on attend qu'elle grandisse (les mesures arrivent)
+      if (maxi >= haut - 2 && Math.abs(window.scrollY - haut) > 2) {
+        try { window.scrollTo({ top: haut, behavior: "instant" }); } catch (e) { window.scrollTo(0, haut); }
       }
     }
     minuterie = setTimeout(essayer, 150);
