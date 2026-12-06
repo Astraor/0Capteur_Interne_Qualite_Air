@@ -923,6 +923,17 @@
     .js .chapitre .bloc-tete h2, .js .chapitre .numero-chapitre .n { transition: color .5s ease; }
     .js .chapitre:not(.en-cours) .bloc-tete h2, .js .chapitre:not(.en-cours) .numero-chapitre .n { color: var(--doux); }
   }
+  /* 04 : seul le badge (numéro) suit la lecture, comme le bloc de gauche de 02 ; le titre et le texte ne bougent pas.
+     Une fois collé en haut (classe badge-colle, posée par le script), le numéro se réduit et seul lui reste visible. */
+  @media (min-width: 900px) {
+    #aller-plus-loin { display: flex; flex-direction: column; gap: 20px; }
+    #aller-plus-loin > .numero-chapitre { position: sticky; top: 96px; z-index: 30; align-self: flex-start; }
+    #aller-plus-loin .numero-chapitre .n { transition: scale .35s ease, background-color .2s ease; }
+    #aller-plus-loin.badge-colle > .numero-chapitre { pointer-events: none; }
+    #aller-plus-loin.badge-colle .numero-chapitre .n { scale: .5; background: var(--fond); padding: 2px 10px 0 0; }
+    #aller-plus-loin .numero-chapitre .total, #aller-plus-loin .numero-chapitre .accroche, #aller-plus-loin .numero-chapitre::after { transition: opacity .25s ease; }
+    #aller-plus-loin.badge-colle .numero-chapitre .total, #aller-plus-loin.badge-colle .numero-chapitre .accroche, #aller-plus-loin.badge-colle .numero-chapitre::after { opacity: 0; }
+  }
   @media (max-width: 899px) {
     .sommaire-story {
       left: 10px; right: 10px; top: auto; bottom: calc(10px + env(safe-area-inset-bottom, 0px));
@@ -7395,6 +7406,10 @@ function initStoryScrolling() {
   function ecrireChapitre(f, p, e) {
     if (f.numero && ecrit()) f.numero.style.setProperty("--p", p);
     const anime = e < 1;
+    if (f.el.id === "aller-plus-loin" && f.numero && ecrit()) {
+      const colle = f.numero.getBoundingClientRect().top <= 97;   // badge collé en haut (sticky)
+      if (colle !== f.colle) { f.colle = colle; f.el.classList.toggle("badge-colle", colle); }
+    }
     // le grand numéro (02, 03, 04…) arrive gros puis rétrécit jusqu'à sa taille normale ; le texte, lui, garde sa taille
     if (f.n) pose(f.n, "scale", anime ? (1 + (1 - e) * 0.9).toFixed(3) : "");
     if (f.corps) {
