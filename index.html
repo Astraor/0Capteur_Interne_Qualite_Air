@@ -9094,9 +9094,19 @@ function initMarquePage() {
   window.addEventListener("pagehide", noter);
   document.addEventListener("visibilitychange", () => { if (document.hidden) noter(); });
 
-  if (location.hash) return;
+  // Les liens du sommaire laissent « #chapitre-… » dans l'adresse : sans nettoyage, le rechargement croirait à un lien
+  // partagé et ignorerait le marque-page. On retire donc ces ancres (celles de nos chapitres uniquement).
+  const chapitreDeAncre = h => (h === "piste" ? "hero" : ORDRE.includes(h) ? h : null);
+  const nettoyer = () => {
+    if (!chapitreDeAncre(location.hash.slice(1))) return;
+    try { history.replaceState(history.state, "", location.pathname + location.search); } catch (e) { /* tant pis */ }
+  };
+  window.addEventListener("hashchange", nettoyer);
+  const ancre = chapitreDeAncre(location.hash.slice(1));
+  if (location.hash && !ancre) return;   // autre ancre (#recap…) : lien précis, on le respecte
   let m = null;
   try { m = JSON.parse(localStorage.getItem(CLE)); } catch (e) { /* illisible */ }
+  if (ancre) { m = { id: ancre, t: Date.now() }; nettoyer(); }   // lien vers un chapitre : on l'y ramène, adresse propre
   if (!m || !ORDRE.includes(m.id) || Date.now() - m.t > VALIDITE_MS) return;
   enAttente = true;
   const racine = document.documentElement;
