@@ -273,6 +273,8 @@ window.I18N_DICT.en = {
   "carte.v_aria": "Raw reading {brut}, corrected {cor}{exp} {unite}.",
   "carte.v_aria_exp": ", experimental model {v}",
   "carte.v_capteur": "Sensor",
+  "carte.col_corrige": "Corrected sensor",
+  "carte.col_brut": "Raw sensor",
   "carte.v_ref": "Longchamp",
   "carte.ref_heure": "at {heure}",
   "carte.ecart_titre": "Difference from the Longchamp station: {ref} {unite}, latest value {heure}.",

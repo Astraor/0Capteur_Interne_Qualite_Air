@@ -278,6 +278,8 @@ window.I18N_DICT.fr = {
   "carte.v_aria": "Mesure brute {brut}, corrigée {cor}{exp} {unite}.",
   "carte.v_aria_exp": ", modèle expérimental {v}",
   "carte.v_capteur": "Capteur",
+  "carte.col_corrige": "Capteur corrigé",
+  "carte.col_brut": "Capteur brut",
   "carte.v_ref": "Longchamp",
   "carte.ref_heure": "à {heure}",
   "carte.ecart_titre": "Écart par rapport à la station Longchamp : {ref} {unite}, dernière valeur {heure}.",

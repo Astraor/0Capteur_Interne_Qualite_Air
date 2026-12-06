@@ -271,6 +271,8 @@ window.I18N_DICT.ja = {
   "carte.v_aria": "生の値 {brut}、補正後 {cor}{exp} {unite}。",
   "carte.v_aria_exp": "、試験モデル {v}",
   "carte.v_capteur": "センサー",
+  "carte.col_corrige": "補正後センサー",
+  "carte.col_brut": "センサー生値",
   "carte.v_ref": "ロンシャン",
   "carte.ref_heure": "{heure}",
   "carte.ecart_titre": "ロンシャン観測局との差：{ref} {unite}、最新値 {heure}。",
