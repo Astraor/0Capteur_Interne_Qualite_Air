@@ -892,18 +892,22 @@
   .chapitre .zone-graphe { height: clamp(260px, 42vh, 430px); }
   .bloc.large.chapitre { min-height: auto; padding-top: clamp(44px, 8vw, 100px); }
 
-  /* Ordinateur : en arrivant sur le chapitre du graphe (03), il passe sur toute la largeur de la page. Le titre se place au-dessus,
-     le graphe est un peu plus haut. Sur téléphone et tablette, le graphe a déjà presque toute la largeur : rien ne change.
-     --elar-g / --elar-d (posées par le script) : distance de la section aux bords de la fenêtre. */
+  /* Ordinateur : chapitre du graphe (03). La mise en page est la même de bout en bout (titre au-dessus, graphe dessous) : rien
+     ne change de hauteur, donc la page ne saute pas. En arrivant sur le chapitre, le CORPS (graphe, outils) s'élargit
+     jusqu'aux bords de la fenêtre, par une simple transition des marges ; il se resserre quand on s'en éloigne.
+     --elar-g / --elar-d (posées par le script) : distance de la section aux bords de la fenêtre.
+     Sur téléphone et tablette, le graphe a déjà presque toute la largeur : rien ne change. */
   @media (min-width: 1000px) and (hover: hover) and (pointer: fine) {
-    .chapitre.elargi:not(.large) { grid-template-columns: 1fr; margin-left: calc(-1 * var(--elar-g, 0px)); margin-right: calc(-1 * var(--elar-d, 0px)); padding-left: 96px; padding-right: var(--gouttiere); }
-    .chapitre.elargi:not(.large) .bloc-tete { position: static; display: grid; grid-template-columns: minmax(220px, 300px) 1fr; column-gap: clamp(24px, 4vw, 56px); align-items: start; }
-    .chapitre.elargi:not(.large) .bloc-tete .numero-chapitre { grid-row: 1 / span 2; }
-    .chapitre.elargi:not(.large) .bloc-tete h2, .chapitre.elargi:not(.large) .bloc-tete .note { grid-column: 2; }
-    .chapitre.elargi:not(.large) .bloc-tete .note { max-width: 70ch; }
-    .chapitre.elargi .zone-graphe { height: clamp(300px, 46vh, 560px); }
+    #chapitre-air { grid-template-columns: 1fr; }
+    #chapitre-air .bloc-tete { position: static; display: grid; grid-template-columns: minmax(220px, 300px) 1fr; column-gap: clamp(24px, 4vw, 56px); align-items: start; }
+    #chapitre-air .bloc-tete .numero-chapitre { grid-row: 1 / span 2; }
+    #chapitre-air .bloc-tete h2, #chapitre-air .bloc-tete .note { grid-column: 2; }
+    #chapitre-air .bloc-tete .note { max-width: 70ch; }
+    #chapitre-air .zone-graphe { height: clamp(300px, 46vh, 560px); }
+    #chapitre-air .bloc-corps { width: auto; margin-left: 0; margin-right: 0; transition: margin .8s cubic-bezier(.22, .61, .36, 1); }
+    #chapitre-air.elargi .bloc-corps { margin-left: calc(96px - var(--elar-g, 96px)); margin-right: calc(var(--gouttiere) - var(--elar-d, 0px)); }
+    html.mouvement-reduit #chapitre-air .bloc-corps { transition: none; }
   }
-  .bloc.chapitre::before { height: 2px; background: var(--accent); }
 
   @media (min-width: 900px) {
     main.conteneur { padding-left: 76px; }   /* laisse la place au rail */
@@ -1254,6 +1258,11 @@
   .ech-manuel input { width: 6.5em; min-height: 32px; padding: 0 8px; border: 2px solid var(--encre); border-radius: 3px; background: var(--fond); color: var(--encre); font: 500 .85rem/1 var(--mono); }
   .ech-manuel input[aria-invalid="true"] { border-color: #c0392b; }
   .aide-zoom { margin: 8px 0 0; font: 500 .72rem/1.4 var(--mono); color: var(--doux); }
+  /* zoom à la molette : actif après un clic sur le graphe (voir initZoomGraphe) */
+  .zone-graphe .molette-etat { position: absolute; top: 6px; right: 8px; z-index: 2; padding: 3px 9px; border-radius: 99px; background: var(--encre); color: var(--fond); font: 600 .7rem/1.3 var(--mono); pointer-events: none; opacity: 0; transition: opacity .25s; }
+  .zone-graphe.molette-active .molette-etat, .zone-graphe.molette-astuce .molette-etat { opacity: .92; }
+  .zone-graphe.molette-active { outline: 2px dashed var(--cobalt); outline-offset: -2px; }
+  html.mouvement-reduit .zone-graphe .molette-etat { transition: none; }
   @media print { .graphe-nav { display: none !important; } }
 
   /* ---------- Tableaux ---------- */
@@ -4217,12 +4226,39 @@ function initZoomGraphe(id) {
   canvas.addEventListener("pointermove", noterSouris);
   canvas.addEventListener("pointerenter", noterSouris);
   canvas.addEventListener("pointerleave", () => { const chart = graphe(); if (chart) chart.__souris = null; });
+  // Molette : le graphe occupe maintenant toute la largeur de la page, une molette qui zoomerait en permanence empêcherait de
+  // descendre. La molette fait donc DÉFILER LA PAGE, comme partout ; pour zoomer à la molette, on CLIQUE d'abord sur le
+  // graphe (le zoom est alors « actif » : cadre en pointillés et étiquette). Il s'éteint quand la souris quitte le graphe,
+  // sur Échap ou sur un clic ailleurs. Le pincement du pavé tactile (qui arrive avec Ctrl) et Ctrl + molette zooment toujours.
+  const zone = canvas.parentElement;
+  const etiquette = el("span", "molette-etat");
+  etiquette.setAttribute("aria-hidden", "true");
+  zone.append(etiquette);
+  let molette = false, astuceVue = 0;
+  const regler = actif => {
+    molette = actif;
+    zone.classList.toggle("molette-active", actif);
+    etiquette.textContent = actif ? trad("graphe.molette_actif") : "";
+  };
+  const astuce = () => {   // une fois toutes les 8 s au plus, quand on fait défiler la page par-dessus le graphe
+    const t = performance.now();
+    if (t - astuceVue < 8000) return;
+    astuceVue = t;
+    etiquette.textContent = trad("graphe.molette_astuce");
+    zone.classList.add("molette-astuce");
+    setTimeout(() => { if (!molette) { zone.classList.remove("molette-astuce"); etiquette.textContent = ""; } }, 2200);
+  };
+  canvas.addEventListener("click", () => { if (!ecranTactile()) regler(true); });
+  canvas.addEventListener("pointerleave", () => regler(false));
+  document.addEventListener("pointerdown", e => { if (molette && e.target !== canvas) regler(false); });
+  window.addEventListener("keydown", e => { if (molette && e.key === "Escape") regler(false); });
   canvas.addEventListener("wheel", e => {
     const chart = graphe();
     if (!chart) return;
     noterSouris(e);
-    // La molette zoome dès que la souris est sur le graphe (plus besoin de Ctrl), jusqu'au bout : même quand tout est
-    // déjà affiché (ou au zoom maximal), la page ne défile pas. Seul un geste surtout horizontal est laissé au navigateur.
+    if (!e.ctrlKey && !molette) { if (e.deltaY) astuce(); return; }   // défilement normal de la page
+    // Zoom actif : jusqu'au bout, même quand tout est déjà affiché (ou au zoom maximal), la page ne défile pas.
+    // Seul un geste surtout horizontal est laissé au navigateur.
     if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
     e.preventDefault();
     // Cran de molette ≈ 13 % (avant : 65 %, trop brusque) ; le pincement du pavé tactile, qui envoie de petits deltas,
@@ -8854,38 +8890,28 @@ function initChiffresReel() {
 // Section masquée (l'introduction, aux visites suivantes) : on retombe sur la première section suivante qui est affichée.
 // Pas de retour si l'adresse contient un #lien.
 // ---------- Graphe sur toute la largeur (ordinateur) ----------
-// Quand le chapitre du graphe (03) occupe le milieu de l'écran, il prend la classe « elargi » (voir le CSS) ; il la perd quand
-// on s'en éloigne. L'agrandissement est animé depuis l'ancien cadre du contenu. Chart.js suit la largeur tout seul.
+// Quand le chapitre du graphe (03) occupe le milieu de l'écran, il prend la classe « elargi » : le CSS élargit son corps
+// jusqu'aux bords de la fenêtre par une transition de marges (la hauteur ne change pas : la page ne saute pas). Chart.js suit
+// la largeur tout seul. La classe est retirée quand on s'éloigne du chapitre.
 function initGrapheLarge() {
   const section = document.getElementById("chapitre-air");
   const pc = window.matchMedia ? window.matchMedia("(min-width: 1000px) and (hover: hover) and (pointer: fine)") : null;
   const main = document.querySelector("main");
   if (!section || !pc || !main || !("IntersectionObserver" in window)) return;
   let large = false;
-  // Bords de la fenêtre par rapport au contenu normal de la page (mesurés sur <main>, donc sans effet de la classe elle-même)
+  // Bords de la fenêtre par rapport au contenu normal de la page (mesurés sur <main>)
   const regler = () => {
     const cs = getComputedStyle(main), r = main.getBoundingClientRect();
-    const gauche = r.left + parseFloat(cs.paddingLeft);
-    const droite = document.documentElement.clientWidth - (r.right - parseFloat(cs.paddingRight));
-    section.style.setProperty("--elar-g", Math.max(0, gauche) + "px");
-    section.style.setProperty("--elar-d", Math.max(0, droite) + "px");
+    section.style.setProperty("--elar-g", Math.max(0, r.left + parseFloat(cs.paddingLeft)) + "px");
+    section.style.setProperty("--elar-d", Math.max(0, document.documentElement.clientWidth - (r.right - parseFloat(cs.paddingRight))) + "px");
   };
   function basculer(vers) {
     if (vers === large || (vers && (!pc.matches || section.hidden))) return;
-    const corps = section.querySelector(".bloc-corps");
-    const avant = corps.getBoundingClientRect();
     large = vers;
-    regler();
+    if (vers) regler();
     section.classList.toggle("elargi", vers);
-    if (document.documentElement.classList.contains("mouvement-reduit") || !corps.animate) return;
-    const apres = corps.getBoundingClientRect();
-    if (!avant.width || !apres.width || !avant.height || !apres.height) return;
-    corps.animate([
-      { transformOrigin: "0 0", transform: "translate(" + (avant.left - apres.left) + "px, " + (avant.top - apres.top) + "px) scale(" + (avant.width / apres.width) + ", " + (avant.height / apres.height) + ")", opacity: 0.55 },
-      { transformOrigin: "0 0", transform: "none", opacity: 1 },
-    ], { duration: 600, easing: "cubic-bezier(.2, .7, .2, 1)" });
   }
-  new IntersectionObserver(([e]) => basculer(e.isIntersecting), { rootMargin: "-35% 0px -35% 0px" }).observe(section);
+  new IntersectionObserver(([e]) => basculer(e.isIntersecting), { rootMargin: "-30% 0px -30% 0px" }).observe(section);
   window.addEventListener("resize", () => { if (large) regler(); });
   const change = () => { if (!pc.matches) basculer(false); };
   if (pc.addEventListener) pc.addEventListener("change", change); else if (pc.addListener) pc.addListener(change);
