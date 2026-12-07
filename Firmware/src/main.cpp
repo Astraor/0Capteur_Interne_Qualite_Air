@@ -4289,6 +4289,11 @@ static bool synchroniserRelais() {
   if (deserializeJson(doc, rep)) return true;   // reçu, mais réponse illisible
   consoleLive = doc["live"] | false;
   consoleVite = consoleLive && (doc["vite"] | false);   // (ancien relais : jamais)
+  // heure du relais (Cloudflare, HTTPS vérifié) : règle l'horloge si AirCarto n'a pas pu le faire, sinon la recoupe
+  if (!doc["now"].isNull()) {
+    if (!heureValide()) reglerHeureDepuisServeur(doc["now"].as<JsonVariant>());
+    else corrigerHorlogeDepuisServeur(doc["now"].as<JsonVariant>(), String());
+  }
   for (JsonVariant c : doc["cmds"].as<JsonArray>()) {
     const char* t = c.as<const char*>();
     if (t && *t) deposerCommande(t, SOURCE_RELAIS);

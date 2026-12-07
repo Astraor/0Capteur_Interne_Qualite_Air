@@ -753,7 +753,8 @@ export class Relais {
     // « presque direct » (un échange toutes les 2 s, 1 s juste après une commande) seulement hors mode économie
     const live = this.niveau() === 0 && maintenant - this.consoleVue < CONSOLE_LIVE_MS;
     const vite = live && (cmds.length > 0 || maintenant - (this.derniereCommande || 0) < RAPIDE_APRES_COMMANDE_MS);
-    const reponse = { live, vite, cmds: cmds.map((c) => c.texte) };
+    // now : heure du relais (secondes UNIX), pour que la carte puisse régler son horloge quand AirCarto ne répond pas
+    const reponse = { live, vite, cmds: cmds.map((c) => c.texte), now: Math.floor(maintenant / 1000) };
     // calibrage : seulement pour une carte qui le connaît (en-tête X-Cal), et seulement s'il a changé pour elle
     const versionCarte = request.headers.get("X-Cal");
     if (versionCarte !== null) {
