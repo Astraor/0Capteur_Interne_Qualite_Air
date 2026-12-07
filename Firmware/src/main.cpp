@@ -3213,6 +3213,38 @@ void reglerHeureDepuisServeur(JsonVariant v) {
   Console.println("Pas d'heure NTP : horloge réglée d'après la réponse d'AirCarto (server_time).");
 }
 
+// Horloge de la carte FAUSSE alors que le NTP l'avait réglée (vu : mesures datées 1834 s dans le futur, lots refusés
+// « ts … dans le futur »). Le NTP n'est ni chiffré ni recoupé (un seul serveur du « pool » qui se trompe suffit),
+// alors que la réponse d'AirCarto (HTTPS authentifié) porte l'heure du serveur. À chaque réponse, si l'écart dépasse
+// ECART_HORLOGE_MAX_S, l'horloge est remise à l'heure du serveur (même bornes de sécurité que reglerHeureDepuisServeur).
+// Le texte d'un refus (« heure serveur : 1796643277 ») sert aussi quand le JSON n'a pas de server_time.
+static const int64_t ECART_HORLOGE_MAX_S = 120;
+void corrigerHorlogeDepuisServeur(JsonVariant v, const String &corps) {
+  if (!heureValide()) return;   // sans heure valide : reglerHeureDepuisServeur s'en charge
+  int64_t t = 0;
+  if (v.is<const char*>()) {
+    if (!epochDepuisTexte(v.as<const char*>(), t)) t = 0;
+  } else {
+    double d = v.as<double>();
+    if (d > 1e11) d /= 1000.0;
+    t = (int64_t)d;
+  }
+  if (t <= 0) {   // pas de server_time dans le JSON : « heure serveur : <secondes> » dans le message de refus
+    int i = corps.indexOf("heure serveur : ");
+    if (i >= 0) t = (int64_t)corps.substring(i + 16).toInt();
+  }
+  int64_t ref = secondesCompilation();
+  if (ref < 1700000000LL) ref = 1700000000LL;
+  if (t < ref || t > 4102444800LL) return;
+  const int64_t ecart = (int64_t)time(nullptr) - t;
+  if (ecart > -ECART_HORLOGE_MAX_S && ecart < ECART_HORLOGE_MAX_S) return;
+  struct timeval tv;
+  tv.tv_sec = (time_t)t;
+  tv.tv_usec = 0;
+  settimeofday(&tv, nullptr);
+  Console.printf("Horloge corrigée de %ld s d'après le serveur (le NTP s'était trompé).\n", (long)-ecart);
+}
+
 // Un POST ; la réponse du serveur décide de la suite
 // payload : le JSON complet (un envoi seul). flux / tailleFlux : un lot fabriqué PENDANT l'envoi (FluxLot) : HTTPClient
 // établit d'abord la connexion HTTPS, puis lit le flux ; payload est alors ignoré.
@@ -3312,6 +3344,7 @@ ResultatPush posterAuServeur(const String &payload, Stream *flux = nullptr, size
   JsonDocument rep;
   long suivant = 0;
   if (!deserializeJson(rep, corps)) suivant = rep["next_push_in_s"] | 0L;
+  corrigerHorlogeDepuisServeur(rep["server_time"].as<JsonVariant>(), corps);   // réponse ou refus : l'heure du serveur recoupe le NTP
   // une réponse aberrante (2 jours…) suspendait les envois d'autant : on plafonne
   suivant = constrain(suivant, 0L, (long)(ATTENTE_SERVEUR_MAX_MS / 1000UL));
 
