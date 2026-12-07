@@ -275,9 +275,9 @@ static const char* URL_SERVEUR  = "https://api.aircarto.fr/iut-amu/push";
 #else
 static const char* URL_SERVEUR  = "http://api.aircarto.fr/iut-amu/push";
 #endif
-// Serveur d'heure (NTP) et fuseau horaire de la France : heure d'hiver CET (UTC+1), heure d'été CEST,
-// bascule le dernier dimanche de mars et d'octobre.
-static const char* NTP_SERVER   = "pool.ntp.org";
+// Fuseau horaire de la France : heure d'hiver CET (UTC+1), heure d'été CEST, bascule le dernier dimanche de mars et
+// d'octobre. PLUS DE NTP : un seul serveur du « pool » qui se trompe décalait la carte de 30 min (mesures refusées).
+// L'heure vient des réponses d'AirCarto (HTTPS authentifié, champ server_time) : voir reglerHeureDepuisServeur.
 static const char* TZ_FRANCE    = "CET-1CEST,M3.5.0,M10.5.0/3";
 
 // --- NextPM ---
@@ -1932,7 +1932,8 @@ void connexionReussie() {
     dernierReseau = reseauCourant;
     prefs.putChar("w_last", dernierReseau);
   }
-  configTzTime(TZ_FRANCE, NTP_SERVER);  // heure : indispensable pour dater les mesures stockées hors ligne
+  setenv("TZ", TZ_FRANCE, 1);   // fuseau seulement : l'heure elle-même vient d'AirCarto (server_time), plus du NTP
+  tzset();
   Console.printf("Wi-Fi connecté à %s | IP %s | %d dBm\n", nomAffichable(WiFi.SSID()).c_str(),
                 WiFi.localIP().toString().c_str(), WiFi.RSSI());
   montrerResultatWifi(true);
@@ -3210,15 +3211,15 @@ void reglerHeureDepuisServeur(JsonVariant v) {
   tv.tv_sec = (time_t)t;
   tv.tv_usec = 0;
   settimeofday(&tv, nullptr);
-  Console.println("Pas d'heure NTP : horloge réglée d'après la réponse d'AirCarto (server_time).");
+  Console.println("Horloge réglée d'après la réponse d'AirCarto (server_time).");
 }
 
-// Horloge de la carte FAUSSE alors que le NTP l'avait réglée (vu : mesures datées 1834 s dans le futur, lots refusés
-// « ts … dans le futur »). Le NTP n'est ni chiffré ni recoupé (un seul serveur du « pool » qui se trompe suffit),
-// alors que la réponse d'AirCarto (HTTPS authentifié) porte l'heure du serveur. À chaque réponse, si l'écart dépasse
+// Maintien de l'horloge sur celle du serveur (plus de NTP : un serveur du « pool » faux avait décalé la carte de
+// 30 min, mesures datées 1834 s dans le futur et lots refusés). La réponse d'AirCarto (HTTPS authentifié) porte l'heure
+// du serveur. À chaque réponse, si l'écart dépasse
 // ECART_HORLOGE_MAX_S, l'horloge est remise à l'heure du serveur (même bornes de sécurité que reglerHeureDepuisServeur).
 // Le texte d'un refus (« heure serveur : 1796643277 ») sert aussi quand le JSON n'a pas de server_time.
-static const int64_t ECART_HORLOGE_MAX_S = 120;
+static const int64_t ECART_HORLOGE_MAX_S = 5;   // sans NTP, c'est le serveur qui fait foi : on suit dès 5 s d'écart (durée de la réponse ~1-2 s)
 void corrigerHorlogeDepuisServeur(JsonVariant v, const String &corps) {
   if (!heureValide()) return;   // sans heure valide : reglerHeureDepuisServeur s'en charge
   int64_t t = 0;
@@ -3242,7 +3243,7 @@ void corrigerHorlogeDepuisServeur(JsonVariant v, const String &corps) {
   tv.tv_sec = (time_t)t;
   tv.tv_usec = 0;
   settimeofday(&tv, nullptr);
-  Console.printf("Horloge corrigée de %ld s d'après le serveur (le NTP s'était trompé).\n", (long)-ecart);
+  Console.printf("Horloge corrigée de %ld s d'après le serveur.\n", (long)-ecart);
 }
 
 // Un POST ; la réponse du serveur décide de la suite
@@ -6808,7 +6809,7 @@ void afficherStatus() {
                     : caEduroamValide == 0 ? "certificat du serveur ENT : ca_eduroam.h ILLISIBLE (connexion impossible)"
                     : "certificat du serveur ENT : NON vérifié, mot de passe ENT exposé (voir src/ca_eduroam.h.exemple)");
 #endif
-  Console.printf("heure NTP : %s | mode nuit : %s\n", heureValide() ? "valide" : "pas encore", estNuit() ? "oui" : "non");
+  Console.printf("heure (serveur) : %s | mode nuit : %s\n", heureValide() ? "valide" : "pas encore", estNuit() ? "oui" : "non");
   // NextPM : version et classes de taille (voir lireClassesNextPM)
   if (versionNextPM) Console.printf("NextPM : micrologiciel %u (registre 0x%04X)", (unsigned)versionNextPM, (unsigned)versionNextPMBrute);
   else Console.print("NextPM : micrologiciel pas encore lu");
