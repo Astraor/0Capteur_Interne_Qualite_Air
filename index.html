@@ -1196,6 +1196,8 @@
     -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none;
     -webkit-user-select: none; user-select: none;
   }
+  /* Téléphone : le doigt posé sur le graphe ne fait jamais défiler la page tout seul ; c'est le script (axe verrouillé) qui décide. */
+  @media (pointer: coarse) { .zone-graphe canvas { touch-action: none; } }
   /* ---------- Zoom et échelle des graphes ---------- */
   @media (hover: hover) and (pointer: fine) { .zone-graphe canvas { cursor: crosshair; } }
   .selection-zoom { position: absolute; z-index: 2; pointer-events: none; background: rgba(35, 71, 168, .12); border: 1.5px solid var(--cobalt); border-width: 0 1.5px; }
@@ -4240,6 +4242,52 @@ function initZoomGraphe(id) {
     if (!chart || Math.abs(x1 - x0) < 8) return;       // simple clic : rien
     zoomerIndices(chart, indiceSous(chart, Math.min(x0, x1)), indiceSous(chart, Math.max(x0, x1)));
   };
+  // Doigt sur le graphe : l'axe du geste est verrouillé dès les premiers pixels. Horizontal (ou en diagonale) : on parcourt
+  // les mesures et la page ne bouge PAS, même si le doigt dérive vers le haut ou le bas. Vertical : la page défile à la main
+  // (avec un peu d'élan) comme partout ailleurs. (touch-action: none sur téléphone ; la souris n'est pas concernée.)
+  {
+    let t = null, elan = 0, tElan = 0;
+    const stopElan = () => { elan = 0; };
+    const lancerElan = () => {
+      tElan = performance.now();
+      const pas = now => {
+        const dt = now - tElan; tElan = now;
+        if (Math.abs(elan) < 0.02) { elan = 0; return; }
+        window.scrollBy({ top: elan * dt, behavior: "instant" });
+        elan *= Math.pow(0.995, dt);
+        requestAnimationFrame(pas);
+      };
+      requestAnimationFrame(pas);
+    };
+    canvas.addEventListener("pointerdown", e => {
+      if (e.pointerType !== "touch") return;
+      stopElan();
+      t = { id: e.pointerId, x: e.clientX, y: e.clientY, yPrec: e.clientY, axe: 0, tPrec: performance.now(), v: 0 };
+    });
+    canvas.addEventListener("pointermove", e => {
+      if (!t || e.pointerId !== t.id) return;
+      const dx = e.clientX - t.x, dy = e.clientY - t.y;
+      if (!t.axe) {
+        if (Math.abs(dx) + Math.abs(dy) < 10) return;
+        t.axe = Math.abs(dy) > Math.abs(dx) * 1.5 ? 2 : 1;   // 1 : horizontal / diagonale, 2 : franchement vertical
+        if (t.axe === 2) t.yPrec = t.y;                        // rattrape ce qui a déjà été parcouru
+      }
+      if (t.axe !== 2) return;
+      const now = performance.now(), d = t.yPrec - e.clientY;
+      window.scrollBy({ top: d, behavior: "instant" });
+      const dt = Math.max(1, now - t.tPrec);
+      t.v = 0.8 * (d / dt) + 0.2 * t.v;
+      t.yPrec = e.clientY; t.tPrec = now;
+    });
+    const finTouch = e => {
+      if (!t || e.pointerId !== t.id) return;
+      const ok = t.axe === 2 && e.type === "pointerup" && performance.now() - t.tPrec < 80 && Math.abs(t.v) > 0.1;
+      if (ok) { elan = Math.max(-4, Math.min(4, t.v)); lancerElan(); }
+      t = null;
+    };
+    canvas.addEventListener("pointerup", finTouch);
+    canvas.addEventListener("pointercancel", finTouch);
+  }
   canvas.addEventListener("pointerup", finChoix);
   canvas.addEventListener("pointercancel", e => { if (choix && e.pointerId === choix.pointeur) { choix = null; selection.hidden = true; } });
   canvas.addEventListener("dblclick", () => { const chart = graphe(); if (molette && chart && zooms[id]) { delete zooms[id]; rafraichirVue(chart); } });
