@@ -183,6 +183,8 @@
 #include <time.h>
 #include <sys/time.h>
 #include <esp_system.h>
+#include <esp_timer.h>             // esp_timer_get_time : durée avant un plantage (trace du dernier plantage)
+#include <stddef.h>
 #include <esp_task_wdt.h>
 #include <ModbusMaster.h>
 #include <MHZ19.h>
@@ -2145,6 +2147,119 @@ const char* texteCauseRedemarrage(esp_reset_reason_t r) {
     case ESP_RST_SDIO:      return "SDIO (jamais sur cette carte)";
     default:                return "inconnue";
   }
+}
+
+// ---------- Trace du dernier plantage ----------
+// Au plantage (redémarrage « cause 4 »), ESP-IDF n'écrit son rapport (« Guru Meditation Error », adresses des appels)
+// que sur le câble USB : rien n'était gardé. Le gestionnaire de plantage est donc encadré (option d'édition de liens
+// --wrap de platformio.ini) : avant de laisser ESP-IDF faire son travail, on note dans la mémoire RTC (elle survit au
+// redémarrage) la tâche, l'adresse du plantage et la pile des appels. Au démarrage suivant, la trace est écrite dans
+// la console (USB, Bluetooth, journal à distance) et reste visible dans « status ». Elle sert à trouver la ligne fautive :
+//   xtensa-esp32-elf-addr2line -pfiaC -e .pio/build/esp32dev/firmware.elf <adresses>   (avec CE firmware.elf-là)
+// Le code ci-dessous tourne en plein plantage : il est en IRAM (cache flash possiblement coupé), n'appelle rien de
+// compliqué et ne touche qu'à la mémoire RTC. Si le lien --wrap n'existe pas dans cette version d'ESP-IDF, il n'est
+// simplement jamais appelé (références « weak ») : la carte fonctionne comme avant.
+static const uint32_t MARQUE_TRACE_PLANTAGE = 0x504C4E54UL;   // « PLNT »
+static const uint8_t  TRACE_NB_APPELS = 16;
+struct TracePlantage {
+  uint32_t marque, pc, ra, sp, exccause, excvaddr, coeur, secondes, somme;
+  uint8_t nbAppels;
+  char tache[16];
+  uint32_t appels[TRACE_NB_APPELS];
+};
+static RTC_NOINIT_ATTR TracePlantage tracePlantage;
+String textePlantageDernier = "";   // la trace lue au démarrage (commande status)
+
+static uint32_t IRAM_ATTR sommeTrace(const TracePlantage* t) {
+  const uint32_t* w = (const uint32_t*)t;
+  uint32_t x = 0x5A17C0DEUL;
+  for (size_t i = 0; i < offsetof(TracePlantage, somme) / 4; i++) x = (x << 5) ^ (x >> 27) ^ w[i];
+  return x;
+}
+
+// frame : cadre d'exception Xtensa (XtExcFrame) : mots 1 = pc, 3 = a0 (retour), 4 = a1 (pile), 20 = exccause, 21 = excvaddr
+static void IRAM_ATTR noterPlantage(void* frame) {
+  if (frame == nullptr) return;
+  const uint32_t* f = (const uint32_t*)frame;
+  TracePlantage* t = &tracePlantage;
+  t->pc = f[1]; t->ra = f[3]; t->sp = f[4]; t->exccause = f[20]; t->excvaddr = f[21];
+  t->coeur = (uint32_t)xPortGetCoreID();
+  t->secondes = (uint32_t)(esp_timer_get_time() / 1000000LL);
+  const char* nom = pcTaskGetTaskName(nullptr);
+  uint8_t i = 0;
+  if (nom != nullptr) for (; i < sizeof(t->tache) - 1 && nom[i]; i++) t->tache[i] = nom[i];
+  t->tache[i] = 0;
+  // pile des appels (fenêtres de registres Xtensa : retour à -16(sp), pile de l'appelant à -12(sp)), comme esp_backtrace
+  uint32_t suivant = t->ra, sp = t->sp;
+  uint8_t n = 0;
+  t->appels[n++] = t->pc;
+  while (n < TRACE_NB_APPELS) {
+    uint32_t pc = (suivant & 0x3FFFFFFFUL) | 0x40000000UL;
+    if (pc < 0x40080000UL || pc >= 0x400C0000UL + 0x40000UL) break;      // hors du programme
+    t->appels[n++] = pc;
+    if (sp < 0x3FFA0000UL || sp >= 0x40000000UL || (sp & 3) || sp < 16) break;   // pile hors de la mémoire
+    uint32_t sp2 = *(volatile uint32_t*)(sp - 12);
+    suivant = *(volatile uint32_t*)(sp - 16);
+    if (sp2 <= sp) break;                                                    // la pile doit monter
+    sp = sp2;
+  }
+  t->nbAppels = n;
+  t->marque = MARQUE_TRACE_PLANTAGE;
+  t->somme = sommeTrace(t);
+}
+
+extern "C" {
+void __real_panicHandler(void*) __attribute__((weak));
+void __real_xt_unhandled_exception(void*) __attribute__((weak));
+void IRAM_ATTR __wrap_panicHandler(void* frame) {
+  noterPlantage(frame);
+  if (__real_panicHandler) __real_panicHandler(frame);
+  for (;;) {}
+}
+void IRAM_ATTR __wrap_xt_unhandled_exception(void* frame) {
+  noterPlantage(frame);
+  if (__real_xt_unhandled_exception) __real_xt_unhandled_exception(frame);
+  for (;;) {}
+}
+}
+
+static const char* texteExceptionXtensa(uint32_t c) {
+  switch (c) {
+    case 0:  return "instruction illégale (souvent : arrêt volontaire, abort/assert)";
+    case 2:  return "erreur d'accès à la mémoire d'instructions";
+    case 3:  return "erreur de mémoire d'instructions";
+    case 6:  return "division par zéro";
+    case 9:  return "accès mal aligné";
+    case 28: return "lecture à une adresse interdite (pointeur nul ou libéré ?)";
+    case 29: return "écriture à une adresse interdite (pointeur nul ou libéré ?)";
+    case 4:  return "appel système inattendu";
+    default: return "autre exception";
+  }
+}
+
+// Au démarrage : la trace n'est lue que si ce démarrage suit bien un plantage (ou un chien de garde), puis effacée.
+void lireTracePlantage() {
+  const esp_reset_reason_t r = esp_reset_reason();
+  const bool plantage = (r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT);
+  TracePlantage t = tracePlantage;
+  tracePlantage.marque = 0;
+  textePlantageDernier = "";
+  if (!plantage) return;
+  if (t.marque != MARQUE_TRACE_PLANTAGE || t.somme != sommeTrace(&t) || t.nbAppels > TRACE_NB_APPELS) {
+    textePlantageDernier = "plantage sans trace (il a eu lieu trop tôt, ou la mémoire n'a pas été conservée)";
+    Console.printf("Plantage précédent : %s.\n", textePlantageDernier.c_str());
+    return;
+  }
+  char appels[TRACE_NB_APPELS * 11 + 1] = "";
+  size_t l = 0;
+  for (uint8_t i = 0; i < t.nbAppels && l + 11 < sizeof(appels); i++) l += snprintf(appels + l, sizeof(appels) - l, "0x%08lx ", (unsigned long)t.appels[i]);
+  char texte[400];
+  snprintf(texte, sizeof(texte), "tâche « %s » (cœur %lu), %lu s après le démarrage | exception %lu : %s | adresse visée 0x%08lx | pc 0x%08lx | appels : %s",
+           t.tache, (unsigned long)t.coeur, (unsigned long)t.secondes, (unsigned long)t.exccause, texteExceptionXtensa(t.exccause),
+           (unsigned long)t.excvaddr, (unsigned long)t.pc, appels);
+  textePlantageDernier = texte;
+  Console.printf("Plantage précédent : %s\n", texte);
+  Console.println("  Pour trouver la ligne : xtensa-esp32-elf-addr2line -pfiaC -e .pio/build/esp32dev/firmware.elf <adresses ci-dessus> (avec le firmware.elf de CETTE version)");
 }
 
 // Pendant une connexion HTTPS (AirCarto, relais, mise à jour), mbedTLS occupe ~47 Ko : il ne reste qu'environ 17 Ko
@@ -6631,6 +6746,7 @@ void afficherStatus() {
   else Console.println("calibrage écran : aucun");
   Console.printf("redémarrage : cause %d (%s) | boot %u\n", (int)esp_reset_reason(),
                  texteCauseRedemarrage(esp_reset_reason()), (unsigned)bootId);
+  if (textePlantageDernier.length()) Console.printf("dernier plantage : %s\n", textePlantageDernier.c_str());
   Console.printf("uptime / mémoire : %lu s | %u octets libres (plus grand bloc : %u)\n", millis() / 1000UL,
                 (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
   Console.printf("réserve HTTPS : %u tampon(s) de %u octets, %u libre(s) | grands tampons hors réserve : %lu\n",
@@ -7511,6 +7627,7 @@ void setup() {
   Console.println("    0 inconnue | 1 mise sous tension | 2 bouton reset | 3 redémarrage voulu par le programme");
   Console.println("    4 plantage | 5 et 6 programme bloqué (chien de garde) | 7 blocage grave (chien de garde matériel)");
   Console.println("    8 réveil de veille profonde | 9 baisse de tension (alimentation trop faible) | 10 SDIO (jamais sur cette carte)");
+  lireTracePlantage();   // cause 4 (plantage) : où, dans quelle tâche, avec quels appels
 
   mutexEnvoi = xSemaphoreCreateMutex();  // avant tout : loop() et la tâche d'envoi s'en servent
   mutexCommandes = xSemaphoreCreateMutex();   // commandes reçues par Bluetooth / relais
