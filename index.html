@@ -3450,6 +3450,9 @@ function fixerHauteurLecture(chart) {
   // ni des interrupteurs ni des courbes cochées : activer ou couper une option ne fait plus bouger le graphe.
   const plein = lecturePleine(chart, cadre);
   if (plein) { ecrireLecture(plein, 0); h = Math.max(h, cadre.getBoundingClientRect().height); }
+  // et la ligne « pic local » en plus (elle n'apparaît qu'au-dessus d'un pic : sans elle, la réserve était dépassée la première
+  // fois qu'on passait sur un pic, et le cadre grandissait en poussant le graphe)
+  if (chart.canvas && chart.canvas.id === "graphe-air") { const note = el("p", "lg-pic", trad("pic.lecture")); cadre.append(note); h = Math.max(h, cadre.getBoundingClientRect().height); note.remove(); }
   chart.__idx = undefined;
   ecrireLecture(chart, sauve);
   cadre.style.minHeight = Math.ceil(h) + "px";
@@ -4262,6 +4265,7 @@ function initZoomGraphe(id) {
     canvas.addEventListener("pointerdown", e => {
       if (e.pointerType !== "touch") return;
       stopElan();
+      document.documentElement.style.overflowAnchor = "none";   // la lecture au-dessus du graphe peut changer de hauteur : la page ne doit pas suivre
       t = { id: e.pointerId, x: e.clientX, y: e.clientY, yPrec: e.clientY, axe: 0, tPrec: performance.now(), v: 0 };
     });
     canvas.addEventListener("pointermove", e => {
@@ -4281,6 +4285,7 @@ function initZoomGraphe(id) {
     });
     const finTouch = e => {
       if (!t || e.pointerId !== t.id) return;
+      document.documentElement.style.overflowAnchor = "";
       const ok = t.axe === 2 && e.type === "pointerup" && performance.now() - t.tPrec < 80 && Math.abs(t.v) > 0.1;
       if (ok) { elan = Math.max(-4, Math.min(4, t.v)); lancerElan(); }
       t = null;
