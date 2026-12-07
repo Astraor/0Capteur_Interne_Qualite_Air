@@ -3657,6 +3657,12 @@ bool lotsUtilisables() {
 static bool avecClasses(const Releve &m) {
   return (m.champs & CH_CLASSES) && etatClasses != CLASSES_REFUSEES;
 }
+// Le refus vient-il de l'heure de la mesure (« ts » dans le futur, trop ancien) et non des classes ? Dans ce cas les
+// classes n'y sont pour rien : les couper les ferait disparaître jusqu'au redémarrage pour une simple erreur d'horloge.
+static bool refusPourHeure() {
+  return strstr(messageRefus, "\"ts\"") || strstr(messageRefus, "futur") || strstr(messageRefus, "heure serveur") ||
+         strstr(messageRefus, "dans le pass");
+}
 // Refus 400 d'un envoi dont la mesure fraîche portait les classes de taille : nouveaux champs refusés par AirCarto
 // (noms inconnus, trop de champs x_…). Elles sont coupées jusqu'au prochain démarrage et la mesure repart sans elles au
 // créneau suivant : rien n'est perdu. (Si le refus venait d'autre chose, l'envoi suivant, sans classes, le dira.)
@@ -3882,7 +3888,7 @@ ResultatPush envoyerLot(const Releve *fraiche) {
       }
       // La mesure fraîche portait les classes de taille : elles sont en cause en premier (nouveaux champs). Le lot
       // repart sans elles au créneau suivant (la fraîche est remise en file par gererEnvois).
-      if (fraiche && avecClasses(*fraiche)) {
+      if (fraiche && avecClasses(*fraiche) && !refusPourHeure()) {
         couperClasses();
         break;
       }
@@ -3972,7 +3978,7 @@ void gererEnvois(unsigned long now) {
     String ligne;
     ligneDepuisMesure(m, ligne);
     ResultatPush r = envoyerLigne(ligne);
-    if (r == PUSH_REJETE && avecClasses(m)) {   // refus dû aux classes de taille : la mesure repart sans elles
+    if (r == PUSH_REJETE && avecClasses(m) && !refusPourHeure()) {   // refus dû aux classes de taille : la mesure repart sans elles
       couperClasses();
       if (!remettrePendante(m)) stockerMesure(m);
       return;
