@@ -1847,9 +1847,6 @@ void preparerCandidats(int n) {
         if (autre != nullptr)
           Console.printf("Wi-Fi : « %s » vu mais en « %s » au lieu de « %s » : ignoré par sécurité.\n", nomAffichable(reseaux[i].ssid).c_str(),
                          nomSecuriteScan(autre->authmode), estEntreprise(i) ? "WPA2 Entreprise" : reseaux[i].mdp.length() ? "mot de passe" : "ouvert");
-        else if (estEntreprise(i))
-          Console.printf("Wi-Fi : « %s » non vu au scan (trop loin d'une borne ?) : un réseau entreprise n'est jamais essayé sans l'avoir vu.\n",
-                         nomAffichable(reseaux[i].ssid).c_str());
       }
       continue;
     }
@@ -7753,11 +7750,8 @@ void setup() {
   // Liaison série avec l'ordinateur (moniteur série à 115200 bauds).
   Serial.begin(115200);
   delay(10);
-  Console.printf("\n=== La Bonne M'Air | cause du redémarrage : %d (%s) ===\n", (int)esp_reset_reason(),
-                 texteCauseRedemarrage(esp_reset_reason()));
-  Console.println("    0 inconnue | 1 mise sous tension | 2 bouton reset | 3 redémarrage voulu par le programme");
-  Console.println("    4 plantage | 5 et 6 programme bloqué (chien de garde) | 7 blocage grave (chien de garde matériel)");
-  Console.println("    8 réveil de veille profonde | 9 baisse de tension (alimentation trop faible) | 10 SDIO (jamais sur cette carte)");
+  Console.printf("\n=== La Bonne M'Air | démarrage : %s (cause %d) ===\n", texteCauseRedemarrage(esp_reset_reason()),
+                 (int)esp_reset_reason());
   lireTracePlantage();   // cause 4 (plantage) : où, dans quelle tâche, avec quels appels
 
   mutexEnvoi = xSemaphoreCreateMutex();  // avant tout : loop() et la tâche d'envoi s'en servent
@@ -7768,7 +7762,7 @@ void setup() {
   if (!reserverTamponsTls())
     Console.println("HTTPS : réserve mémoire impossible avec cette version de mbedTLS (fonctionnement d'avant).");
   else
-    Console.printf("HTTPS : %u tampon(s) de %u octets réservés.\n", (unsigned)nbTamponsTls, (unsigned)TAMPON_TLS_OCTETS);
+    LOG("HTTPS : %u tampon(s) de %u octets réservés.\n", (unsigned)nbTamponsTls, (unsigned)TAMPON_TLS_OCTETS);
   lireRebootDistant();                        // ce démarrage vient-il d'un « reboot » demandé à distance ?
 #if CONSOLE_DISTANTE
   mutexJournal = xSemaphoreCreateMutex();     // journal à distance
