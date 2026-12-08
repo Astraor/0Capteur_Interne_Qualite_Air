@@ -730,6 +730,7 @@
   .notes-graphe { display: grid; gap: 8px; margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--filet); }
   .notes-graphe:not(:has(.ref-etat:not(:empty):not([hidden]))) { display: none; }
   .ref-etat:empty { display: none; }
+  .ref-etat .ref-r2 { font: inherit; color: inherit; background: none; border: 1px solid currentColor; border-radius: 999px; padding: 0 .6em; cursor: pointer; }
   .ref-etat .trait { display: inline-block; width: 18px; margin-right: 6px; vertical-align: middle; border-top: 2px dashed currentColor; }
   .ref-etat a { color: inherit; }
   .ref-etat.erreur { color: var(--encre); }
@@ -2215,9 +2216,9 @@
 <!-- Traductions : un fichier par langue, puis le moteur. L'ordre compte (voir js/i18n.js).
      ?v=… : à changer à chaque modification de ces fichiers, sinon le navigateur peut garder l'ancienne version en cache
      (la page affichait alors les noms des clés, « pied.devise »…). -->
-<script src="lang/fr.js?v=20261206c"></script>
-<script src="lang/en.js?v=20261206c"></script>
-<script src="lang/ja.js?v=20261206c"></script>
+<script src="lang/fr.js?v=20261208a"></script>
+<script src="lang/en.js?v=20261208a"></script>
+<script src="lang/ja.js?v=20261208a"></script>
 <script src="js/i18n.js?v=20261124b"></script>
 <!-- Logo LED de la carte : onglet animé, écran d'entrée, introduction, chargement, pied de page (initLogosLed) -->
 <script src="js/logo-led.js?v=20261129a"></script>
@@ -4413,6 +4414,7 @@ const REF_REESSAI_MS = 2 * 60000;
 const refReessai = n => REF_REESSAIS_MS[n - 1] || REF_REESSAI_MS;
 const CALIBRAGE_FRAICHEUR_MS = 3600000;            // calibration.json est recalculé toutes les heures pendant une colocalisation
 let refActive = lireMemoire("station-ref") === true;
+let r2Visible = lireMemoire("station-r2") !== false;   // R² capteur / station : affiché par défaut, masquable par le bouton
 let refDonnees = null;     // { debut, fin, res, quand, series: { pm25: [{ t, v }] }, derniere }
 let refEnCours = null;     // requête en cours (une seule à la fois)
 let refEchec = null;       // { quand, message, n } : dernière erreur et nombre d'échecs de suite (délai du nouvel essai : refReessai(n))
@@ -4631,6 +4633,37 @@ function texteExperimental() {
 
 // Écart moyen relatif entre le capteur (valeur de chaque mesure, l => nombre) et la station, sur la période affichée :
 // Σ|capteur − station| / Σ station, par intervalle de la station (quart d'heure ou heure), pics locaux exclus.
+// R² (carré du coefficient de corrélation) entre les mesures du capteur et celles de la station, quart d'heure appariés.
+// Même appariement que ecartStation. null si moins de 4 quarts d'heure ou aucune variation.
+function r2Station(lus, d, champ, valeur) {
+  const pts = d && d.series && d.series[champ];
+  if (!pts || !pts.length) return null;
+  const cases = new Map();
+  for (const l of lus) {
+    if (estPic(l, champ) || !enColoc(l.t)) continue;
+    const v = valeur(l);
+    if (!estNombre(v)) continue;
+    const k = Math.floor(l.t / d.res) * d.res;
+    const c = cases.get(k) || { s: 0, n: 0 };
+    c.s += v; c.n++;
+    cases.set(k, c);
+  }
+  const xs = [], ys = [];
+  for (const p of pts) {
+    const c = cases.get(p.t);
+    if (!c || c.n < 3) continue;
+    xs.push(c.s / c.n); ys.push(p.v);
+  }
+  const n = xs.length;
+  if (n < 4) return null;
+  const mx = xs.reduce((a, b) => a + b, 0) / n, my = ys.reduce((a, b) => a + b, 0) / n;
+  let sxy = 0, sxx = 0, syy = 0;
+  for (let i = 0; i < n; i++) {
+    sxy += (xs[i] - mx) * (ys[i] - my); sxx += (xs[i] - mx) ** 2; syy += (ys[i] - my) ** 2;
+  }
+  return sxx > 0 && syy > 0 ? (sxy * sxy) / (sxx * syy) : null;
+}
+
 function ecartStation(lus, d, champ, valeur) {
   const pts = d && d.series && d.series[champ];
   if (!pts || !pts.length) return null;
@@ -4908,6 +4941,16 @@ function ecrireEtatRef() {
           if (modeleExpVoulu && experimentalDisponible() && cache.expLus === cache.lus) {
             const exp = liste((l, k) => (l.e ? l.e[k] : undefined));
             if (exp) ligneRef.append(sep + trad("ref.ecart_exp", { liste: exp }));
+          }
+          // R² capteur / station par grandeur, avec un bouton pour l'afficher ou le masquer
+          const r2 = ordre.map(k => ({ k, r: r2Station(cache.lus, refDonnees, k, l => l.v[k]) })).filter(x => x.r !== null);
+          if (r2.length) {
+            if (r2Visible) ligneRef.append(sep + trad("ref.r2", { liste: r2.map(x => nomChamp(x.k) + " " + nb(x.r, 2)).join(", ") }));
+            const bouton = el("button", "ref-r2", trad(r2Visible ? "ref.r2_masquer" : "ref.r2_montrer"));
+            bouton.type = "button";
+            bouton.setAttribute("aria-pressed", String(r2Visible));
+            bouton.addEventListener("click", () => { r2Visible = !r2Visible; ecrireMemoire("station-r2", r2Visible); ecrireEtatRef(); });
+            ligneRef.append(" ", bouton);
           }
         }
       }
