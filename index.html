@@ -730,6 +730,20 @@
   .notes-graphe { display: grid; gap: 8px; margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--filet); }
   .notes-graphe:not(:has(.ref-etat:not(:empty):not([hidden]))) { display: none; }
   .ref-etat:empty { display: none; }
+  .evol-correction { margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--filet); display: grid; gap: 8px; }
+  .evol-correction[hidden] { display: none; }
+  .evol-tete { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+  .evol-titre { margin: 0; font: 600 .8rem/1.4 var(--mono); letter-spacing: .04em; text-transform: uppercase; color: var(--encre); }
+  .evol-choix { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+  .evol-choix button { font: 500 .74rem/1.4 var(--mono); color: var(--doux); background: none; border: 1px solid var(--filet); border-radius: 999px; padding: 2px 10px; cursor: pointer; }
+  .evol-choix button[aria-pressed="true"] { color: var(--encre); border-color: var(--encre); font-weight: 600; }
+  .evol-aide, .evol-note, .evol-lecture { margin: 0; font: 500 .74rem/1.5 var(--mono); color: var(--doux); }
+  .evol-lecture { color: var(--encre); min-height: 1.5em; }
+  .evol-svg { width: 100%; height: auto; display: block; touch-action: pan-y; overflow: visible; }
+  .evol-svg text { font: 500 11px var(--mono); fill: var(--doux); }
+  .evol-svg .evol-grille { stroke: var(--filet); stroke-width: 1; }
+  .evol-svg .evol-zero { stroke: var(--doux); stroke-width: 1; stroke-dasharray: 2 3; }
+  .evol-svg .evol-curseur { stroke: var(--encre); stroke-width: 1; opacity: .5; }
   .ref-etat .ref-r2 { font: inherit; color: inherit; background: none; border: 1px solid currentColor; border-radius: 999px; padding: 0 .6em; cursor: pointer; }
   .ref-etat .trait { display: inline-block; width: 18px; margin-right: 6px; vertical-align: middle; border-top: 2px dashed currentColor; }
   .ref-etat a { color: inherit; }
@@ -2020,6 +2034,8 @@
         <p class="ref-etat" id="cal-etat"></p>
         <p class="ref-etat" id="exp-etat" hidden></p>
       </div>
+      <!-- Évolution de la correction jour après jour (comparaison.json, champ « evolution ») -->
+      <div class="evol-correction" id="evol-correction" hidden></div>
     </div>
   </section>
 
@@ -2216,9 +2232,9 @@
 <!-- Traductions : un fichier par langue, puis le moteur. L'ordre compte (voir js/i18n.js).
      ?v=… : à changer à chaque modification de ces fichiers, sinon le navigateur peut garder l'ancienne version en cache
      (la page affichait alors les noms des clés, « pied.devise »…). -->
-<script src="lang/fr.js?v=20261208a"></script>
-<script src="lang/en.js?v=20261208a"></script>
-<script src="lang/ja.js?v=20261208a"></script>
+<script src="lang/fr.js?v=20261208b"></script>
+<script src="lang/en.js?v=20261208b"></script>
+<script src="lang/ja.js?v=20261208b"></script>
 <script src="js/i18n.js?v=20261124b"></script>
 <!-- Logo LED de la carte : onglet animé, écran d'entrée, introduction, chargement, pied de page (initLogosLed) -->
 <script src="js/logo-led.js?v=20261129a"></script>
@@ -4712,7 +4728,111 @@ async function chargerCalibrage() {
     else ecrireEtatRef();
   } finally {
     PRE.calibrage = true;   // étape « calibrage » du préchargement (voir ETAPES_CHARGEMENT)
+    chargerEvolution();     // courbe d'évolution de la correction (sans attendre, sans bruit)
   }
+}
+
+// ---------- Évolution de la correction, sous le graphe 03 ----------
+// Données : comparaison.json, mesures[champ].evolution = { x_ref: [bas, médiane, haut] (valeurs brutes de référence),
+// h_ref, jours: [{ jour, heures, corr: [3 écarts] }] } : ce que le calibrage ajoutait à ces trois valeurs brutes, jour après jour.
+let evolutionDonnees = null, evolutionChamp = null;
+async function chargerEvolution() {
+  try {
+    const rep = await fetch("comparaison.json", { cache: "no-cache" });
+    evolutionDonnees = rep.ok ? await rep.json() : null;
+  } catch (e) { evolutionDonnees = null; }
+  ecrireEvolutionCorrection();
+}
+
+function ecrireEvolutionCorrection() {
+  const zone = document.getElementById("evol-correction");
+  if (!zone) return;
+  const mesures = evolutionDonnees && evolutionDonnees.mesures;
+  const champs = ["pm1", "pm25", "pm10", "co2"].filter(c => mesures && mesures[c] && mesures[c].evolution
+    && Array.isArray(mesures[c].evolution.jours) && mesures[c].evolution.jours.length >= 2);
+  zone.replaceChildren();
+  zone.hidden = !champs.length;
+  if (!champs.length) return;
+  if (!champs.includes(evolutionChamp)) evolutionChamp = champs.includes("pm25") ? "pm25" : champs[0];
+
+  const champ = evolutionChamp, ev = mesures[champ].evolution, info = CHAMPS[champ];
+  const dec = info.decimales === 0 ? 0 : 1;
+  const signe = v => (v > 0 ? "+" : v < 0 ? "−" : "") + nb(Math.abs(v), dec);
+  const jours = ev.jours.map(j => ({ t: Date.parse(j.jour + "T12:00:00Z"), corr: j.corr }));
+  const courtes = [trad("evol.bas"), trad("evol.median"), trad("evol.haut")];
+
+  const tete = el("div", "evol-tete");
+  tete.append(el("p", "evol-titre", trad("evol.titre")));
+  if (champs.length > 1) {
+    const choix = el("div", "evol-choix");
+    champs.forEach(c => {
+      const b = el("button", "", nomChamp(c));
+      b.type = "button";
+      b.setAttribute("aria-pressed", String(c === champ));
+      b.addEventListener("click", () => { evolutionChamp = c; ecrireEvolutionCorrection(); });
+      choix.append(b);
+    });
+    tete.append(choix);
+  }
+  zone.append(tete, el("p", "evol-aide", trad("evol.aide")));
+
+  // Dessin (SVG fait main : pas besoin de Chart.js)
+  const L = 420, H = 210, g = 38, d = 74, hau = 12, bas = 26;   // marges gauche / droite / haut / bas
+  const NS = "http://www.w3.org/2000/svg";
+  const n = (tag, attrs, texte) => { const e = document.createElementNS(NS, tag); Object.entries(attrs || {}).forEach(([k, v]) => e.setAttribute(k, v)); if (texte !== undefined) e.textContent = texte; return e; };
+  const tous = jours.flatMap(j => j.corr).concat(0);
+  let mini = Math.min(...tous), maxi = Math.max(...tous);
+  const marge = (maxi - mini) * 0.12 || 1;
+  mini -= marge; maxi += marge;
+  const t0 = jours[0].t, t1 = jours[jours.length - 1].t;
+  const X = t => g + (t1 > t0 ? (t - t0) / (t1 - t0) : 0.5) * (L - g - d);
+  const Y = v => hau + (1 - (v - mini) / (maxi - mini)) * (H - hau - bas);
+
+  const svg = n("svg", { class: "evol-svg", viewBox: `0 0 ${L} ${H}`, role: "img", "aria-label": trad("evol.titre") + " : " + nomChamp(champ) });
+  [mini + marge, 0, maxi - marge].forEach((v, i) => {
+    if (i !== 1 && Math.abs(v) < (maxi - mini) * 0.05) return;
+    svg.append(n("line", { class: i === 1 ? "evol-zero" : "evol-grille", x1: g, x2: L - d, y1: Y(v), y2: Y(v) }));
+    svg.append(n("text", { x: g - 5, y: Y(v) + 4, "text-anchor": "end" }, v === 0 ? "0" : signe(v)));
+  });
+  svg.append(n("text", { x: g, y: H - 6, "text-anchor": "start" }, I18N.date(t0, { day: "numeric", month: "short" })));
+  if (t1 > t0) svg.append(n("text", { x: L - d, y: H - 6, "text-anchor": "end" }, I18N.date(t1, { day: "numeric", month: "short" })));
+  const traits = ["2 4", "", "7 3"], largeurs = [1.8, 2.8, 1.8], opacites = [0.6, 1, 0.6];
+  [0, 1, 2].forEach(i => {
+    const points = jours.map(j => `${X(j.t).toFixed(1)},${Y(j.corr[i]).toFixed(1)}`).join(" ");
+    const trait = n("polyline", { points, fill: "none", stroke: info.couleur, "stroke-width": largeurs[i], "stroke-linejoin": "round", "stroke-linecap": "round", opacity: opacites[i] });
+    if (traits[i]) trait.setAttribute("stroke-dasharray", traits[i]);
+    svg.append(trait);
+    const dernier = jours[jours.length - 1];
+    svg.append(n("circle", { cx: X(dernier.t), cy: Y(dernier.corr[i]), r: 3, fill: info.couleur, opacity: opacites[i] }));
+    svg.append(n("text", { x: X(dernier.t) + 7, y: Y(dernier.corr[i]) + 4 }, nb(ev.x_ref[i], dec) + " " + info.unite));
+  });
+  const curseur = n("line", { class: "evol-curseur", y1: hau, y2: H - bas, visibility: "hidden" });
+  svg.append(curseur);
+  zone.append(svg);
+
+  const lecture = el("p", "evol-lecture");
+  lecture.setAttribute("aria-live", "polite");
+  const dire = j => {
+    const date = I18N.date(j.t, { day: "numeric", month: "long" });
+    return date + " : " + j.corr.map((v, i) => courtes[i] + " " + signe(v)).join(" · ") + " " + info.unite;
+  };
+  lecture.textContent = dire(jours[jours.length - 1]);
+  const viser = e => {
+    const r = svg.getBoundingClientRect();
+    if (!r.width) return;
+    const x = (e.clientX - r.left) / r.width * L;
+    let k = 0, ecart = Infinity;
+    jours.forEach((j, i) => { const dx = Math.abs(X(j.t) - x); if (dx < ecart) { ecart = dx; k = i; } });
+    curseur.setAttribute("x1", X(jours[k].t)); curseur.setAttribute("x2", X(jours[k].t)); curseur.setAttribute("visibility", "visible");
+    lecture.textContent = dire(jours[k]);
+  };
+  svg.addEventListener("pointermove", viser);
+  svg.addEventListener("pointerdown", viser);
+  svg.addEventListener("pointerleave", () => { curseur.setAttribute("visibility", "hidden"); lecture.textContent = dire(jours[jours.length - 1]); });
+  zone.append(lecture);
+
+  const h = ev.h_ref !== null && ev.h_ref !== undefined && champ !== "co2";
+  zone.append(el("p", "evol-note", h ? trad("evol.note_h", { h: nb(ev.h_ref, 0) }) : trad("evol.note")));
 }
 
 function majOptionCorrection() {
@@ -9477,6 +9597,7 @@ function demarrer() {
     securise(() => { if (nuage) nuage.majLangue(); });
     securise(majTampon);
     securise(dessinerFleches);
+    securise(ecrireEvolutionCorrection);
     securise(majManifeste);
     securise(ecrireStatut);
     securise(ecrireEtat);

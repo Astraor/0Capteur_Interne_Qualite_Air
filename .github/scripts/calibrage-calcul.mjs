@@ -784,6 +784,30 @@ export function comparerModeles(champ, d, bilan) {
     sortie.apprentissage.push({ jour: listeJours[k], jours_appris: k, heures: ce.length, modele: base,
       rmse_brut: arrondi(rb, 2), rmse_modele: arrondi(rm, 2), gain_pct: rb > 0 ? arrondi(100 * (1 - rm / rb), 0) : null });
   }
+
+  // Évolution de la correction : pour chaque jour, le modèle de base appris sur TOUT ce qui précède (jusqu'à la fin de ce
+  // jour) = la correction telle qu'elle aurait été calculée ce soir-là. On la donne en écart (µg/m³ ou ppm) pour trois
+  // valeurs brutes fixes (bas / médiane / haut des mesures) et à l'humidité médiane : une courbe plate = correction
+  // stable, une courbe qui bouge = correction encore en train de se chercher. (Correction COMPLÈTE du modèle : la part
+  // appliquée w, connue seulement pour le calibrage du jour, n'y est pas mélangée.)
+  {
+    const xr = [0.1, 0.5, 0.9].map(q => quantile(d.x.filter(Number.isFinite), q));
+    const hv = co2 ? [] : d.h.filter(Number.isFinite);
+    const hr = hv.length ? mediane(hv) : undefined;
+    const dd = co2 ? 1 : 2;
+    sortie.evolution = { x_ref: xr.map(v => arrondi(v, dd)), h_ref: hr === undefined ? null : arrondi(hr, 0), jours: [] };
+    for (let k = 0; k < listeJours.length; k++) {
+      const jusque = d.jour.map((j, i) => (j <= listeJours[k] ? i : -1)).filter(i => i >= 0);
+      if (jusque.length < HEURES_MIN) continue;
+      const coef = ajusterModele(base, sousEnsemble(d, jusque));
+      if (!coef) continue;
+      const corr = xr.map(x => arrondi(predire(coef, x, hr) - x, dd));
+      if (corr.some(v => v === null)) continue;
+      sortie.evolution.jours.push({ jour: listeJours[k], heures: jusque.length, corr });
+    }
+    if (sortie.evolution.jours.length < 2) delete sortie.evolution;
+    else sortie.evolution.modele = base;
+  }
   return sortie;
 }
 
