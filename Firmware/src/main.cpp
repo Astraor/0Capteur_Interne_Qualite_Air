@@ -7524,7 +7524,7 @@ void diagnosticTls() {
 bool commandeAutoriseeADistance(const String &bas) {
   static const char* const AUTORISEES[] = {
     "aide", "help", "status", "verbose on", "verbose off", "calib", "reboot",
-    "wifi scan", "wifi connect", "maj", "maj installer", "diag tls",
+    "wifi scan", "wifi connect", "maj", "maj installer", "diag tls", "plantages",
     "correction", "correction on", "correction off",  // calibrage de l'ÉCRAN : sans effet sur les mesures envoyées
     "bt off", "bt on"   // Bluetooth coupé / rallumé au prochain démarrage (mémoire) ; il revient seul si le relais se tait
   };

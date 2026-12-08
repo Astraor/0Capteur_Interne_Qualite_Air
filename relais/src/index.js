@@ -26,7 +26,7 @@ export const NOMS_PAGES = ["co2", "aerer", "aérer", "pm1", "pm2.5", "pm25", "pm
 export const SUJETS_AIDE = ["page", "pages", "ecran", "écran", "lum", "nuit", "wifi", "maj", "bt", "bluetooth"];
 export const COMMANDES_AUTORISEES = [
   "aide", "help", "status", "verbose on", "verbose off", "calib", "reboot",
-  "wifi scan", "wifi connect", "maj", "maj installer", "diag tls",
+  "wifi scan", "wifi connect", "maj", "maj installer", "diag tls", "plantages",   // plantages : historique en lecture seule
   "correction", "correction on", "correction off",   // calibrage de l'écran (station de référence) : sans effet sur les envois
   "bt off", "bt on",   // Bluetooth coupé / rallumé au prochain démarrage (mémoire) ; revient seul si le relais se tait 30 min
   "page", ...["suivante", "+", "precedente", "précédente", "-", "fixe", "auto", ...NOMS_PAGES].map((m) => "page " + m),
@@ -35,7 +35,7 @@ export const COMMANDES_AUTORISEES = [
 // Commande hors liste : celles de ces familles (sans secret possible) partent quand même à la carte, qui répond par
 // l'aide de la commande (« page 1 » : les formes de « page ») ; celles qui peuvent contenir un mot de passe (Wi-Fi,
 // set...) ne quittent jamais le relais et ne sont pas écrites au journal.
-const FAMILLES_TRANSMISES = ["page", "aide", "help", "lum", "nuit", "verbose", "status", "calib", "maj", "reboot", "diag", "correction"];
+const FAMILLES_TRANSMISES = ["page", "aide", "help", "lum", "nuit", "verbose", "status", "calib", "maj", "reboot", "diag", "correction", "plantages"];
 const MOTS_USB = ["wifi", "set", "bt", "oublier", "vider_file"];
 // Après une commande de la console, la carte échange toutes les 1 s (au lieu de 2 s) pendant cette durée : la commande
 // suivante et les réponses arrivent plus vite.
