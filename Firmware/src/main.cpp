@@ -393,6 +393,7 @@ static const uint32_t BLOC_MIN_OCTETS                = 10000;     // plus grand 
 // Anti-blocage des envois (vus en simulation sur 4 jours : chacun arrêtait les envois sans faire planter la carte)
 static const unsigned long ESSAI_CLE_MS              = 900000UL;  // clé refusée (401) : nouvel essai toutes les 15 min, jamais d'arrêt définitif
 static const uint8_t       ECHECS_AVANT_RECONNEXION  = 5;         // POST sans réponse alors que « connecté » : on refait la connexion Wi-Fi
+static const unsigned long RECONNEXION_APRES_SILENCE_MS = 300000UL;   // ... et au moins 5 min sans la moindre réponse du serveur
 static const unsigned long SANS_REPONSE_REBOOT_MS    = 6UL * 3600000UL;  // 6 h connecté sans aucune réponse du serveur : redémarrage
 static const unsigned long ATTENTE_SERVEUR_MAX_MS    = 300000UL;  // délai demandé par le serveur (next_push_in_s) : 5 min au plus
 // Rattrapage PAR LOTS : un envoi porte plusieurs mesures stockées (liste « points », chacune datée par « ts » : le
@@ -1611,6 +1612,29 @@ unsigned long delaiConnexion(int8_t i) {
   return estEntreprise(i) ? WIFI_TIMEOUT_EAP_MS : WIFI_TIMEOUT_PSK_MS;
 }
 
+// Coupe le Wi-Fi SANS qu'une connexion HTTPS soit en cours ni ne puisse démarrer pendant la coupure. Un plantage dans la
+// pile réseau (tâche « tiT », udp_sendto : pointeur nul) arrivait quand une minuterie de lwIP (réessai DNS, bail DHCP)
+// envoyait un paquet pendant que l'interface Wi-Fi se défaisait. En tenant le verrou HTTPS (mutexTls) pendant la
+// coupure, aucune de NOS requêtes (donc aucune résolution DNS) n'est lancée à ce moment, et on laisse ensuite à la pile
+// le temps de finir de réagir à la déconnexion avant de rien refaire. Si le verrou n'est pas libre au bout de 2 s
+// (envoi bloqué), la coupure se fait quand même : la reconnexion ne doit jamais rester en attente.
+#if AIRCARTO_HTTPS || CONSOLE_DISTANTE
+static bool prendreVerrouTls(uint32_t ms);
+static void rendreVerrouTls();
+#endif
+static void coupureSure() {
+#if WIFI_ACTIVE
+#if AIRCARTO_HTTPS || CONSOLE_DISTANTE
+  const bool pris = prendreVerrouTls(2000);
+#endif
+  WiFi.disconnect(false, false);
+  delay(300);
+#if AIRCARTO_HTTPS || CONSOLE_DISTANTE
+  if (pris) rendreVerrouTls();
+#endif
+#endif
+}
+
 // Essaie de se connecter au réseau i (la réponse arrive plus tard : voir gererWiFi)
 void lancerConnexion(int8_t i) {
 #if WIFI_ACTIVE
@@ -1623,8 +1647,7 @@ void lancerConnexion(int8_t i) {
   if (avecBssid) apCourant = candidats[idxCandidat];
   else apCourant.bssidOk = false;
   reseauCourant = i;
-  WiFi.disconnect(false, false);
-  delay(50);
+  coupureSure();
   raisonDeco = 0;
   bool entreprise = r.eapId.length() > 0;
   if (entreprise) {
@@ -1694,7 +1717,7 @@ void journaliserEchecWifi(uint8_t r) {
 // Lance une recherche des réseaux visibles (asynchrone : la carte continue de tourner)
 void lancerScan() {
 #if WIFI_ACTIVE
-  WiFi.disconnect(false, false);
+  coupureSure();
   WiFi.scanDelete();
   WiFi.enableSTA(true);
   // Le scan est lancé directement dans le pilote (et non par WiFi.scanNetworks) : la bibliothèque abandonne sa propre
@@ -2049,7 +2072,7 @@ void gererWiFi(unsigned long now) {
       // encore l'ancienne connexion ouverte et refuse souvent le 1er essai (délai, « occupé »), le 2e passe. C'est
       // ce que faisait à la main « wifi connect » ; avant, la carte attendait 30 s, puis ne refaisait qu'UN essai,
       // refusé à son tour (le pilote ne retente plus seul : reconnexion automatique coupée).
-      WiFi.disconnect(false, false);
+      coupureSure();
       // (sauf réseau introuvable alors qu'il n'avait pas été vu au scan : essai « à l'aveugle », inutile de doubler)
       if (essaiCandidat == 0 && !(r == WIFI_REASON_NO_AP_FOUND && !apCourant.bssidOk)) {
         etatWifi = WIFI_REESSAI;
@@ -2239,6 +2262,46 @@ static const char* texteExceptionXtensa(uint32_t c) {
 }
 
 // Au démarrage : la trace n'est lue que si ce démarrage suit bien un plantage (ou un chien de garde), puis effacée.
+// ---------- Historique des plantages (mémoire permanente) ----------
+// La trace du dernier plantage (mémoire RTC) est perdue au plantage suivant, ou à une coupure de courant. Chaque
+// plantage est donc aussi recopié dans la mémoire permanente (NVS), dans un tampon circulaire des HIST_PLANTAGES_MAX
+// derniers : il survit aux redémarrages et aux mises à jour. Lecture : « plantages » (câble USB / Bluetooth) ou « status ».
+static const uint8_t HIST_PLANTAGES_MAX = 6;
+static const size_t  HIST_PLANTAGE_TAILLE = 320;
+static void historiquePlantagesAjouter(const char* texte) {
+  Preferences h;
+  if (!h.begin("plantages", false)) return;
+  uint32_t n = h.getUInt("n", 0);
+  char cle[4], ligne[HIST_PLANTAGE_TAILLE];
+  snprintf(cle, sizeof(cle), "e%u", (unsigned)(n % HIST_PLANTAGES_MAX));
+  snprintf(ligne, sizeof(ligne), "version %lu au redémarrage | %s", (unsigned long)FW_VERSION, texte);
+  h.putString(cle, ligne);
+  h.putUInt("n", n + 1);
+  h.end();
+}
+// Affiche les plus récents d'abord (au plus « combien »)
+static void historiquePlantagesAfficher(uint8_t combien) {
+  Preferences h;
+  if (!h.begin("plantages", true)) { Console.println("historique des plantages : mémoire illisible"); return; }
+  uint32_t n = h.getUInt("n", 0);
+  if (n == 0) { h.end(); Console.println("historique des plantages : aucun"); return; }
+  uint8_t vus = 0;
+  Console.printf("historique des plantages : %lu au total (les %u derniers, du plus récent au plus ancien)\n", (unsigned long)n,
+                 (unsigned)min<uint32_t>(n, min<uint32_t>(combien, HIST_PLANTAGES_MAX)));
+  for (uint32_t k = n; k > 0 && vus < combien && vus < HIST_PLANTAGES_MAX; k--, vus++) {
+    char cle[4];
+    snprintf(cle, sizeof(cle), "e%u", (unsigned)((k - 1) % HIST_PLANTAGES_MAX));
+    String ligne = h.getString(cle, "");
+    Console.printf("  #%lu : %s\n", (unsigned long)k, ligne.c_str());
+  }
+  h.end();
+}
+static void historiquePlantagesEffacer() {
+  Preferences h;
+  if (h.begin("plantages", false)) { h.clear(); h.end(); }
+  Console.println("historique des plantages effacé.");
+}
+
 void lireTracePlantage() {
   const esp_reset_reason_t r = esp_reset_reason();
   const bool plantage = (r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT);
@@ -2249,6 +2312,11 @@ void lireTracePlantage() {
   if (t.marque != MARQUE_TRACE_PLANTAGE || t.somme != sommeTrace(&t) || t.nbAppels > TRACE_NB_APPELS) {
     textePlantageDernier = "plantage sans trace (il a eu lieu trop tôt, ou la mémoire n'a pas été conservée)";
     Console.printf("Plantage précédent : %s.\n", textePlantageDernier.c_str());
+    {
+      char c[HIST_PLANTAGE_TAILLE - 40];
+      snprintf(c, sizeof(c), "cause %d (%s) : %s", (int)r, texteCauseRedemarrage(r), textePlantageDernier.c_str());
+      historiquePlantagesAjouter(c);
+    }
     return;
   }
   char appels[TRACE_NB_APPELS * 11 + 1] = "";
@@ -2260,6 +2328,11 @@ void lireTracePlantage() {
            (unsigned long)t.excvaddr, (unsigned long)t.pc, appels);
   textePlantageDernier = texte;
   Console.printf("Plantage précédent : %s\n", texte);
+  {
+    char c[HIST_PLANTAGE_TAILLE - 40];
+    snprintf(c, sizeof(c), "cause %d (%s) : %s", (int)r, texteCauseRedemarrage(r), texte);
+    historiquePlantagesAjouter(c);
+  }
   Console.println("  Pour trouver la ligne : xtensa-esp32-elf-addr2line -pfiaC -e .pio/build/esp32dev/firmware.elf <adresses ci-dessus> (avec le firmware.elf de CETTE version)");
 }
 
@@ -3331,9 +3404,14 @@ ResultatPush posterAuServeur(const String &payload, Stream *flux = nullptr, size
     echecsPush++; etatEnvoi = 2;
     // Le Wi-Fi se dit connecté mais rien ne passe (bail DHCP perdu, borne qui a changé de clé…) : gererWiFi ne le
     // voit pas (WiFi.status() reste « connecté »). Après quelques échecs de suite, on refait la connexion.
-    if (reseauOK() && ++echecsReseauConnecte >= ECHECS_AVANT_RECONNEXION) {
-      echecsReseauConnecte = 0;
-      demandeReconnexion = true;
+    // (et seulement si AUCUNE réponse n'est venue depuis RECONNEXION_APRES_SILENCE_MS : un « connexion refusée » passager côté
+    // serveur ne justifie pas de défaire le Wi-Fi, et chaque coupure est un risque pour la pile réseau)
+    if (reseauOK()) {
+      if (echecsReseauConnecte < 255) echecsReseauConnecte++;   // (plafonné : le compte attend maintenant la fin du silence)
+      if (echecsReseauConnecte >= ECHECS_AVANT_RECONNEXION && millis() - tDerniereReponse >= RECONNEXION_APRES_SILENCE_MS) {
+        echecsReseauConnecte = 0;
+        demandeReconnexion = true;
+      }
     }
     return PUSH_REESSAYER;
   }
@@ -6689,7 +6767,7 @@ void afficherAideDistante(uint8_t source) {
   Console.println("  Écran    page | page suivante | page precedente (ou + / -) | page fixe | page auto");
   Console.println("           page co2 | aerer | pm1 | pm2.5 | pm10 | atmo | courbe | wifi | etat");
   if (bt) Console.println("           lum | lum + | lum - | lum jour|nuit <1..10> | lum defaut | nuit <début> <fin> | nuit off");
-  Console.println("  Carte    status | verbose on | verbose off | reboot | calib (explications)");
+  Console.println("  Carte    status | verbose on | verbose off | reboot | calib (explications) | plantages | plantages effacer");
   Console.println("  Calibrage (station de référence)   correction | correction on | correction off");
   Console.println("  Mémoire  bt off | bt on   (Bluetooth coupé / rallumé au prochain démarrage, puis reboot)");
   Console.println("  Réseau   wifi scan | wifi connect | diag tls");
@@ -6751,7 +6829,7 @@ static void expliquerRefus(const String &bas, uint8_t source) {
   int sp = bas.indexOf(' ');
   String mot = (sp < 0) ? bas : bas.substring(0, sp);
   bool sansSecret = mot.startsWith("page") || mot.startsWith("lum") || mot == "nuit" || mot == "verbose" || mot == "maj" ||
-                    mot == "calib" || mot == "aide" || mot == "help" || mot == "status" || mot == "reboot" || mot == "diag" ||
+                    mot == "calib" || mot == "aide" || mot == "help" || mot == "status" || mot == "reboot" || mot == "diag" || mot == "plantages" ||
                     mot == "correction";
   String montre = sansSecret ? bas.substring(0, 40) : ((sp < 0) ? bas.substring(0, 20) : mot.substring(0, 20) + " ...");
   if (mot.startsWith("page")) {   // aussi « page1 », « pages »
@@ -6793,6 +6871,7 @@ void afficherStatus() {
   Console.printf("redémarrage : cause %d (%s) | boot %u\n", (int)esp_reset_reason(),
                  texteCauseRedemarrage(esp_reset_reason()), (unsigned)bootId);
   if (textePlantageDernier.length()) Console.printf("dernier plantage : %s\n", textePlantageDernier.c_str());
+  historiquePlantagesAfficher(3);
   Console.printf("uptime / mémoire : %lu s | %u octets libres (plus grand bloc : %u)\n", millis() / 1000UL,
                 (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
   Console.printf("réserve HTTPS : %u tampon(s) de %u octets, %u libre(s) | grands tampons hors réserve : %lu\n",
@@ -7270,6 +7349,10 @@ void executerCommande(const String &cmd) {
 #else
     Console.println("Mise à jour à distance désactivée (CONSOLE_DISTANTE 0).");
 #endif
+  } else if (bas == "plantages") {
+    historiquePlantagesAfficher(HIST_PLANTAGES_MAX);
+  } else if (bas == "plantages effacer") {   // câble USB / Bluetooth seulement (pas dans la liste blanche à distance)
+    historiquePlantagesEffacer();
   } else if (bas == "diag tls") {   // aussi à distance (lecture seule, aucun secret) : une fois par 5 min
     diagnosticTls();
   } else if (bas == "maj oublier") {   // câble USB seulement (pas dans la liste blanche)
