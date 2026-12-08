@@ -2282,7 +2282,9 @@ static void historiquePlantagesAjouter(const char* texte) {
 // Affiche les plus récents d'abord (au plus « combien »)
 static void historiquePlantagesAfficher(uint8_t combien) {
   Preferences h;
-  if (!h.begin("plantages", true)) { Console.println("historique des plantages : mémoire illisible"); return; }
+  // En lecture seule, ouvrir un espace qui n'existe pas encore (aucun plantage depuis la mise à jour) échoue : ce n'est
+  // pas une erreur, il n'y a simplement rien à lire.
+  if (!h.begin("plantages", true)) { Console.println("historique des plantages : aucun"); return; }
   uint32_t n = h.getUInt("n", 0);
   if (n == 0) { h.end(); Console.println("historique des plantages : aucun"); return; }
   uint8_t vus = 0;
