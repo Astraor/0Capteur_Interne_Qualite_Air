@@ -3220,7 +3220,7 @@ void reglerHeureDepuisServeur(JsonVariant v) {
 // ECART_HORLOGE_MAX_S, l'horloge est remise à l'heure du serveur (même bornes de sécurité que reglerHeureDepuisServeur).
 // Le texte d'un refus (« heure serveur : 1796643277 ») sert aussi quand le JSON n'a pas de server_time.
 static const int64_t ECART_HORLOGE_MAX_S = 5;   // sans NTP, c'est le serveur qui fait foi : on suit dès 5 s d'écart (durée de la réponse ~1-2 s)
-void corrigerHorlogeDepuisServeur(JsonVariant v, const String &corps) {
+void corrigerHorlogeDepuisServeur(JsonVariant v, const String &corps, const char* source = "serveur") {
   if (!heureValide()) return;   // sans heure valide : reglerHeureDepuisServeur s'en charge
   int64_t t = 0;
   if (v.is<const char*>()) {
@@ -3243,7 +3243,8 @@ void corrigerHorlogeDepuisServeur(JsonVariant v, const String &corps) {
   tv.tv_sec = (time_t)t;
   tv.tv_usec = 0;
   settimeofday(&tv, nullptr);
-  Console.printf("Horloge corrigée de %ld s d'après le serveur.\n", (long)-ecart);
+  Console.printf("Horloge corrigée de %ld s d'après %s (la carte avançait de %ld s, uptime %lu s).\n", (long)-ecart, source, (long)ecart,
+                 (unsigned long)(millis() / 1000UL));
 }
 
 // Un POST ; la réponse du serveur décide de la suite
@@ -3345,7 +3346,7 @@ ResultatPush posterAuServeur(const String &payload, Stream *flux = nullptr, size
   JsonDocument rep;
   long suivant = 0;
   if (!deserializeJson(rep, corps)) suivant = rep["next_push_in_s"] | 0L;
-  corrigerHorlogeDepuisServeur(rep["server_time"].as<JsonVariant>(), corps);   // réponse ou refus : l'heure du serveur recoupe le NTP
+  corrigerHorlogeDepuisServeur(rep["server_time"].as<JsonVariant>(), corps, "AirCarto");   // réponse ou refus : l'heure du serveur recoupe le NTP
   // une réponse aberrante (2 jours…) suspendait les envois d'autant : on plafonne
   suivant = constrain(suivant, 0L, (long)(ATTENTE_SERVEUR_MAX_MS / 1000UL));
 
@@ -4298,7 +4299,7 @@ static bool synchroniserRelais() {
   // heure du relais (Cloudflare, HTTPS vérifié) : règle l'horloge si AirCarto n'a pas pu le faire, sinon la recoupe
   if (!doc["now"].isNull()) {
     if (!heureValide()) reglerHeureDepuisServeur(doc["now"].as<JsonVariant>());
-    else corrigerHorlogeDepuisServeur(doc["now"].as<JsonVariant>(), String());
+    else corrigerHorlogeDepuisServeur(doc["now"].as<JsonVariant>(), String(), "le relais");
   }
   for (JsonVariant c : doc["cmds"].as<JsonArray>()) {
     const char* t = c.as<const char*>();
