@@ -4,272 +4,360 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
-<meta name="theme-color" content="#e6edf0">
+<meta name="theme-color" content="#0f1c2b">
 <title>Console · La Bonne M'Air</title>
-<!-- Icône d'onglet : le logo LED de la carte (version carrée, comme le site ; fabriquée par outils/icones.html).
-     Écrite dans la page (data:) : la politique de sécurité n'autorise aucun fichier extérieur. -->
+<!-- Icône d'onglet : le logo LED de la carte (fabriquée par outils/icones.html). Écrite dans la page (data:) :
+     la politique de sécurité n'autorise aucun fichier extérieur. -->
 <link rel="icon" type="image/png" sizes="64x64" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAEkUlEQVR4AexYTYgcRRR+VZlZyPbOHgQh4MGDB4+KJ8FLQFA8RYQcTEAJeBNRD4t6UxEVxKM3SUIgEQwSIYeg4MFLCCKCuQWWDTktIZPJz+wsm+3MdOqbzTdTqeneqsluOl09u+y3r+p7r16/91X1D6sl72d+/pVG0vq8Mb/wu8FqM2llRParZADnVbao3eCc6eUzMT3ltfqoAElyoDnfOtkQ/a8S+U4pdcjgQN7CGDjUbvC26eV79GR6Oy6mR7t2CtBo7k8+MUFXRMn7ZpFZY4eJbJ7oDkHWnZOvqh32pOQYemzuX/jI1DnsffjHHI9nM6W/MV0vGketf9FjptWXpufhyR4KYFQ5oZQkeZ2XtdPp2hWxkVfLdpy9FmPGYmwDvBJ5piH7fsZYm3viZaXUm5jMEpSSt9C7bg7koGzzM3esJcA2IdG60LsWrV6NtoOdFm5615JVUwD7vsXY7RWcDdcfNDe9a1HyfFBwHYNM79rXl+8t4PP78pflby68KIB7Pa8A7oK6zb0CzD18Cxxtn5M80L/bwmC3bNj3O8a2D+Oi68MHFPm9AhQtrAvvFeDwD6cEKGoYPqDIX3XeK0DVG5i2Pjc+WICzS+8JwAQYA5zHaoMFiLVBX917AvgUqrs/+ATgSQ9QEIwBzmO1wQLE2qCv7kIBsLuALwH9iAU4j8UWChBLAzut0yvAGTkrIdhpIb71+J634YsP9XsFCE0Ua5xXgObSebFxRA4LYHMY11aAWBsLrdt7AkITxRq3J0CsO7dbddf+BPiE8gqArzsbTGhzGJN/XGu/4zGeNg/W2Ahd7xUgNFGscV4BQr4CEVNbAWJtLLRu7wnAV18IQi/oi0v/6gpQFAdfHhif57M5xtF6BWBgXa1XANzfIdipQNyl5ustATh388IHkMcY4JwWXB7cvF4BmLCudiQA3uU22HDI/Y8Yxts5MCZfZLkj3C3GcU4/+d22IwF2O3Es+SYECLnfQ2KetgA8Oa7lyWJ9EwLQMSt2QgDczwD+ywNgHALEAoydVkB3pzifNg/j3Z1254ybEICOWbETAvD+pgCc+6wbz3mo5Q65NnR9URzzFZ2oCQGKEsXCT1vnhAC8h/EOBzj3WcQCjJu2kNB4dyfdeVGeopMwIUBRgrryGrsGPKkGkRsoys+dCfUz3rVcT55z17r+vRNwZv0LKQPuTlRlvncCytqJ9KvnBOD1+PSmJb/5f1dsjPh3DW9hxPcMb2HMfyibvTHIn+7dFRta1voDOmfN3pH2QMuFdkf+bEtpqJDK19XVjpZ0sFyhmkot5ZZeXdZyd/CtDLJSL1yFi6VyT270V77Wstw9L537l6pQVJk1/Lfvj0un5NMLW6/Bm+k7slnuMeAXGS2bn3upJTZG/C+GtzDiE8NbGPM/yVwyBvmjyaIcSVrtH/uH3gC3JcC19VXp9I+DmAVkki2ZPrsGsiUARpfvfCArawdlbTB0gKobskwupv30hX6vd5K9jQUAs7zxt1zsLKrr6W/qdv+aEWPdvCXgqSy2K8w82m+Zpv8RyU6bB/3H99e7r8nGxoq95gEAAAD//48n8rUAAAAGSURBVAMAnH8YGfgpKoYAAAAASUVORK5CYII=">
 <style>
-  /* Une station de mesure, pas un tableau de bord générique : boîtier clair couleur « brume », écran de journal
-     sombre encastré, et l'état de la carte affiché comme une case de l'indice ATMO (mêmes couleurs que le site).
-     Polices système seulement : la politique de sécurité de la page n'autorise aucun fichier extérieur. */
+  /* Console de la carte, version de décembre 2026.
+     Un pupitre de station de mesure : encre bleu nuit, la frise des échanges dessinée comme une rangée de LED de
+     l'écran de la carte, les couleurs de l'indice ATMO pour les états (et seulement pour eux), le cyan du logo pour ce
+     qui est en direct. Polices système seulement (la politique de sécurité de la page n'autorise aucun fichier
+     extérieur). Pas d'attribut style="..." ni onclick="..." : ils seraient bloqués (empreintes calculées par le relais). */
   :root {
-    --brume: #e6edf0;  --boitier: #f6f9fa; --ardoise: #15323c; --vent: #557280; --trait: #c9d6dc;
-    --ecran: #10262e;  --ecran-texte: #cfe1e6; --ecran-discret: #5f818c;
+    color-scheme: dark;
+    --encre: #0f1c2b;  --plaque: #15263a; --touche: #1c3249; --touche-bord: #2b4a66; --trait: #243d55;
+    --texte: #e4e8e3;  --brume: #8ea3b0;  --led: #00ffe6;  --led-sourd: #0d3a40;
+    --ecran: #08131d;  --ecran-texte: #cfdde0; --ecran-discret: #64808c;
     --atmo-bon: #50f0e6; --atmo-moyen: #50ccaa; --atmo-degrade: #f0e641; --atmo-mauvais: #ff5050;
-    --prudence: #b3261e; --prudence-fond: #fdecea;
-    --titre: Bahnschrift, "DIN Alternate", "Roboto Condensed", "Arial Narrow", "Segoe UI", system-ui, sans-serif;
-    --texte: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --danger: #ff7a6e; --danger-fond: #3a1c22;
+    --titre: "Bahnschrift SemiCondensed", Bahnschrift, "DIN Alternate", "DIN Condensed", "Roboto Condensed",
+             "Arial Narrow", system-ui, sans-serif;
+    --texte-police: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
-    --r: 14px;
   }
-  @media (prefers-color-scheme: dark) {
-    :root { --brume: #0e1c22; --boitier: #142830; --ardoise: #dbe8ec; --vent: #8aa6b1; --trait: #25414c;
-      --ecran: #08151a; --prudence: #ff8a80; --prudence-fond: #3a1614; }
+  @media (prefers-color-scheme: light) {
+    :root { color-scheme: light;
+      --encre: #e9eff0; --plaque: #f8fbfb; --touche: #ffffff; --touche-bord: #b9c9cf; --trait: #cdd9dd;
+      --texte: #13263a; --brume: #52687a; --led: #007f78; --led-sourd: #cfe9e7;
+      --danger: #b3261e; --danger-fond: #fbe9e7; }
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; min-height: 100%; background: var(--brume); color: var(--ardoise); font: 15px/1.5 var(--texte); }
+  html, body { margin: 0; min-height: 100%; background: var(--encre); color: var(--texte); font: 15px/1.5 var(--texte-police); }
   button, input { font: inherit; color: inherit; }
   button { cursor: pointer; }
-  :focus-visible { outline: 3px solid #2b8fa3; outline-offset: 2px; }
-  .cache { display: none !important; }
-  h1, h2 { font-family: var(--titre); font-weight: 600; letter-spacing: .01em; margin: 0; }
+  :focus-visible { outline: 3px solid var(--led); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+  h1, h2, h3 { font-family: var(--titre); font-weight: 600; margin: 0; line-height: 1.15; }
+  .discret { color: var(--brume); }
 
-  /* ---------- connexion : la carte elle-même. Un boîtier sombre, son panneau de LED qui rejoue l'animation de
-     démarrage (même dessin, mêmes couleurs que sur la vraie carte), puis le mot de passe. */
-  #connexion { min-height: 100vh; min-height: 100dvh; display: grid; grid-template-columns: minmax(0, 440px);
-    justify-content: center; align-content: center;
-    gap: 14px; padding: 24px 16px calc(24px + env(safe-area-inset-bottom)); }
-  .module { min-width: 0; background: var(--ecran); color: #e6f1f3; border-radius: 26px;
-    padding: 16px 16px 22px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px;
-    box-shadow: inset 0 1px 0 #ffffff1a, 0 30px 60px -30px #10262ecc; }
-  .panneau { min-width: 0; background: #050b0d; border-radius: 14px; padding: 10px; box-shadow: inset 0 0 0 1px #ffffff0d; }
-  #led { display: block; width: 100%; max-width: 100%; height: auto; aspect-ratio: 2 / 1; }
-  #formConnexion { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 0 6px; }
-  #formConnexion h1 { font-size: 24px; line-height: 1.15; color: #f2f8f9; }
-  #formConnexion p { margin: -6px 0 0; color: #8fb0ba; font-size: 14px; }
-  .champ { display: flex; align-items: stretch; border-radius: 12px; background: #0a1a20; border: 1px solid #ffffff21;
-    transition: border-color .15s, box-shadow .15s; }
-  .champ:focus-within { border-color: #00ffe6; box-shadow: 0 0 0 3px #00ffe626; }
+  /* ---------------- connexion : le panneau LED de la carte rejoue son démarrage, le mot de passe à côté */
+  #connexion { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center;
+    padding: 24px max(16px, env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+  .accueil { width: min(880px, 100%); display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 40px; align-items: center; }
+  .boitier { background: #050b10; border-radius: 22px; padding: 14px; box-shadow: inset 0 0 0 1px #ffffff12, 0 40px 80px -40px #000; }
+  #led { display: block; width: 100%; height: auto; aspect-ratio: 2 / 1; }
+  #formConnexion { display: grid; gap: 16px; }
+  #formConnexion h1 { font-size: 34px; letter-spacing: .005em; }
+  #formConnexion > p { margin: -8px 0 4px; color: var(--brume); max-width: 38ch; }
+  .champ { display: flex; border-radius: 10px; background: var(--plaque); border: 1px solid var(--touche-bord); }
+  .champ:focus-within { border-color: var(--led); box-shadow: 0 0 0 3px color-mix(in srgb, var(--led) 20%, transparent); }
   /* 16 px : en dessous, Safari sur iPhone zoome toute la page dès qu'on touche le champ */
-  #mdp { flex: 1; min-width: 0; padding: 13px 14px; border: 0; background: transparent; color: #f2f8f9; font-size: 16px; }
-  #mdp::placeholder { color: #6f909a; }
+  #mdp { flex: 1; min-width: 0; padding: 13px 14px; border: 0; background: transparent; font-size: 16px; }
   #mdp:focus-visible { outline: none; }
-  #voirMdp { border: 0; background: transparent; color: #8fb0ba; font-size: 13px; padding: 0 14px; border-radius: 0 12px 12px 0; }
-  #voirMdp:hover { color: #f2f8f9; }
-  .module .case { color: #a9c3ca; }
-  .module input[type=checkbox] { accent-color: #00ffe6; width: 16px; height: 16px; }
-  .ouvrir { padding: 13px 16px; border-radius: 12px; border: 0; background: #00ffe6; color: #032a27; font-weight: 650;
-    font-size: 15.5px; transition: filter .15s, transform .08s; }
-  .ouvrir:hover { filter: brightness(1.08); }
-  .ouvrir:active { transform: scale(.99); }
-  .ouvrir:disabled { filter: saturate(.3) brightness(.8); cursor: wait; }
-  .module .erreur { color: #ff9a9a; font-size: 14px; min-height: 1.2em; margin-top: -4px; }
-  .module .erreur:empty { display: none; }
-  .sous-module { margin: 0; padding: 0 8px; color: var(--vent); font-size: 13px; }
-  .case { display: flex; gap: 8px; align-items: center; color: var(--vent); font-size: 14px; }
+  #voirMdp { border: 0; background: transparent; color: var(--brume); font-size: 13.5px; padding: 0 14px; min-width: 76px; }
+  #voirMdp:hover { color: var(--texte); }
+  .case { display: flex; gap: 9px; align-items: center; color: var(--brume); font-size: 14px; }
+  .case input { accent-color: var(--led); width: 17px; height: 17px; margin: 0; }
+  .principal { padding: 13px 18px; border-radius: 10px; border: 0; background: var(--led); color: #03211f;
+    font-weight: 650; font-size: 15.5px; }
+  .principal:hover { filter: brightness(1.07); }
+  .principal:disabled { filter: saturate(.3); cursor: wait; }
+  .erreur { color: var(--danger); font-size: 14px; }
+  .erreur:empty { display: none; }
+  .note-usb { margin: 0; color: var(--brume); font-size: 13px; max-width: 42ch; }
 
-  /* ---------- console : commandes à gauche, écran du journal à droite (empilés sur téléphone) */
-  #console { display: grid; grid-template-columns: minmax(320px, 400px) 1fr; gap: 16px; padding: 16px;
+  /* ---------------- console : bandeau (état + frise des échanges), puis pupitre de commandes et journal */
+  #console { min-height: 100vh; min-height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr);
     height: 100vh; height: 100dvh; }
-  .colonne { display: flex; flex-direction: column; gap: 16px; min-height: 0; overflow-y: auto; padding-bottom: 4px; }
-  .colonne > * { flex-shrink: 0; }
+  .bandeau { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 14px 28px; align-items: center;
+    padding: 14px 22px 16px; border-bottom: 1px solid var(--trait); background: var(--plaque); }
+  .marque { display: flex; align-items: center; gap: 14px; min-width: 0; }
+  #ledMarque { width: 72px; height: 36px; border-radius: 6px; background: #050b10; display: block; }
+  .etat { display: grid; gap: 1px; min-width: 0; }
+  .etat-ligne { display: flex; align-items: center; gap: 10px; }
+  /* le voyant de la carte : couleur de l'indice ATMO, comme une LED de l'écran */
+  #voyant { width: 14px; height: 14px; border-radius: 50%; flex: none; background: var(--brume);
+    box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 0%, transparent); }
+  #voyant.en-ligne { background: var(--atmo-moyen); box-shadow: 0 0 10px var(--atmo-moyen); }
+  #voyant.lente { background: var(--atmo-degrade); box-shadow: 0 0 10px var(--atmo-degrade); }
+  #voyant.absente { background: var(--atmo-mauvais); box-shadow: 0 0 10px var(--atmo-mauvais); }
+  #etatMot { font: 600 25px/1.1 var(--titre); }
+  #etatDetail { color: var(--brume); font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  /* état de la carte : la case façon indice ATMO */
-  .etat { display: grid; grid-template-columns: 108px 1fr; gap: 14px; align-items: stretch; }
-  #indice { border-radius: var(--r); background: var(--trait); color: #0b2a30; display: grid; place-content: center;
-    text-align: center; padding: 12px 6px; min-height: 104px; transition: background-color .4s ease; }
-  #indice strong { font: 600 21px/1.05 var(--titre); }
-  #indice span { font-size: 12px; opacity: .8; margin-top: 4px; }
-  #indice.en-ligne { background: var(--atmo-bon); }
-  #indice.lente { background: var(--atmo-degrade); }
-  #indice.absente { background: var(--atmo-mauvais); color: #fff; }
-  .identite { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; }
-  .identite h1 { font-size: 23px; line-height: 1.1; }
-  #details { color: var(--vent); font-size: 13.5px; }
-  .session { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-top: 6px; }
-  .discret { white-space: nowrap; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--trait); background: transparent; font-size: 13px; color: var(--vent); }
-  .discret:hover { color: var(--ardoise); border-color: var(--vent); }
+  .pouls { min-width: 0; display: grid; gap: 6px; }
+  #frise { display: block; width: 100%; height: 30px; }
+  .pouls-texte { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; font-size: 13px; color: var(--brume); }
+  #prochain { color: var(--texte); }
+  #prochain.retard { color: var(--atmo-degrade); }
+  #mode { white-space: nowrap; }
 
-  /* commandes */
-  #groupes { display: grid; gap: 12px; }
-  .groupe { background: var(--boitier); border: 1px solid var(--trait); border-radius: var(--r); padding: 14px; display: grid; gap: 10px; }
-  .groupe h2 { font-size: 15px; color: var(--vent); }
-  .touches { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .touche { position: relative; text-align: left; padding: 11px 12px 10px; border-radius: 11px; border: 1px solid var(--trait);
-    background: var(--brume); display: grid; align-content: start; gap: 1px; min-height: 62px; overflow: hidden;
-    transition: border-color .15s, background-color .15s, transform .08s; }
-  .touche:hover:not(:disabled) { border-color: var(--vent); }
-  .touche:active:not(:disabled) { transform: scale(.98); }
-  .touche b { font-weight: 600; font-size: 14.5px; line-height: 1.25; }
-  .touche code { justify-self: start; margin-top: 3px; padding: 1px 6px; border-radius: 6px; font: 12px/1.5 var(--mono);
-    background: var(--boitier); border: 1px solid var(--trait); color: var(--ardoise); }
-  .touche small { color: var(--vent); font-size: 12.5px; }
-  .touche.large { grid-column: 1 / -1; }
-  /* pages de l'écran : petites touches sur 3 colonnes (nom + commande) */
+  .session { display: flex; align-items: center; gap: 10px; }
+  .menu { position: relative; }
+  .menu > summary { list-style: none; padding: 8px 14px; border-radius: 9px; border: 1px solid var(--touche-bord);
+    color: var(--brume); font-size: 13.5px; cursor: pointer; white-space: nowrap; }
+  .menu > summary::-webkit-details-marker { display: none; }
+  .menu > summary:hover, .menu[open] > summary { color: var(--texte); }
+  .menu-corps { position: absolute; right: 0; top: calc(100% + 8px); z-index: 20; width: 290px; padding: 14px;
+    border-radius: 12px; background: var(--plaque); border: 1px solid var(--touche-bord); box-shadow: 0 20px 40px -20px #000c;
+    display: grid; gap: 10px; font-size: 13.5px; }
+  .menu-corps p { margin: 0; color: var(--brume); }
+  .quota { display: grid; gap: 5px; }
+  .jauge { display: grid; grid-template-columns: 7.5em 1fr 3.2em; align-items: center; gap: 8px; color: var(--brume); font-size: 12.5px; }
+  .jauge i { display: block; height: 6px; border-radius: 3px; background: var(--trait); overflow: hidden; }
+  .jauge i b { display: block; height: 100%; width: 0; background: var(--atmo-moyen); }
+  .jauge.haut i b { background: var(--atmo-degrade); }
+  .jauge.critique i b { background: var(--atmo-mauvais); }
+  .jauge span:last-child { text-align: right; color: var(--texte); }
+  .lien-bouton { text-align: left; padding: 9px 12px; border-radius: 9px; border: 1px solid var(--touche-bord);
+    background: var(--touche); font-size: 13.5px; }
+  .lien-bouton.danger { color: var(--danger); }
+
+  /* bandeau d'alerte : quota du jour, relais injoignable, pause */
+  .alerte { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 9px 14px; border-radius: 10px; font-size: 13.5px; background: color-mix(in srgb, var(--atmo-degrade) 14%, var(--plaque));
+    border: 1px solid color-mix(in srgb, var(--atmo-degrade) 45%, transparent); }
+  .alerte.grave { background: var(--danger-fond); border-color: color-mix(in srgb, var(--danger) 50%, transparent); }
+  .alerte button { flex: none; padding: 7px 14px; border-radius: 8px; border: 1px solid currentColor; background: transparent; font-weight: 600; }
+
+  .plan { display: grid; grid-template-columns: minmax(340px, 460px) minmax(0, 1fr); min-height: 0; }
+
+  /* ---------------- pupitre : les touches de commande */
+  .pupitre { min-height: 0; overflow-y: auto; padding: 20px 22px 18px; border-right: 1px solid var(--trait);
+    display: grid; align-content: start; gap: 22px; }
+  #groupes { display: grid; gap: 26px; }
+  /* retour d'une commande : collé en bas du pupitre, sous la touche qu'on vient d'appuyer */
+  #retour { position: sticky; bottom: 0; z-index: 3; margin: 0 -8px; padding: 10px 14px; border-radius: 10px;
+    font-size: 13.5px; background: var(--plaque); border: 1px solid var(--touche-bord); box-shadow: 0 -12px 24px -12px #0009; }
+  #retour:empty { display: none; }
+  #retour.ok { color: var(--atmo-moyen); border-color: color-mix(in srgb, var(--atmo-moyen) 45%, transparent); }
+  #retour.err { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 50%, transparent); }
+  .groupe { display: grid; gap: 9px; }
+  .groupe h2 { font-size: 16px; color: var(--texte); display: flex; align-items: center; gap: 12px; }
+  .groupe h2::after { content: ""; flex: 1; height: 1px; background: var(--trait); }
+  .touches { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .touches.compact { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .touches.compact .touche { min-height: 50px; padding: 9px 10px 8px; }
+  /* une touche de pupitre : tranche plus épaisse en bas, enfoncée au clic */
+  .touche { position: relative; display: grid; align-content: start; gap: 2px; text-align: left; min-height: 64px;
+    padding: 10px 12px 11px; border-radius: 9px; border: 1px solid var(--touche-bord); border-bottom-width: 3px;
+    background: var(--touche); overflow: hidden; transition: transform .06s, border-color .15s; }
+  .touche:hover:not(:disabled) { border-color: var(--brume); }
+  .touche:active:not(:disabled) { transform: translateY(2px); border-bottom-width: 1px; margin-bottom: 2px; }
+  .touche b { font-weight: 600; font-size: 14.5px; line-height: 1.25; }
+  .touche small { color: var(--brume); font-size: 12.5px; line-height: 1.35; }
   .touche small:empty { display: none; }
-  .touche:disabled { cursor: default; opacity: .55; }
-  .touche.prudente b { color: var(--prudence); }
-  .touche.a-confirmer { background: var(--prudence-fond); border-color: var(--prudence); }
-  .touche.a-confirmer b { color: var(--prudence); }
-  /* une commande envoyée : la touche se remplit jusqu'à ce que la carte la prenne */
-  .touche::after { content: ""; position: absolute; left: 0; bottom: 0; height: 3px; width: 0; background: #2b8fa3; }
-  .touche.envoyee::after { animation: attente 8s linear forwards; }
-  .touche.recue::after { width: 100%; background: var(--atmo-moyen); transition: opacity .6s .8s; opacity: 0; }
-  @keyframes attente { from { width: 0; } to { width: 92%; } }
-  /* quota Cloudflare du jour et pause automatique */
-  #quota { font-size: 12.5px; color: var(--vent); }
-  #quota.alerte { color: var(--prudence); }
-  .pause { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 14px;
-    border-radius: var(--r); border: 1px solid var(--trait); background: var(--boitier); font-size: 13.5px; }
-  .pause button { flex: none; padding: 7px 14px; border-radius: 10px; border: 1px solid var(--vent); background: var(--brume);
-    font-weight: 600; }
-  #retour { font-size: 13.5px; color: var(--vent); min-height: 1.4em; padding: 0 4px; margin: -6px 0 -6px; }
-  #retour.err { color: var(--prudence); }
+  .touche code { justify-self: start; margin-top: 4px; font: 12px/1.4 var(--mono); color: color-mix(in srgb, var(--led) 72%, var(--brume)); }
+  .touche.large { grid-column: 1 / -1; }
+  .touches.compact .touche { min-height: 0; padding: 9px 10px; }
+  .touche:disabled { cursor: default; opacity: .5; }
+  .touche.prudente b { color: var(--danger); }
+  .touche.a-confirmer { background: var(--danger-fond); border-color: var(--danger); }
+  .touche.a-confirmer b, .touche.a-confirmer small { color: var(--danger); }
+  /* commande envoyée : un filet se remplit jusqu'à ce que la carte la prenne, puis passe au vert */
+  .touche::after { content: ""; position: absolute; left: 0; bottom: 0; height: 3px; width: 0; background: var(--led); }
+  .touche.envoyee::after { width: var(--attente, 90%); transition: width var(--duree, 8s) linear; }
+  .touche.recue::after { width: 100%; background: var(--atmo-moyen); transition: opacity .6s .9s; opacity: 0; }
 
-  /* écran du journal */
-  .ecran { position: relative; background: var(--ecran); color: var(--ecran-texte); border-radius: 18px; display: flex; flex-direction: column;
-    min-height: 0; overflow: hidden; box-shadow: inset 0 0 0 1px #ffffff10; }
-  .ecran-haut { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 12px 16px; border-bottom: 1px solid #ffffff14; }
-  .l.masquee { display: none; }
-  .ecran-haut h2 { font-size: 15px; }
-  /* jour des lignes en haut de l'écran : remplace l'ancien intertitre collé, qui masquait la première ligne lue */
-  #jourVu { flex: 1 0 auto; white-space: nowrap; color: var(--ecran-discret); font-size: 13px; }
+  /* ---------------- colonne de droite : suivi de mise à jour, puis le journal */
+  .droite { min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 14px; padding: 14px 18px 18px; }
+  .droite > .maj[hidden] + .ecran { grid-row: 1 / -1; }
+
+  /* suivi d'une mise à jour : une suite d'étapes (ordre réel), avec la progression du téléchargement */
+  .maj { border-radius: 14px; background: var(--plaque); border: 1px solid var(--trait); padding: 14px 16px 16px; display: grid; gap: 12px; }
+  .maj-tete { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .maj-tete h2 { font-size: 19px; }
+  #majChrono { font: 13px var(--mono); color: var(--brume); }
+  .etapes { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; counter-reset: etape; }
+  .etapes li { counter-increment: etape; display: grid; gap: 6px; font-size: 12.5px; color: var(--brume); }
+  .etapes li::before { content: ""; height: 5px; border-radius: 3px; background: var(--trait); }
+  .etapes li.faite { color: var(--texte); }
+  .etapes li.faite::before { background: var(--atmo-moyen); }
+  .etapes li.active { color: var(--texte); font-weight: 600; }
+  .etapes li.active::before { background: var(--led); animation: clignote 1.2s ease-in-out infinite; }
+  .etapes li.echec { color: var(--danger); font-weight: 600; }
+  .etapes li.echec::before { background: var(--danger); }
+  @keyframes clignote { 50% { opacity: .35; } }
+  #majTexte { margin: 0; font-size: 14px; }
+  .barre { height: 8px; border-radius: 4px; background: var(--trait); overflow: hidden; }
+  .barre b { display: block; height: 100%; width: 0; background: var(--led); transition: width .4s linear; }
+  .maj-pied { display: flex; justify-content: space-between; gap: 12px; color: var(--brume); font-size: 12.5px; }
+  .maj-pied button { border: 0; background: none; color: var(--brume); text-decoration: underline; padding: 0; font-size: 12.5px; }
+
+  /* le journal : un écran encastré, toujours sombre */
+  .ecran { position: relative; min-height: 0; display: flex; flex-direction: column; border-radius: 14px; overflow: hidden;
+    background: var(--ecran); color: var(--ecran-texte); box-shadow: inset 0 0 0 1px #ffffff10; }
+  .ecran-haut { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 14px; border-bottom: 1px solid #ffffff14; }
+  .ecran-haut h2 { font-size: 16px; color: #eef4f3; }
+  #jourVu { color: var(--ecran-discret); font-size: 13px; white-space: nowrap; }
+  .ecran-outils { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+  #filtre { width: 13em; padding: 6px 10px; border-radius: 8px; border: 1px solid #ffffff24; background: #ffffff0a; color: #eef4f3; font-size: 13px; }
+  #filtre::placeholder { color: var(--ecran-discret); }
   .ecran .case { color: var(--ecran-discret); font-size: 13px; }
-  .ecran .discret { border-color: #ffffff24; color: var(--ecran-discret); }
-  .ecran .discret:hover { color: var(--ecran-texte); }
-  #journal { position: relative; flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 10px 0 14px; font: 12.5px/1.55 var(--mono); }
-  .l { display: grid; grid-template-columns: 9ch 1fr; gap: 10px; padding: 0 16px; white-space: pre-wrap; word-break: break-word; }
+  .ecran .case input { accent-color: #00ffe6; width: 15px; height: 15px; }
+  .outil { padding: 5px 11px; border-radius: 8px; border: 1px solid #ffffff24; background: transparent; color: var(--ecran-discret); font-size: 13px; }
+  .outil:hover { color: #eef4f3; }
+  #journal { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 8px 0 16px; font: 12.5px/1.6 var(--mono); }
+  .l { display: grid; grid-template-columns: 9ch 1fr; gap: 12px; padding: 0 14px; white-space: pre-wrap; word-break: break-word; }
+  .l:hover { background: #ffffff07; }
   .l time { color: var(--ecran-discret); }
-  /* intertitre de chaque jour (le relais garde jusqu'à 7 jours de journal), dans le fil des lignes. Il n'est plus collé
-     en haut de l'écran : il y cachait les réponses qu'on lisait. Le jour en cours de lecture est rappelé par #jourVu. */
-  .jour { display: flex; align-items: center; gap: 10px; padding: 6px 16px 5px;
-    margin-top: 6px; font: 600 12.5px/1.4 var(--texte); }
-  .jour:first-child { margin-top: 0; }
-  .jour span { padding: 2px 10px; border-radius: 999px; background: #ffffff14; color: var(--ecran-texte); white-space: nowrap; }
-  .jour.auj span { background: #00ffe621; color: #9ff5ec; }
-  .jour::after { content: ""; flex: 1; height: 1px; background: #ffffff1c; }
-  .jour.masquee { display: none; }
-  .l.cmd span { color: #7fd6e3; }
-  .l.err span { color: #ff8f8f; }
-  .l.ok span { color: #7ee0b0; }
-  .l.sep span { color: var(--atmo-degrade); }
-  #vide { color: var(--ecran-discret); padding: 20px 16px; font: 14px/1.5 var(--texte); max-width: 60ch; }
-  /* lecture plus haut dans le journal : les nouvelles lignes ne font plus sauter la vue, ce bouton y ramène */
-  #versBas { position: absolute; right: 14px; bottom: 14px; z-index: 2; padding: 9px 14px; border-radius: 999px; border: 0;
-    background: #00ffe6; color: #032a27; font-weight: 650; font-size: 13.5px; box-shadow: 0 6px 18px -6px #000c; }
+  .l.cmd span { color: #7fe8f0; }
+  .l.err span { color: #ff9b93; }
+  .l.ok span { color: #8ee8b8; }
+  .l.sep span { color: #f0e641; }
+  .l.masquee, .jour.masquee { display: none; }
+  /* intertitre de chaque jour (le relais garde jusqu'à 7 jours de journal), dans le fil des lignes */
+  .jour { display: flex; align-items: center; gap: 10px; padding: 10px 14px 4px; font: 600 12.5px/1.4 var(--texte-police); color: var(--ecran-discret); }
+  .jour::after { content: ""; flex: 1; height: 1px; background: #ffffff18; }
+  .jour.auj { color: #9ff5ec; }
+  #vide { color: var(--ecran-discret); padding: 22px 16px; font: 14px/1.55 var(--texte-police); max-width: 60ch; }
+  #versBas { position: absolute; right: 14px; bottom: 14px; z-index: 2; padding: 9px 15px; border-radius: 999px; border: 0;
+    background: #00ffe6; color: #03211f; font-weight: 650; font-size: 13.5px; box-shadow: 0 8px 20px -8px #000; }
 
-  /* onglets du téléphone : cachés sur grand écran */
   .onglets { display: none; }
 
-  /* ---------- téléphone et petite tablette : deux onglets en bas de l'écran, « Commandes » et « Journal », au lieu de
-     tout empiler (le journal se retrouvait loin sous les commandes, il fallait défiler pour lire chaque réponse). */
+  /* ---------------- moyens écrans : la frise passe sous l'état */
+  @media (max-width: 1180px) {
+    .bandeau { grid-template-columns: minmax(0, 1fr) auto; }
+    .pouls { grid-column: 1 / -1; grid-row: 2; }
+  }
+  /* ---------------- téléphone : bandeau compact, deux onglets en bas (Commandes / Journal) */
   @media (max-width: 860px) {
-    #console { --nav: 68px; display: block; height: auto;
-      padding: 12px max(12px, env(safe-area-inset-right)) calc(var(--nav) + 12px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
-    .colonne { overflow: visible; }
-    #console[data-vue="commandes"] .ecran, #console[data-vue="journal"] .colonne { display: none; }
-    .ecran { height: calc(100vh - var(--nav) - 24px); height: calc(100dvh - var(--nav) - 24px - env(safe-area-inset-bottom)); border-radius: 14px; }
-    .ecran-haut { padding: 10px 12px; gap: 4px 10px; }
-    .ecran-haut .discret { min-height: 36px; padding: 6px 10px; font-size: 13px; }
-    .ecran-haut .case { min-height: 36px; font-size: 13px; gap: 6px; }
-    .ecran-haut .long { display: none; }   /* « Erreurs » : toute la barre tient sur une ligne */
-    .l { gap: 6px; padding: 0 12px; }
-    .jour { padding: 6px 12px 5px; }
-    .etat { grid-template-columns: 96px 1fr; }
-    .onglets { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; position: fixed; left: 0; right: 0; bottom: 0; z-index: 5;
+    .accueil { grid-template-columns: minmax(0, 1fr); gap: 22px; max-width: 460px; }
+    #formConnexion h1 { font-size: 28px; }
+    #console { --nav: 66px; height: auto; display: block;
+      padding-bottom: calc(var(--nav) + env(safe-area-inset-bottom)); }
+    .bandeau { position: sticky; top: 0; z-index: 10; padding: 10px max(14px, env(safe-area-inset-right)) 12px max(14px, env(safe-area-inset-left)); gap: 10px 14px; }
+    #ledMarque { display: none; }
+    #etatMot { font-size: 21px; }
+    .plan { display: block; }
+    .pupitre { border: 0; overflow: visible; padding: 14px max(14px, env(safe-area-inset-right)) 18px max(14px, env(safe-area-inset-left)); }
+    .droite { padding: 12px max(10px, env(safe-area-inset-right)) 12px max(10px, env(safe-area-inset-left)); }
+    #console[data-vue="commandes"] .droite, #console[data-vue="journal"] .pupitre { display: none; }
+    .ecran { height: calc(100dvh - var(--nav) - var(--bandeau, 120px) - 24px - env(safe-area-inset-bottom)); min-height: 300px; }
+    .etapes { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+    .etapes li { grid-template-columns: 26px 1fr; align-items: center; }
+    .etapes li::before { height: 5px; }
+    #filtre { width: 100%; order: 9; }
+    .ecran-outils { margin-left: 0; width: 100%; }
+    .menu-corps { position: fixed; left: 12px; right: 12px; top: auto; width: auto; }
+    .onglets { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; position: fixed; left: 0; right: 0; bottom: 0; z-index: 15;
       padding: 8px max(12px, env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
-      background: var(--boitier); border-top: 1px solid var(--trait); }
-    .onglets button { position: relative; min-height: 50px; border-radius: 12px; border: 1px solid var(--trait); background: var(--brume);
+      background: var(--plaque); border-top: 1px solid var(--trait); }
+    .onglets button { min-height: 50px; border-radius: 11px; border: 1px solid var(--trait); background: var(--encre);
       font-weight: 650; font-size: 15px; display: flex; align-items: center; justify-content: center; gap: 8px; }
-    .onglets button[aria-selected="true"] { background: var(--ardoise); border-color: var(--ardoise); color: var(--brume); }
-    .onglets .nb { min-width: 22px; padding: 1px 7px; border-radius: 999px; background: #2b8fa3; color: #fff; font-size: 12.5px; line-height: 20px; }
-    .onglets .nb.err { background: var(--prudence); }
+    .onglets button[aria-selected="true"] { background: var(--texte); border-color: var(--texte); color: var(--encre); }
+    .onglets .nb { min-width: 22px; padding: 0 7px; border-radius: 999px; background: var(--led); color: #03211f; font-size: 12.5px; line-height: 21px; }
+    .onglets .nb.err { background: var(--atmo-mauvais); color: #fff; }
   }
-  @media (max-width: 380px) {
-    .touches.compact { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  }
-  /* au doigt : cibles d'au moins 40 px de haut, cases à cocher plus grandes */
+  @media (max-width: 380px) { .touches.compact { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  /* au doigt : cibles d'au moins 44 px */
   @media (pointer: coarse) {
-    .discret { min-height: 40px; padding: 8px 14px; font-size: 14px; }
-    .case { min-height: 40px; }
-    .case input[type=checkbox], .module input[type=checkbox] { width: 20px; height: 20px; }
-    .pause button { min-height: 44px; }
-    #voirMdp { min-width: 72px; }
-    .touches.compact .touche { min-height: 56px; }
+    .outil, .menu > summary, .lien-bouton { min-height: 44px; }
+    .case { min-height: 44px; }
+    .touches.compact .touche { min-height: 52px; }
+    .alerte button { min-height: 44px; }
   }
   @media (prefers-reduced-motion: reduce) {
-    *, *::after { transition: none !important; animation: none !important; }
+    *, *::after, *::before { transition: none !important; animation: none !important; }
   }
 </style>
 </head>
 <body>
 
-<section id="connexion">
-  <div class="module">
-    <div class="panneau">
+<section id="connexion" aria-labelledby="titreConnexion">
+  <div class="accueil">
+    <div class="boitier">
       <canvas id="led" role="img" aria-label="Logo de la carte sur son écran à LED : la basilique, LA BONNE M'AIR et la barre des niveaux ATMO"></canvas>
     </div>
     <form id="formConnexion" autocomplete="on">
-      <h1>Console de la carte</h1>
-      <p>Suivre la carte et lui envoyer des commandes, depuis un ordinateur ou un téléphone.</p>
+      <h1 id="titreConnexion">Console de la carte</h1>
+      <p>Suivre la carte, lire son journal et lui envoyer des commandes, depuis un ordinateur ou un téléphone.</p>
       <input type="text" name="username" autocomplete="username" value="console" hidden>
       <div class="champ">
         <input id="mdp" type="password" placeholder="Mot de passe de la console" autocomplete="current-password"
                aria-label="Mot de passe de la console" required>
         <button type="button" id="voirMdp" aria-pressed="false">Afficher</button>
       </div>
-      <label class="case"><input id="souvenir" type="checkbox"> Rester connecté sur cet appareil (30 jours)</label>
-      <button class="ouvrir" type="submit" id="ouvrir">Ouvrir la console</button>
+      <label class="case"><input id="souvenir" type="checkbox"> Rester connecté sur cet appareil pendant 30 jours</label>
+      <button class="principal" type="submit" id="ouvrir">Ouvrir la console</button>
       <div class="erreur" id="erreurConnexion" role="alert"></div>
+      <p class="note-usb">Le Wi-Fi, la clé AirCarto et le jeton se règlent seulement au câble USB, jamais depuis cette page.</p>
     </form>
   </div>
-  <p class="sous-module">Wi-Fi, clé AirCarto et jeton se règlent seulement au câble USB, jamais depuis cette page.</p>
 </section>
 
-<main id="console" class="cache" data-vue="commandes">
-  <div class="colonne">
-    <section class="etat" aria-live="polite">
-      <div id="indice"><strong id="indiceMot">…</strong><span id="indiceAge"></span></div>
-      <div class="identite">
-        <h1>La Bonne M'Air</h1>
-        <div id="details">Connexion au relais…</div>
-        <div id="quota"></div>
-        <div class="session">
-          <button class="discret" id="deconnexion" title="Fermer la session sur cet appareil">Se déconnecter</button>
-          <button class="discret" id="partout" title="Téléphone perdu, mot de passe partagé…">Déconnecter tous les appareils</button>
-        </div>
+<main id="console" data-vue="commandes" hidden>
+  <header class="bandeau" id="bandeau">
+    <div class="marque">
+      <canvas id="ledMarque" aria-hidden="true"></canvas>
+      <div class="etat" aria-live="polite">
+        <div class="etat-ligne"><span id="voyant"></span><h1 id="etatMot">Connexion…</h1></div>
+        <div id="etatDetail">Lecture de l'état au relais</div>
       </div>
-    </section>
-    <div id="pause" class="pause cache" role="status">
-      <span>Console en pause après 5 min sans activité : la carte est revenue à un échange toutes les 30 s.</span>
-      <button type="button" id="reprendre">Reprendre</button>
     </div>
-    <div id="retour" role="status"></div>
-    <div id="groupes"></div>
-  </div>
+    <div class="pouls">
+      <canvas id="frise" role="img" aria-label="Échanges de la carte avec le relais"></canvas>
+      <div class="pouls-texte">
+        <span id="dernier">Aucun échange vu pour l'instant</span>
+        <span id="prochain"></span>
+        <span id="mode"></span>
+      </div>
+    </div>
+    <div class="session">
+      <details class="menu" id="menuSession">
+        <summary>Session et quota</summary>
+        <div class="menu-corps">
+          <div class="quota" id="quota"><p>Quota Cloudflare du jour : pas encore lu.</p></div>
+          <p id="quotaNote"></p>
+          <button type="button" class="lien-bouton" id="deconnexion">Se déconnecter de cet appareil</button>
+          <button type="button" class="lien-bouton danger" id="partout">Déconnecter tous les appareils</button>
+        </div>
+      </details>
+    </div>
+    <div class="alerte" id="alerte" role="status" hidden><span id="alerteTexte"></span><button type="button" id="alerteBouton" hidden>Reprendre</button></div>
+  </header>
 
-  <section class="ecran" aria-label="Journal de la carte">
-    <div class="ecran-haut">
-      <h2>Journal de la carte</h2>
-      <span id="jourVu"></span>
-      <label class="case"><input type="checkbox" id="erreursSeules"> Erreurs<span class="long"> seulement</span></label>
-      <label class="case"><input type="checkbox" id="suivre" checked> Suivre</label>
-      <button class="discret" id="copier" title="Copier les lignes affichées (pour les transmettre)">Copier</button>
-      <button class="discret" id="effacer" title="Vider le journal gardé par le relais">Vider</button>
+  <div class="plan">
+    <section class="pupitre" aria-label="Commandes">
+      <div id="groupes"></div>
+      <p id="retour" role="status"></p>
+    </section>
+
+    <div class="droite">
+      <section class="maj" id="majPanneau" aria-live="polite" hidden>
+        <div class="maj-tete"><h2 id="majTitre">Mise à jour</h2><span id="majChrono"></span></div>
+        <ol class="etapes" id="majEtapes">
+          <li>Vérification</li><li>Téléchargement</li><li>Installation</li><li>Redémarrage</li><li>Validation</li>
+        </ol>
+        <div class="barre" id="majBarre" hidden><b id="majBarreRemplie"></b></div>
+        <p id="majTexte"></p>
+        <div class="maj-pied"><span id="majPied"></span><button type="button" id="majFermer">Masquer</button></div>
+      </section>
+
+      <section class="ecran" aria-label="Journal de la carte">
+        <div class="ecran-haut">
+          <h2>Journal</h2>
+          <span id="jourVu"></span>
+          <div class="ecran-outils">
+            <input id="filtre" type="search" placeholder="Filtrer les lignes" aria-label="Filtrer les lignes du journal">
+            <label class="case"><input type="checkbox" id="erreursSeules"> Erreurs</label>
+            <label class="case"><input type="checkbox" id="suivre" checked> Suivre</label>
+            <button type="button" class="outil" id="copier" title="Copier les lignes affichées, avec leur date">Copier</button>
+            <button type="button" class="outil" id="effacer" title="Vider le journal gardé par le relais">Vider</button>
+          </div>
+        </div>
+        <div id="journal"><div id="vide">Rien pour l'instant. La carte envoie son journal toutes les 20 s, et toutes les 2 s tant que cette page est ouverte.</div></div>
+        <button type="button" id="versBas" hidden>Dernières lignes</button>
+      </section>
     </div>
-    <div id="journal"><div id="vide">Rien pour l'instant. La carte envoie son journal toutes les 30 s, puis toutes les 2 s tant que cette page est ouverte et utilisée.</div></div>
-    <button type="button" id="versBas" class="cache">↓ Dernières lignes</button>
-  </section>
+  </div>
 
   <nav class="onglets" role="tablist" aria-label="Affichage">
     <button type="button" role="tab" id="ongletCommandes" data-vue="commandes" aria-selected="true">Commandes</button>
-    <button type="button" role="tab" id="ongletJournal" data-vue="journal" aria-selected="false">Journal <span class="nb cache" id="nonLues"></span></button>
+    <button type="button" role="tab" id="ongletJournal" data-vue="journal" aria-selected="false">Journal <span class="nb" id="nonLues" hidden></span></button>
   </nav>
 </main>
-
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
@@ -333,13 +421,16 @@ const GROUPES = [
 localStorage.removeItem("mdp"); sessionStorage.removeItem("mdp");   // (très ancienne version : mot de passe gardé)
 // Le navigateur ne garde qu'un jeton de session (12 h, ou 30 jours), révocable et annulé si le mot de passe change.
 let jeton = localStorage.getItem("jeton") || sessionStorage.getItem("jeton") || "";
-let dernierId = 0, minuterie = null, echecs = 0, carte = {}, publiee = null, enAttente = 0;
-// Rythme des relevés : donné par le relais (2 s, 15 s en mode économie, 60 s quand le quota Cloudflare du jour est
-// presque atteint). Sans clic, frappe ni mouvement pendant PAUSE_INACTIF_MS, la page se met en pause : une console
-// oubliée dans un coin de l'écran ne consomme plus rien, et la carte revient à un échange toutes les 30 s.
+let dernierId = 0, minuterie = null, echecs = 0, carte = {}, publiee = null, enAttente = 0, quotaNiveau = 0;
+// Écart entre l'horloge du relais et celle de cet appareil : les durées (« il y a 4 s ») suivent l'horloge du relais.
+let decalage = 0;
+const maintenantRelais = () => Date.now() + decalage;
+// Rythme des relevés : donné par le relais (2 s ; 15 s en mode économie ; 60 s quand le quota Cloudflare du jour est
+// presque atteint ; 1 s pendant une mise à jour). Sans clic, frappe ni mouvement pendant PAUSE_INACTIF_MS (et hors mise
+// à jour), la page se met en pause : une console oubliée ne consomme plus rien, la carte revient à 20 s.
 const PAUSE_INACTIF_MS = 5 * 60000;
 let rythme = 2000, derniereActivite = Date.now(), enPause = false;
-const toucheDe = {};          // commande -> bouton
+const toucheDe = {};          // commande -> touche
 const bloqueeJusqua = {};     // commande -> instant (ms) où elle redevient possible
 let toucheEnvoyee = null;     // la dernière touche envoyée, jusqu'à ce que la carte la prenne
 
@@ -353,12 +444,13 @@ async function api(chemin, options = {}) {
   if (!r.ok) throw new Error(corps.erreur || "erreur " + r.status);
   return corps;
 }
+const poster = (chemin, corps) => api(chemin, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corps || {}) });
 function oublierJeton() { localStorage.removeItem("jeton"); sessionStorage.removeItem("jeton"); jeton = ""; }
 function deconnecter(msg) {
   oublierJeton();
   clearTimeout(minuterie);
-  const revient = $("connexion").classList.contains("cache");   // on quitte la console (pas un mot de passe faux)
-  $("console").classList.add("cache"); $("connexion").classList.remove("cache");
+  const revient = $("connexion").hidden;   // on quitte la console (pas un mot de passe faux)
+  $("console").hidden = true; $("connexion").hidden = false;
   $("erreurConnexion").textContent = msg || "";
   if (revient) animerLed();
 }
@@ -375,8 +467,7 @@ $("formConnexion").addEventListener("submit", async (e) => {
   $("ouvrir").disabled = true; $("ouvrir").textContent = "Vérification…";
   try {
     const souvenir = $("souvenir").checked;
-    const r = await api("/api/connexion", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mdp: $("mdp").value, souvenir }) });
+    const r = await poster("/api/connexion", { mdp: $("mdp").value, souvenir });
     jeton = r.jeton;
     (souvenir ? localStorage : sessionStorage).setItem("jeton", jeton);
     $("mdp").value = ""; voirMdp(false);
@@ -390,13 +481,14 @@ $("formConnexion").addEventListener("submit", async (e) => {
 });
 async function quitter(partout) {
   if (partout && !confirm("Déconnecter TOUS les appareils (téléphone, ordinateur…) ?")) return;
-  try { await api("/api/deconnexion", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ partout }) }); } catch {}
+  try { await poster("/api/deconnexion", { partout }); } catch {}
   deconnecter(partout ? "Tous les appareils sont déconnectés." : "");
 }
 $("deconnexion").addEventListener("click", () => quitter(false));
 $("partout").addEventListener("click", () => quitter(true));
+document.addEventListener("click", (e) => { const m = $("menuSession"); if (m.open && !m.contains(e.target)) m.open = false; });
 
-// ---------- touches
+// ---------------- touches
 function construireTouches() {
   const zone = $("groupes");
   zone.replaceChildren();
@@ -414,7 +506,6 @@ function construireTouches() {
       const commande = document.createElement("code"); commande.textContent = t.c;
       b.append(nom, aide, commande);
       b.title = "Envoie « " + t.c + " » à la carte";
-      b.dataset.c = t.c;
       t.bouton = b; t.elAide = aide;
       toucheDe[t.c] = t;
       b.addEventListener("click", () => appui(t));
@@ -424,7 +515,6 @@ function construireTouches() {
     zone.append(s);
   }
 }
-
 // Commande « prudente » : premier appui = demande de confirmation sur la touche elle-même (4 s), second = envoi.
 function appui(t) {
   if (t.prudente && !t.bouton.classList.contains("a-confirmer")) {
@@ -438,24 +528,41 @@ function appui(t) {
   t.bouton.classList.remove("a-confirmer");
   envoyer(t);
 }
+let minuterieRetour = 0;
+function retour(txt, genre) {
+  const m = $("retour"); m.textContent = txt; m.className = genre || "";
+  clearTimeout(minuterieRetour);
+  if (genre !== "err") minuterieRetour = setTimeout(() => { if (m.textContent === txt) m.textContent = ""; }, 15000);
+}
 
-function retour(txt, erreur) { const m = $("retour"); m.textContent = txt; m.className = erreur ? "err" : ""; }
-
+// Délai attendu avant que la carte prenne une commande : son prochain échange (d'après le dernier vu et le rythme
+// que le relais lui a annoncé), plus ~1,5 s de connexion chiffrée.
+function delaiPriseMs() {
+  if (!carte.vue || !carte.rythme) return 8000;
+  return Math.max(1500, carte.vue + carte.rythme + 1500 - maintenantRelais());
+}
 async function envoyer(t) {
   try {
-    await api("/api/commande", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ texte: t.c }) });
+    await poster("/api/commande", { texte: t.c });
     if (t.attente) bloqueeJusqua[t.c] = Date.now() + t.attente * 1000;
     if (t.c === "maj") verifierPubliee();   // la carte va comparer avec la release : la console aussi, tout de suite
+    if (t.c === "maj installer") majLocale = { debut: maintenantRelais() };
     if (toucheEnvoyee) toucheEnvoyee.bouton.classList.remove("envoyee", "recue");
     toucheEnvoyee = t;
     enAttente = Math.max(enAttente, 1);   // au prochain relevé, 0 en attente = la carte l'a prise
-    void t.bouton.offsetWidth;            // relance l'animation si on renvoie la même commande
+    const delai = delaiPriseMs();
+    t.bouton.style.setProperty("--duree", Math.round(delai / 1000) + "s");
+    t.bouton.classList.remove("recue");
+    void t.bouton.offsetWidth;            // relance le filet si on renvoie la même commande
     t.bouton.classList.add("envoyee");
-    retour("« " + t.nom + " » envoyée : la carte la prend à son prochain échange (" + (rythme <= 2000 ? "1 à 2 s" : "30 s") +
-           " si elle est en ligne).");
+    retour("« " + t.nom + " » envoyée : la carte la prend à son prochain échange, " + dansEnviron(delai) + ".");
     majTouches();
     rafraichir();
-  } catch (e) { if (e.message !== "401") retour(e.message, true); }
+  } catch (e) { if (e.message !== "401") retour(e.message, "err"); }
+}
+function dansEnviron(ms) {
+  const s = Math.round(ms / 1000);
+  return s <= 2 ? "dans 1 à 2 s" : s < 60 ? "dans ~" + s + " s" : "dans ~" + Math.round(s / 60) + " min";
 }
 
 // État des touches : délais entre deux envois, installation possible ou non.
@@ -470,76 +577,64 @@ function majTouches() {
       if (!publiee) { aide = "Aucune version publiée"; inactive = true; }
       else if (installee && publiee.version <= installee) { aide = "La carte est à jour (" + installee + ")"; inactive = true; }
       else aide = "Version " + publiee.version + " publiée";
+      if (majEnCours()) { aide = "Mise à jour en cours"; inactive = true; }
     }
     if (reste > 0) aide = "Possible dans " + (reste >= 60 ? Math.floor(reste / 60) + " min " + String(reste % 60).padStart(2, "0") : reste + " s");
     t.bouton.disabled = inactive;
-    t.elAide.textContent = aide;
+    if (t.elAide.textContent !== aide) t.elAide.textContent = aide;
   }
 }
-setInterval(() => {
-  if (jeton) majTouches();
-  const k = cleJour(Date.now());
-  if (k !== jourCourant) { jourCourant = k; renommerJours(); majJourVu(); }
-}, 1000);
 
 function demarrer() {
-  $("connexion").classList.add("cache"); $("console").classList.remove("cache");
+  $("connexion").hidden = true; $("console").hidden = false;
+  cancelAnimationFrame(animLed);
   dernierId = 0; jourDernier = 0;
   $("journal").replaceChildren($("vide") || document.createElement("div"));
   nonLues = 0; nonLuesErr = false; chargementInitial = true; montrerVue("commandes");
   construireTouches();
-  derniereActivite = Date.now(); enPause = false; $("pause").classList.add("cache");
+  peindreMarque();
+  derniereActivite = Date.now(); enPause = false; majAlerte();
   rafraichir(); verifierPubliee();
 }
 
-// ---------- journal
-// Le relais garde jusqu'à 7 jours de lignes : chaque jour a son intertitre (« Aujourd'hui · mardi 24 novembre 2026 »),
-// collé en haut de l'écran pendant qu'on lit ses lignes. Au survol de l'heure : la date complète. « Copier » écrit la date
-// devant chaque ligne.
+// ---------------- journal
 const FMT_HEURE = new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 const FMT_JOUR = new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 const FMT_DATE = new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" });
-function heure(t) { return FMT_HEURE.format(t); }
+const FMT_JOUR_COURT = new Intl.DateTimeFormat("fr-FR", { weekday: "short", day: "numeric", month: "short" });
+const FMT_JJMM = new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "2-digit" });
+const heure = (t) => FMT_HEURE.format(t);
+const quand = (t) => "le " + FMT_JJMM.format(t) + " à " + heure(t);
 function cleJour(t) { const d = new Date(t); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); }
+function hier() { const a = new Date(); return new Date(a.getFullYear(), a.getMonth(), a.getDate() - 1); }
 function nomJour(t) {
-  const auj = new Date(), k = cleJour(t);
-  const hier = new Date(auj.getFullYear(), auj.getMonth(), auj.getDate() - 1);
-  const date = FMT_JOUR.format(t);
-  if (k === cleJour(auj)) return "Aujourd'hui · " + date;
-  if (k === cleJour(hier)) return "Hier · " + date;
+  const k = cleJour(t), date = FMT_JOUR.format(t);
+  if (k === cleJour(Date.now())) return "Aujourd'hui, " + date;
+  if (k === cleJour(hier())) return "Hier, " + date;
   return date.charAt(0).toUpperCase() + date.slice(1);
 }
-let jourDernier = 0;              // jour de la dernière ligne affichée (un intertitre à chaque changement)
-let jourCourant = cleJour(Date.now());
+function jourCourt(t) {
+  const k = cleJour(t);
+  if (k === cleJour(Date.now())) return "aujourd'hui";
+  if (k === cleJour(hier())) return "hier";
+  return FMT_JOUR_COURT.format(t);
+}
+let jourDernier = 0, jourCourant = cleJour(Date.now());
 function separateur(t) {
   const d = document.createElement("div");
   d.className = "jour" + (cleJour(t) === cleJour(Date.now()) ? " auj" : "");
   d.dataset.t = t;
-  const s = document.createElement("span"); s.textContent = nomJour(t);
-  d.append(s);
+  d.textContent = nomJour(t);
   return d;
 }
-// Minuit passé, page restée ouverte : « Aujourd'hui » devient « Hier ».
 function renommerJours() {
   for (const s of $("journal").querySelectorAll(".jour")) {
     const t = Number(s.dataset.t);
-    s.firstElementChild.textContent = nomJour(t);
+    s.textContent = nomJour(t);
     s.classList.toggle("auj", cleJour(t) === jourCourant);
   }
 }
-// « Erreurs seulement » : un jour sans aucune ligne affichée perd aussi son intertitre.
-function filtrerJours() {
-  for (const s of $("journal").querySelectorAll(".jour")) {
-    let n = s.nextElementSibling, visible = false;
-    while (n && !n.classList.contains("jour")) {
-      if (!n.classList.contains("masquee")) { visible = true; break; }
-      n = n.nextElementSibling;
-    }
-    s.classList.toggle("masquee", !visible);
-  }
-}
-// Après avoir retiré les plus vieilles lignes : la 1re ligne restante retrouve l'intertitre de son jour, et un intertitre
-// qui n'a plus de lignes disparaît.
+// Après avoir retiré les plus vieilles lignes : la 1re ligne restante retrouve l'intertitre de son jour.
 function reparerJours() {
   const j = $("journal"), premier = j.firstElementChild;
   if (premier && premier.classList.contains("l")) j.prepend(separateur(Number(premier.dataset.t)));
@@ -558,12 +653,35 @@ function classeLigne(txt) {
   if (/validée|installée|appairé|connecté à|à jour/i.test(txt)) return "ok";
   return "";
 }
-// ---------- téléphone : onglets « Commandes » / « Journal »
+// Filtres : « Erreurs » et texte cherché. Un jour sans ligne affichée perd aussi son intertitre.
+function ligneVisible(d) {
+  if ($("erreursSeules").checked && !d.classList.contains("err")) return false;
+  const f = $("filtre").value.trim().toLowerCase();
+  return !f || d.lastElementChild.textContent.toLowerCase().includes(f);
+}
+function filtrerJours() {
+  for (const s of $("journal").querySelectorAll(".jour")) {
+    let n = s.nextElementSibling, visible = false;
+    while (n && !n.classList.contains("jour")) { if (!n.classList.contains("masquee")) { visible = true; break; } n = n.nextElementSibling; }
+    s.classList.toggle("masquee", !visible);
+  }
+}
+function appliquerFiltres() {
+  for (const d of $("journal").querySelectorAll(".l")) d.classList.toggle("masquee", !ligneVisible(d));
+  filtrerJours();
+  if ($("suivre").checked) $("journal").scrollTop = $("journal").scrollHeight;
+  majJourVu(); majVersBas();
+}
+$("erreursSeules").addEventListener("change", appliquerFiltres);
+let attenteFiltre = 0;
+$("filtre").addEventListener("input", () => { clearTimeout(attenteFiltre); attenteFiltre = setTimeout(appliquerFiltres, 150); });
+
+// ---------------- téléphone : onglets « Commandes » / « Journal »
 const PETIT_ECRAN = window.matchMedia("(max-width: 860px)");
 let nonLues = 0, nonLuesErr = false;
 let chargementInitial = true;     // le 1er relevé rapporte l'historique : ni « nouvelles lignes », ni saut imposé
-function surTelephone() { return PETIT_ECRAN.matches; }
-function vueActuelle() { return $("console").dataset.vue; }
+const surTelephone = () => PETIT_ECRAN.matches;
+const vueActuelle = () => $("console").dataset.vue;
 function montrerVue(v) {
   $("console").dataset.vue = v;
   for (const b of document.querySelectorAll(".onglets button")) b.setAttribute("aria-selected", String(b.dataset.vue === v));
@@ -578,37 +696,42 @@ function montrerVue(v) {
 function majNonLues() {
   const nb = $("nonLues");
   nb.textContent = nonLues > 99 ? "99+" : String(nonLues);
-  nb.classList.toggle("cache", !nonLues);
+  nb.hidden = !nonLues;
   nb.classList.toggle("err", nonLuesErr);
   $("ongletJournal").setAttribute("aria-label", "Journal" + (nonLues ? ", " + nonLues + " nouvelle" + (nonLues > 1 ? "s" : "") + " ligne" + (nonLues > 1 ? "s" : "") : ""));
 }
 for (const b of document.querySelectorAll(".onglets button")) b.addEventListener("click", () => montrerVue(b.dataset.vue));
+// hauteur du bandeau (collé en haut sur téléphone) : l'écran du journal prend exactement le reste
+new ResizeObserver(() => $("console").style.setProperty("--bandeau", $("bandeau").offsetHeight + "px")).observe($("bandeau"));
 
-// Jour des lignes lues, rappelé en haut de l'écran du journal (« Aujourd'hui », « Hier », « lun. 23 nov. »).
-const FMT_JOUR_COURT = new Intl.DateTimeFormat("fr-FR", { weekday: "short", day: "numeric", month: "short" });
-function jourCourt(t) {
-  const auj = new Date(), k = cleJour(t);
-  if (k === cleJour(auj)) return "Aujourd'hui";
-  if (k === cleJour(new Date(auj.getFullYear(), auj.getMonth(), auj.getDate() - 1))) return "Hier";
-  return FMT_JOUR_COURT.format(t);
-}
 function majJourVu() {
   const j = $("journal");
   let vu = null;
-  for (const s of j.querySelectorAll(".jour:not(.masquee)")) {
-    if (vu && s.offsetTop > j.scrollTop + 8) break;
-    vu = s;
-  }
-  $("jourVu").textContent = vu ? "· " + jourCourt(Number(vu.dataset.t)) : "";
+  for (const s of j.querySelectorAll(".jour:not(.masquee)")) { if (vu && s.offsetTop > j.scrollTop + 8) break; vu = s; }
+  $("jourVu").textContent = vu ? jourCourt(Number(vu.dataset.t)) : "";
 }
-function auBas(j) { return j.scrollHeight - j.scrollTop - j.clientHeight < 40; }
-function majVersBas() { const j = $("journal"); $("versBas").classList.toggle("cache", !j.clientHeight || auBas(j)); }
-let attenteDefil = false;
+const auBas = (j) => j.scrollHeight - j.scrollTop - j.clientHeight < 40;
+function majVersBas() { const j = $("journal"); $("versBas").hidden = !j.clientHeight || auBas(j); }
+// Lecteur en bas du journal (au dernier défilement) : quand l'écran du journal change de taille (suivi de mise à
+// jour qui apparaît, onglet, fenêtre), il y reste.
+// (un défilement provoqué par le changement de taille lui-même ne compte pas : hauteurJournal)
+let lecteurEnBas = true, attenteDefil = false, hauteurJournal = 0;
 $("journal").addEventListener("scroll", () => {
   if (attenteDefil) return;
   attenteDefil = true;
-  requestAnimationFrame(() => { attenteDefil = false; majJourVu(); majVersBas(); });
+  requestAnimationFrame(() => {
+    attenteDefil = false;
+    const j = $("journal");
+    if (j.clientHeight && j.clientHeight === hauteurJournal) lecteurEnBas = auBas(j);
+    majJourVu(); majVersBas();
+  });
 }, { passive: true });
+new ResizeObserver(() => {
+  const j = $("journal");
+  hauteurJournal = j.clientHeight;
+  if (j.clientHeight && lecteurEnBas && $("suivre").checked) j.scrollTop = j.scrollHeight;
+  majVersBas();
+}).observe($("journal"));
 $("versBas").addEventListener("click", () => { const j = $("journal"); j.scrollTop = j.scrollHeight; });
 
 function ajouterLignes(lignes) {
@@ -616,8 +739,8 @@ function ajouterLignes(lignes) {
   if (lignes.length && vide) vide.remove();
   const premierChargement = chargementInitial;
   chargementInitial = false;
-  // journal caché (onglet Commandes sur téléphone) : il sera ramené en bas à l'ouverture de l'onglet
-  const enBas = !j.clientHeight || auBas(j);
+  if (!lignes.length) return;
+  const enBas = !j.clientHeight || auBas(j);   // journal caché (onglet Commandes) : ramené en bas à l'ouverture
   const frag = document.createDocumentFragment();
   for (const l of lignes) {
     const k = cleJour(l.t);
@@ -631,7 +754,7 @@ function ajouterLignes(lignes) {
     t.title = FMT_JOUR.format(l.t) + " à " + heure(l.t);
     const s = document.createElement("span"); s.textContent = l.txt;
     d.append(t, s);
-    if ($("erreursSeules").checked && !d.classList.contains("err")) d.classList.add("masquee");
+    if (!ligneVisible(d)) d.classList.add("masquee");
     if (!premierChargement && surTelephone() && vueActuelle() !== "journal" && !d.classList.contains("masquee")) {
       nonLues++; if (d.classList.contains("err")) nonLuesErr = true;
     }
@@ -643,156 +766,316 @@ function ajouterLignes(lignes) {
     while (j.children.length > 3000) j.firstElementChild.remove();
     reparerJours();
   }
-  if ($("erreursSeules").checked) filtrerJours();
-  // « Suivre » : la vue descend avec les nouvelles lignes seulement si on était déjà en bas. Avant, chaque relevé
-  // (toutes les 2 s) ramenait en bas même pendant qu'on remontait lire une réponse : illisible au doigt.
-  if ($("suivre").checked && (enBas || premierChargement)) j.scrollTop = j.scrollHeight;
+  filtrerJours();
+  // « Suivre » : la vue descend seulement si on était déjà en bas (on peut remonter lire une réponse tranquillement)
+  if ($("suivre").checked && (enBas || lecteurEnBas || premierChargement)) { j.scrollTop = j.scrollHeight; lecteurEnBas = true; }
   majNonLues(); majJourVu(); majVersBas();
 }
-$("erreursSeules").addEventListener("change", () => {
-  const seules = $("erreursSeules").checked;
-  for (const d of $("journal").querySelectorAll(".l")) d.classList.toggle("masquee", seules && !d.classList.contains("err"));
-  filtrerJours();
-  if ($("suivre").checked) $("journal").scrollTop = $("journal").scrollHeight;
-  majJourVu(); majVersBas();
-});
 $("copier").addEventListener("click", async () => {
   const lignes = [...$("journal").querySelectorAll(".l:not(.masquee)")].map((d) => {
     const t = Number(d.dataset.t);
     return FMT_DATE.format(t) + " " + heure(t) + "  " + d.lastElementChild.textContent;
   });
-  const texte = lignes.join("\n");
-  if (!texte) { retour("Rien à copier : le journal est vide."); return; }
-  try { await navigator.clipboard.writeText(texte); retour(lignes.length + " ligne" + (lignes.length > 1 ? "s" : "") + " copiée" + (lignes.length > 1 ? "s" : "") + " dans le presse-papiers."); }
-  catch { retour("Copie refusée par le navigateur : sélectionne les lignes à la main.", true); }
+  if (!lignes.length) { retour("Rien à copier : aucune ligne affichée."); return; }
+  try {
+    await navigator.clipboard.writeText(lignes.join("\n"));
+    retour(lignes.length + " ligne" + (lignes.length > 1 ? "s copiées" : " copiée") + " dans le presse-papiers.", "ok");
+  } catch { retour("Copie refusée par le navigateur : sélectionne les lignes à la main.", "err"); }
 });
 $("effacer").addEventListener("click", async () => {
   if (!confirm("Vider le journal gardé par le relais ?")) return;
-  try { await api("/api/effacer", { method: "POST" }); $("journal").replaceChildren(); dernierId = 0; jourDernier = 0; majJourVu(); majVersBas(); }
-  catch (e) { if (e.message !== "401") retour(e.message, true); }
+  try { await poster("/api/effacer"); $("journal").replaceChildren(); dernierId = 0; jourDernier = 0; majJourVu(); majVersBas(); }
+  catch (e) { if (e.message !== "401") retour(e.message, "err"); }
 });
 
+// ---------------- état de la carte
 function duree(s) {
+  s = Math.max(0, Math.round(s));
   if (s < 60) return s + " s";
-  if (s < 3600) return Math.floor(s / 60) + " min";
+  if (s < 3600) return Math.floor(s / 60) + " min" + (s < 600 ? " " + String(s % 60).padStart(2, "0") + " s" : "");
   if (s < 86400) return Math.floor(s / 3600) + " h " + String(Math.floor(s % 3600 / 60)).padStart(2, "0");
   return Math.floor(s / 86400) + " j " + Math.floor(s % 86400 / 3600) + " h";
 }
-// « le 28/11 à 14:02:07 » : jour et heure d'un instant (le journal, lui, n'affiche que l'heure sous un intertitre de jour)
-const FMT_JJMM = new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "2-digit" });
-function quand(t) { return "le " + FMT_JJMM.format(t) + " à " + heure(t); }
 const AGE_HORS_LIGNE_S = 600;   // sans échange depuis 10 min : « Hors ligne »
+// Nom du rythme annoncé à la carte par le relais (mêmes valeurs que RYTHMES_CARTE du relais et SYNC_*_MS de la carte)
+function nomRythme(ms) {
+  if (!ms) return "";
+  if (ms <= 1000) return "Direct rapide, un échange par seconde";
+  if (ms <= 2000) return "Direct, un échange toutes les 2 s";
+  if (ms <= 5000) return "Veille, un échange toutes les 5 s";
+  return "Repos, un échange toutes les " + Math.round(ms / 1000) + " s";
+}
 function afficherEtat(rep) {
   carte = rep.carte || {};
-  const indice = $("indice");
-  indice.className = "";
+  const voyant = $("voyant");
+  voyant.className = "";
   if (!carte.vue) {
-    indice.classList.add("absente"); $("indiceMot").textContent = "Jamais vue"; $("indiceAge").textContent = "";
-    $("details").textContent = "La carte n'a encore jamais joint le relais : set relais et set jeton au câble USB.";
-    return;
+    voyant.className = "absente"; $("etatMot").textContent = "Jamais vue";
+    $("etatDetail").textContent = "La carte n'a encore jamais joint le relais : set relais et set jeton au câble USB.";
+  } else {
+    const age = Math.max(0, (maintenantRelais() - carte.vue) / 1000);
+    const enRetard = carte.rythme && age * 1000 > carte.rythme + 15000 && !carteOccupee();
+    if (age < AGE_HORS_LIGNE_S && !enRetard) { voyant.className = "en-ligne"; $("etatMot").textContent = "En ligne"; }
+    else if (age < AGE_HORS_LIGNE_S) { voyant.className = "lente"; $("etatMot").textContent = "Silencieuse"; }
+    else { voyant.className = "absente"; $("etatMot").textContent = "Hors ligne"; }
+    const morceaux = [];
+    if (carte.version) morceaux.push("Version " + carte.version);
+    // Carte hors ligne : l'uptime reçu n'est plus à jour (elle a pu être coupée ou redémarrer), on ne l'affiche pas.
+    if (age < AGE_HORS_LIGNE_S && carte.uptime) morceaux.push("démarrée " + quand(carte.vue - carte.uptime * 1000));
+    if (rep.commandesEnAttente) morceaux.push(rep.commandesEnAttente + " commande" + (rep.commandesEnAttente > 1 ? "s" : "") + " en attente");
+    $("etatDetail").textContent = morceaux.join(", ");
+    $("etatDetail").title = carte.liaison ? "Reliée au relais depuis " + quand(carte.liaison) : "";
   }
-  const age = Math.max(0, Math.round((rep.maintenant - carte.vue) / 1000));
-  if (age < 70) { indice.classList.add("en-ligne"); $("indiceMot").textContent = "En ligne"; }
-  else if (age < AGE_HORS_LIGNE_S) { indice.classList.add("lente"); $("indiceMot").textContent = "Silencieuse"; }
-  else { indice.classList.add("absente"); $("indiceMot").textContent = "Hors ligne"; }
-  $("indiceAge").textContent = "vue il y a " + duree(age);
-  const morceaux = [];
-  if (carte.version) morceaux.push("version " + carte.version);
-  // Carte hors ligne : l'uptime reçu n'est plus à jour (elle a pu être coupée ou redémarrer), on ne l'affiche pas.
-  if (age < AGE_HORS_LIGNE_S) {
-    // Démarrage = dernier contact − uptime reçu : une heure fixe tant que la carte ne redémarre pas, avec le jour
-    // (le journal n'affiche que l'heure). Comparable à la ligne « ── démarrage de la carte ── ».
-    if (carte.uptime) morceaux.push("démarrée " + quand(carte.vue - carte.uptime * 1000) + " (il y a " + duree(carte.uptime + age) + ")");
-    if (carte.liaison) morceaux.push("reliée au relais depuis " + quand(carte.liaison));
-  }
-  if (rep.commandesEnAttente) morceaux.push(rep.commandesEnAttente + " commande" + (rep.commandesEnAttente > 1 ? "s" : "") + " en attente");
-  $("details").textContent = morceaux.join(", ");
   // la carte a pris les commandes en attente : la touche envoyée passe au vert
   if (toucheEnvoyee && enAttente > 0 && rep.commandesEnAttente === 0) {
     toucheEnvoyee.bouton.classList.remove("envoyee");
     toucheEnvoyee.bouton.classList.add("recue");
-    retour("« " + toucheEnvoyee.nom + " » reçue par la carte : la réponse s'affiche dans le journal.");
+    retour("« " + toucheEnvoyee.nom + " » reçue par la carte : la réponse arrive dans le journal.", "ok");
     toucheEnvoyee = null;
-    // téléphone : on bascule sur le journal pour lire la réponse sans avoir à la chercher
-    if (surTelephone() && vueActuelle() === "commandes") montrerVue("journal");
+    if (surTelephone() && vueActuelle() === "commandes" && !majEnCours()) montrerVue("journal");
   }
   enAttente = rep.commandesEnAttente || 0;
   afficherQuota(rep.quota);
+  majPouls();
   majTouches();
+}
+
+// ---------------- frise des échanges : une rangée de LED, une par seconde. Allumée = la carte a parlé au relais à
+// cette seconde ; à droite de « maintenant », le prochain échange attendu clignote. En retard : les LED entre l'échange
+// attendu et maintenant passent à l'ambre.
+const FRISE_LED_PX = 9;
+function majPouls() {
+  const t = maintenantRelais();
+  if (!carte.vue) { $("dernier").textContent = "Aucun échange vu pour l'instant"; $("prochain").textContent = ""; $("mode").textContent = ""; }
+  else {
+    $("dernier").textContent = "Dernier échange il y a " + duree((t - carte.vue) / 1000);
+    const attendu = carte.rythme ? carte.vue + carte.rythme + 1500 : 0;
+    const p = $("prochain");
+    if (!attendu) p.textContent = "";
+    else if (carteOccupee()) { p.textContent = "Occupée par la mise à jour"; p.className = ""; }
+    else if (t < attendu) { p.textContent = "Prochain " + dansEnviron(attendu - t); p.className = ""; }
+    else if (t < attendu + 8000) { p.textContent = "Prochain imminent"; p.className = ""; }
+    else { p.textContent = "Prochain en retard de " + duree((t - attendu) / 1000); p.className = "retard"; }
+    $("mode").textContent = nomRythme(carte.rythme);
+  }
+  dessinerFrise(t);
+}
+function dessinerFrise(t) {
+  const cv = $("frise"), r = Math.min(window.devicePixelRatio || 1, 3);
+  const largeur = cv.clientWidth, hauteur = cv.clientHeight;
+  if (!largeur) return;
+  const w = Math.round(largeur * r), h = Math.round(hauteur * r);
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  const n = Math.max(30, Math.floor(largeur / FRISE_LED_PX));
+  const futur = Math.max(6, Math.round(n * 0.18)), passe = n - futur;
+  const pas = w / n, ctx = cv.getContext("2d"), cy = h / 2;
+  const css = getComputedStyle(document.documentElement);
+  const coul = (v) => css.getPropertyValue(v).trim();
+  const allumees = new Set();
+  for (const e of carte.echanges || []) {
+    const i = passe - 1 - Math.floor((t - e) / 1000);
+    if (i >= 0 && i < passe) allumees.add(i);
+  }
+  const attendu = carte.vue && carte.rythme ? carte.vue + carte.rythme + 1500 : 0;
+  const iAttendu = attendu ? passe - 1 + Math.ceil((attendu - t) / 1000) : -1;
+  const clignote = !matchMedia("(prefers-reduced-motion: reduce)").matches && Math.floor(t / 500) % 2 === 0;
+  ctx.clearRect(0, 0, w, h);
+  for (let i = 0; i < n; i++) {
+    const cx = (i + 0.5) * pas;
+    let c = coul("--led-sourd"), rayon = pas * 0.24, halo = false;
+    if (allumees.has(i)) { c = coul("--led"); rayon = pas * 0.4; halo = true; }
+    else if (attendu && i >= iAttendu && i < passe && t > attendu + 4000 && !carteOccupee()) c = "#8a7a1e";   // retard
+    else if (i === iAttendu && i >= passe) { c = clignote ? coul("--led") : coul("--led-sourd"); rayon = pas * 0.33; }
+    if (halo) { ctx.globalAlpha = 0.25; ctx.fillStyle = c; ctx.beginPath(); ctx.arc(cx, cy, pas * 0.7, 0, 7); ctx.fill(); ctx.globalAlpha = 1; }
+    ctx.fillStyle = c; ctx.beginPath(); ctx.arc(cx, cy, rayon, 0, 7); ctx.fill();
+  }
+  // « maintenant » : un trait vertical entre le passé et le futur
+  ctx.fillStyle = coul("--brume");
+  ctx.fillRect(Math.round(passe * pas - r / 2), h * 0.12, Math.max(1, r), h * 0.76);
+  const etiquette = (carte.echanges || []).filter((e) => t - e < passe * 1000).length +
+    " échanges de la carte avec le relais dans les " + duree(passe) + " dernières";
+  if (cv.getAttribute("aria-label") !== etiquette) cv.setAttribute("aria-label", etiquette);
 }
 
 // Heure locale de la remise à zéro des quotas Cloudflare (00:00 UTC : 1 h en hiver, 2 h en été en France)
 function heureRemise() {
   const d = new Date();
-  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1))
-    .toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1)).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
 }
 function afficherQuota(q) {
-  const el = $("quota");
-  if (!q) { el.textContent = ""; el.className = ""; return; }
-  // worker = requêtes du Worker (celles du Durable Object + page, /donnees et refus) : toujours >= requetes. Absent d'un
-  // relais plus ancien : on retombe sur requetes.
-  const max = Math.max(q.requetes, q.lectures, q.ecritures, q.worker || 0);
-  const quoi = max === q.ecritures ? "écritures" : max === q.lectures ? "lectures"
-             : q.worker ? "requêtes du Worker, au moins" : "requêtes";
-  let txt = "Quota Cloudflare du jour : " + (max < 1 ? "moins de 1 %" : max + " % (" + quoi + ")");
-  if (q.niveau === 1) txt += " · mode économie, relevé toutes les 15 s";
-  if (q.niveau >= 2) txt += " · relevé toutes les minutes" + (q.ecritures >= 80 ? ", journal de la carte suspendu" : "");
-  if (q.niveau) txt += " · remise à zéro à " + heureRemise();
-  el.textContent = txt;
-  el.className = q.niveau ? "alerte" : "";
+  if (!q) return;
+  quotaNiveau = q.niveau || 0;
+  // worker = requêtes du Worker (Durable Object + page, /donnees et refus) : un minimum. Absent d'un vieux relais.
+  const lignes = [["Requêtes", q.requetes], ["Lectures", q.lectures], ["Écritures", q.ecritures]];
+  if (q.worker !== undefined) lignes.push(["Worker (min.)", q.worker]);
+  const zone = $("quota");
+  zone.replaceChildren(...lignes.map(([nom, pct]) => {
+    const d = document.createElement("div");
+    d.className = "jauge" + (pct >= 80 ? " critique" : pct >= 50 ? " haut" : "");
+    const a = document.createElement("span"); a.textContent = nom;
+    const i = document.createElement("i"), b = document.createElement("b"); b.style.width = Math.min(100, pct) + "%"; i.append(b);
+    const v = document.createElement("span"); v.textContent = (pct < 1 ? "< 1" : pct) + " %";
+    d.append(a, i, v);
+    return d;
+  }));
+  $("quotaNote").textContent = "Quota gratuit de Cloudflare, remis à zéro à " + heureRemise() + ". Au-delà de 50 % la console ralentit, au-delà de 80 % encore plus.";
+  majAlerte();
 }
 
+// Bandeau d'alerte (une seule à la fois, la plus utile) : relais injoignable, pause, quota.
+let alerteRelais = "";
+function majAlerte() {
+  const a = $("alerte"), b = $("alerteBouton");
+  let txt = "", grave = false, bouton = false;
+  if (alerteRelais) { txt = alerteRelais; grave = true; }
+  else if (enPause) { txt = "Console en pause après 5 min sans activité : la carte est revenue à un échange toutes les 20 s."; bouton = true; }
+  else if (quotaNiveau >= 2) { txt = "Quota Cloudflare du jour presque atteint : relevé toutes les minutes jusqu'à " + heureRemise() + "."; grave = true; }
+  else if (quotaNiveau === 1) txt = "Mode économie (quota Cloudflare du jour au-delà de 50 %) : relevé toutes les 15 s, carte à son rythme de repos.";
+  a.hidden = !txt;
+  a.classList.toggle("grave", grave);
+  $("alerteTexte").textContent = txt;
+  b.hidden = !bouton;
+}
+$("alerteBouton").addEventListener("click", reprendre);
+
+// ---------------- suivi d'une mise à jour
+// Étapes données par le relais (il voit passer le téléchargement et le redémarrage) : verification, telechargement,
+// installation, redemarree, validee, echec. Juste après « Installer », avant que la carte ne la prenne : étape locale.
+let majLocale = null, majCourante = null, majDerniereEtape = "", majMasquee = 0;
+let majDebut = 0;   // début de toute la mise à jour (appui sur « Installer »), pour un seul chronomètre
+const ORDRE_MAJ = { commande: 0, verification: 0, telechargement: 1, installation: 2, redemarree: 4, validee: 5 };
+function majEnCours() { return !!majCourante && !["validee", "echec"].includes(majCourante.etape); }
+// la carte est occupée par la mise à jour (téléchargement, redémarrage) : pas d'échange à attendre
+function carteOccupee() { return !!majCourante && ["telechargement", "installation"].includes(majCourante.etape); }
+function suivreMaj(m) {
+  if (m && majLocale && m.debut < majLocale.debut - 5000) m = null;   // suivi d'une mise à jour précédente : on attend la nouvelle
+  // un seul chronomètre de l'appui sur « Installer » à la validation (le relais, lui, repart à chaque étape suivie)
+  if (majLocale) majDebut = majLocale.debut;
+  else if (!m) majDebut = 0;
+  else if (!majDebut) majDebut = m.debut;
+  if (m) majLocale = null;
+  else if (majLocale && maintenantRelais() - majLocale.debut > 90000) majLocale = null;
+  majCourante = m || (majLocale ? { etape: "commande", debut: majLocale.debut } : null);
+  if (majCourante && majCourante.etape !== "echec") majDerniereEtape = majCourante.etape;
+  afficherMaj();
+}
+function ko(n) { return Math.round(n / 1024).toLocaleString("fr-FR") + " Ko"; }
+function afficherMaj() {
+  const m = majCourante, p = $("majPanneau");
+  if (!m || (majMasquee && majMasquee === m.debut && !majEnCours())) { p.hidden = true; return; }
+  p.hidden = false;
+  const t = maintenantRelais();
+  const etape = m.etape === "echec" ? majDerniereEtape : m.etape;
+  const actif = ORDRE_MAJ[etape] ?? 0;
+  const items = $("majEtapes").children;
+  for (let i = 0; i < items.length; i++) {
+    items[i].className = i < actif ? "faite" : i === actif ? (m.etape === "echec" ? "echec" : "active") : "";
+  }
+  if (m.etape === "validee") for (const li of items) li.className = "faite";
+  $("majTitre").textContent = m.version ? "Mise à jour vers la version " + m.version : "Mise à jour";
+  const fin = ["validee", "echec"].includes(m.etape) ? m.t : t, debut = majDebut || m.debut;
+  $("majChrono").textContent = debut ? duree((fin - debut) / 1000) : "";
+  const barre = $("majBarre");
+  barre.hidden = m.etape !== "telechargement";
+  let txt = "", pied = "";
+  switch (m.etape) {
+    case "commande":
+      txt = "Commande envoyée. La carte la prend à son prochain échange, puis lit la version publiée et vérifie sa signature.";
+      break;
+    case "verification":
+      txt = "La carte lit la version publiée et vérifie sa signature avant de préparer sa mémoire.";
+      break;
+    case "telechargement": {
+      const pct = m.total ? Math.min(100, (m.recu / m.total) * 100) : 0;
+      $("majBarreRemplie").style.width = pct.toFixed(1) + "%";
+      const ecoule = Math.max(1, (t - m.debut) / 1000), debit = m.recu / ecoule;
+      txt = "Téléchargement : " + ko(m.recu) + (m.total ? " sur " + ko(m.total) + " (" + Math.floor(pct) + " %)" : "") + ".";
+      pied = debit > 0 && m.total ? "Débit " + ko(debit) + "/s, encore ~" + duree((m.total - m.recu) / debit) : "";
+      if (t - m.t > 20000) pied = "Plus rien ne passe depuis " + duree((t - m.t) / 1000) + " : la carte attend peut-être le réseau.";
+      break;
+    }
+    case "installation":
+      txt = "Programme reçu en entier il y a " + duree((t - (m.tFin || m.t)) / 1000) + ". La carte vérifie l'empreinte, redémarre, " +
+            "se reconnecte au Wi-Fi puis au relais : en général 20 à 40 s.";
+      pied = "Pendant ce temps, la carte ne répond pas : c'est normal.";
+      break;
+    case "redemarree":
+      txt = "Revenue en version " + (m.version || "?") + (m.tRedemarrage && m.tFin ? ", " + duree((m.tReconnexion - m.tFin) / 1000) + " après la fin du téléchargement" : "") +
+            ". Elle se valide toute seule après 1 min de fonctionnement et un échange réussi.";
+      break;
+    case "validee":
+      txt = "Version " + (m.version || "") + " installée et validée.";
+      pied = "Durée totale : " + duree((m.t - (majDebut || m.debut)) / 1000) + ".";
+      break;
+    case "echec":
+      txt = "Mise à jour arrêtée" + (m.raison ? " : " + m.raison : "") + ". L'ancienne version reste en place ; le détail est dans le journal.";
+      break;
+  }
+  $("majTexte").textContent = txt;
+  $("majPied").textContent = pied;
+  $("majFermer").hidden = majEnCours();
+}
+$("majFermer").addEventListener("click", () => { if (majCourante) majMasquee = majCourante.debut; afficherMaj(); });
+
+// ---------------- relevés
 async function rafraichir() {
   clearTimeout(minuterie);
   if (!jeton) return;
   try {
     const rep = await api("/api/journal?apres=" + dernierId);
+    if (rep.maintenant) decalage = rep.maintenant - Date.now();
     ajouterLignes(rep.lignes || []);
     rythme = Math.max(2000, Number(rep.rythme) || 2000);
+    alerteRelais = "";
     afficherEtat(rep);
+    suivreMaj(rep.maj);
+    // pendant une mise à jour (hors mode économie), un relevé par seconde : on suit le téléchargement de près
+    if (majEnCours() && !quotaNiveau) rythme = 1000;
     echecs = 0;
   } catch (e) {
     if (e.message === "401") return;
     echecs++;
-    // 500 : le plus souvent, le quota quotidien de Cloudflare est épuisé (tout échoue jusqu'à la remise à zéro)
-    $("details").textContent = "Relais injoignable (" + e.message + ")" +
-      (/ 500$/.test(e.message) ? " : quota Cloudflare du jour peut-être atteint, retour à " + heureRemise() : "") + ", nouvel essai…";
-    $("indice").className = "absente"; $("indiceMot").textContent = "Relais ?"; $("indiceAge").textContent = "";
+    // 500 / 503 : le plus souvent, le quota quotidien de Cloudflare est épuisé (tout échoue jusqu'à la remise à zéro)
+    alerteRelais = "Relais injoignable (" + e.message + ")" +
+      (/ 50[03]$|quota/.test(e.message) ? " : quota Cloudflare du jour peut-être atteint, retour à " + heureRemise() : "") + ". Nouvel essai bientôt.";
+    $("voyant").className = "absente"; $("etatMot").textContent = "Relais ?";
   }
+  majAlerte();
   if (document.hidden || enPause) return;
-  if (Date.now() - derniereActivite >= PAUSE_INACTIF_MS) { mettreEnPause(); return; }
+  if (Date.now() - derniereActivite >= PAUSE_INACTIF_MS && !majEnCours()) { mettreEnPause(); return; }
   minuterie = setTimeout(rafraichir, Math.max(rythme, Math.min(2000 * Math.pow(2, echecs), 60000)));
 }
 
-// ---------- pause automatique
-function mettreEnPause() {
-  enPause = true;
-  clearTimeout(minuterie);
-  $("pause").classList.remove("cache");
-}
+// Horloge de la page : frise, durées, touches, minuit passé. 4 fois par seconde, page visible seulement.
+setInterval(() => {
+  if (!jeton || document.hidden || $("console").hidden) return;
+  majPouls();
+  if (majCourante) afficherMaj();
+  majTouches();
+  const k = cleJour(Date.now());
+  if (k !== jourCourant) { jourCourant = k; renommerJours(); majJourVu(); }
+}, 250);
+
+// ---------------- pause automatique
+function mettreEnPause() { enPause = true; clearTimeout(minuterie); majAlerte(); }
 function reprendre() {
   derniereActivite = Date.now();
   if (!enPause) return;
   enPause = false;
-  $("pause").classList.add("cache");
+  majAlerte();
   if (jeton && !document.hidden) rafraichir();
 }
-// Toute activité sur la page (souris, doigt, clavier, molette) repousse la pause, ou relance une page en pause.
 for (const ev of ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"])
   document.addEventListener(ev, () => { if (enPause) reprendre(); else derniereActivite = Date.now(); }, { passive: true });
-$("reprendre").addEventListener("click", reprendre);
-// page cachée : plus de demandes (la carte repasse à un échange toutes les 30 s) ; revenir sur l'onglet la relance
+// page cachée : plus de relevés. Le relais garde la carte en « veille » (un échange toutes les 5 s) pendant 3 min :
+// en revenant sur l'onglet, le direct reprend en 5 s au plus.
 document.addEventListener("visibilitychange", () => {
   if (document.hidden || !jeton) return;
   if (enPause) reprendre(); else { derniereActivite = Date.now(); rafraichir(); }
 });
 
-// Version publiée (firmware.json de la dernière release GitHub, lu par le relais). Relue toutes les 10 min (page visible
-// et active seulement), et à
-// chaque « Chercher une mise à jour » : avant, elle n'était lue qu'à l'ouverture de la page. Une release publiée
-// ensuite (ou un échec passager à l'ouverture) laissait « Installer la mise à jour » grisé, alors que la commande
-// « maj » de la carte, elle, trouvait bien la nouvelle version.
+// Version publiée (firmware.json de la dernière release GitHub, lue par le relais) : relue toutes les 10 min (page
+// visible et active), et à chaque « Chercher une mise à jour ».
 async function verifierPubliee() {
   try { publiee = await api("/api/manifeste"); }
   catch (e) { if (/aucune release/.test(e.message)) publiee = null; }   // panne passagère : on garde la dernière réponse
@@ -845,8 +1128,8 @@ function imageLogo(rangs, lettres, niveaux, eclat) {
   return px;
 }
 
-function peindreLed(px) {
-  const cv = $("led"), r = Math.min(window.devicePixelRatio || 1, 3);
+function peindreLed(px, cv = $("led")) {
+  const r = Math.min(window.devicePixelRatio || 1, 3);
   const w = Math.round(cv.clientWidth * r), h = Math.round(cv.clientHeight * r);
   if (!w || !h) return;
   if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
@@ -866,8 +1149,8 @@ function peindreLed(px) {
   }
 }
 
-// Étapes de l'animation (comme afficherSplash, en plus court) : la basilique monte, le nom s'écrit, la barre se
-// remplit, la statue scintille. Mouvement réduit demandé : image finale directement.
+// Étapes de l'animation (comme afficherSplash de la carte, en plus court) : la basilique monte, le nom s'écrit, la barre
+// se remplit, la statue scintille. Mouvement réduit demandé : image finale directement.
 const ETAPES = (() => {
   const e = []; let t = 0;
   for (let r = 2; r <= 32; r += 2) { e.push([t, r, 0, 0, false]); t += 40; }
@@ -877,10 +1160,11 @@ const ETAPES = (() => {
   e.push([t, 32, 13, 6, false]);
   return e;
 })();
-let imageLed = imageLogo(32, 13, 6, false), animLed = 0;
+const LOGO_COMPLET = imageLogo(32, 13, 6, false);
+let imageLed = LOGO_COMPLET, animLed = 0;
 function animerLed() {
   cancelAnimationFrame(animLed);
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { imageLed = imageLogo(32, 13, 6, false); peindreLed(imageLed); return; }
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { imageLed = LOGO_COMPLET; peindreLed(imageLed); return; }
   const debut = performance.now(); let i = -1;
   const pas = (t) => {
     let j = i;
@@ -890,7 +1174,12 @@ function animerLed() {
   };
   animLed = requestAnimationFrame(pas);
 }
-window.addEventListener("resize", () => { if (!$("connexion").classList.contains("cache")) peindreLed(imageLed); });
+// Le même logo, petit, en tête de la console
+function peindreMarque() { peindreLed(LOGO_COMPLET, $("ledMarque")); }
+window.addEventListener("resize", () => {
+  if (!$("connexion").hidden) peindreLed(imageLed);
+  else { peindreMarque(); majPouls(); }
+});
 
 if (jeton) demarrer(); else animerLed();
 </script>

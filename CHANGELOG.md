@@ -45,6 +45,40 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
   utilisé par la page doit être ajouté à cette ligne.
 - `.github/scripts/calibrer.mjs` et `surveiller-capteur.mjs` lisent `const URL_API = "…"` dans `js/config.js`.
 
+## 9 décembre 2026 (6e étape) : console de la carte refaite, échanges carte ↔ relais plus rapides
+
+À déployer : le relais (`npx wrangler deploy` dans `relais/`) et le programme de la carte (flash USB ou `maj installer`).
+Les deux restent compatibles avec l'ancienne version de l'autre.
+
+- **Console (`relais/src/console.html`), refaite entièrement.** Mêmes touches et mêmes commandes qu'avant ; tout le reste
+  est nouveau : bandeau avec l'état de la carte et une **frise des échanges** (une LED par seconde : chaque échange de
+  la carte avec le relais, et le prochain attendu, avec un compte à rebours), pupitre de commandes, journal avec
+  **filtre texte**, quota en jauges dans le menu « Session et quota », alertes (relais injoignable, pause, quota) dans le
+  bandeau. Thème sombre par défaut, clair si le système le demande ; deux onglets sur téléphone.
+- **Suivi d'une mise à jour, étape par étape.** Pendant le téléchargement la carte ne peut rien envoyer d'autre (une
+  seule connexion HTTPS à la fois) : c'est maintenant le **relais** qui compte les octets qu'il lui transmet. La console
+  affiche vérification, téléchargement (pourcentage, débit, temps restant), installation et redémarrage, reconnexion,
+  validation, et un chronomètre de l'appui sur « Installer » à la validation. Plus de longue attente sans nouvelles.
+  Pendant une mise à jour, la console relève toutes les secondes et ne se met pas en pause.
+- **Carte plus réactive** (`Firmware/src/main.cpp`) :
+  - repos à **20 s** au lieu de 30 s : une console qu'on ouvre attend la carte 20 s au plus ;
+  - nouveau rythme **veille** (5 s) pendant les 3 minutes qui suivent la dernière visite de la console (onglet caché,
+    page rechargée) : au retour, le direct reprend en 5 s au plus au lieu de 30 s ;
+  - après un échec de **connexion** (réseau, TLS), nouvel essai après 5 s, 10 s, 20 s… (5 min au plus) au lieu de 30 s,
+    60 s, 90 s : le 1er échange qui suit un redémarrage échoue souvent parce que le réseau n'est pas encore prêt. Une
+    erreur renvoyée par le relais (jeton refusé, quota) garde l'ancien espacement ;
+  - le **Wi-Fi démarre avant l'animation du logo** (~7 s) et se connecte pendant qu'elle se joue : chaque démarrage,
+    mise à jour comprise, rejoint le relais jusqu'à 7 s plus tôt ;
+  - en-tête `X-Proto: 2` : le relais sait quel rythme suit la carte (une carte plus ancienne reste affichée à 30 s).
+- **Relais (`relais/src/index.js`)** : champ `veille` dans la réponse de `/carte/sync` ; `/api/journal` renvoie aussi le
+  rythme annoncé à la carte, ses derniers échanges et le suivi de mise à jour (`maj`). Ces valeurs sont gardées dans la
+  ligne `memoire` déjà écrite à chaque réveil du Durable Object : **aucune écriture en plus** sur le quota.
+- Coût : au repos, ~4 300 échanges par jour au lieu de ~2 900 (quota gratuit : 100 000 requêtes par jour).
+- Testé : relais lancé en local (`wrangler dev`) avec une carte simulée (rythmes, commandes, mise à jour complète avec
+  téléchargement ralenti, redémarrage, validation), console vérifiée dans Chrome sur ordinateur et téléphone, thèmes
+  sombre et clair. Le programme de la carte n'a **pas pu être compilé ici** (registre PlatformIO inaccessible) : à
+  compiler avant de le publier.
+
 ## 9 décembre 2026 (5e étape) : accessibilité
 
 - **Titres :** le h1 de la page est « La Bonne M'air » (introduction). La question du bandeau (« Quelle est la qualité de l'air ici ? »)

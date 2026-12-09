@@ -2,7 +2,8 @@
 //
 //   carte  --HTTPS-->  /carte/sync       (journal)      <-- commandes en attente, « console ouverte ? », calibrage
 //   carte  --HTTPS-->  /carte/manifeste  (mise à jour : firmware.json de la dernière release GitHub)
-//   carte  --HTTPS-->  /carte/firmware   (mise à jour : firmware.bin de cette release, relayé tel quel)
+//   carte  --HTTPS-->  /carte/firmware   (mise à jour : firmware.bin de cette release, relayé tel quel ; le relais
+//                                         compte les octets transmis : la console suit la progression)
 //   admin  --HTTPS-->  /                 (page console)  /api/connexion  /api/journal  /api/commande ...
 //   site   --HTTPS-->  /donnees          (mesures AirCarto : le relais ajoute la clé du groupe, que le site ne voit plus)
 //
@@ -51,6 +52,13 @@ export function ligneCarte(txt) {
   txt = String(txt).replace(INVISIBLES, "?");
   return MARQUES_RELAIS.test(txt) ? "carte : " + txt : txt;
 }
+// Délai avant le prochain échange de la carte, d'après ce que le relais vient de lui répondre.
+export function rythmeAnnonce({ live, vite, veille, recente }) {
+  if (vite) return RYTHMES_CARTE.vite;
+  if (live) return RYTHMES_CARTE.live;
+  if (!recente) return RYTHMES_CARTE.reposAncien;
+  return veille ? RYTHMES_CARTE.veille : RYTHMES_CARTE.repos;
+}
 export function normaliser(cmd) {
   return String(cmd).toLowerCase().trim().replace(/\s+/g, " ");
 }
@@ -89,6 +97,14 @@ function urlCalibration(env) {
 const LIGNES_GARDEES = 5000;               // le journal garde les 5000 dernières lignes...
 const DUREE_GARDEE_MS = 7 * 86400000;      // ... et 7 jours au plus
 const CONSOLE_LIVE_MS = 20000;             // console vue il y a moins de 20 s : la carte passe en « presque direct »
+const CONSOLE_VEILLE_MS = 180000;          // console vue il y a moins de 3 min (onglet caché, page rechargée...) :
+                                           // la carte échange toutes les 5 s au lieu de 20 s, et retrouve le direct
+                                           // au plus 5 s après le retour sur la page
+// Rythme des échanges de la carte selon ce que le relais lui répond (ms) : MÊMES VALEURS que SYNC_*_MS dans main.cpp.
+// Une carte qui envoie « X-Proto: 2 » connaît la veille et le repos à 20 s ; une plus ancienne : 30 s, pas de veille.
+export const RYTHMES_CARTE = { vite: 1000, live: 2000, veille: 5000, repos: 20000, reposAncien: 30000 };
+const ECHANGES_GARDES = 40;                // derniers échanges de la carte, en mémoire, pour la frise de la console
+const MAJ_VISIBLE_MS = 15 * 60000;         // une mise à jour reste affichée dans la console 15 min après sa dernière étape
 const PURGE_MS = 3600000;                  // nettoyage du journal (lignes en trop, plus de 7 jours) : une fois par heure
 const SAUVEGARDE_MS = 5 * 60000;           // compteurs du quota et état de la carte : gardés au plus toutes les 5 min tant que
                                            // le Durable Object reste en mémoire, ET dès la 1re requête de chaque réveil (il
@@ -420,7 +436,14 @@ export class Relais {
     this.uptime = Number(m.uptime) || Number(this.etat.uptime) || 0;
     this.purge = Number(m.purge) || 0;
     this.lignesSautees = Number(m.sautees) || 0;
-    this.consoleVue = 0;         // dernière requête de la page console (mémoire seulement)
+    // Frise et suivi de mise à jour : gardés avec le reste (voir sauver). Au repos, la carte réveille le Durable Object
+    // toutes les 20 s et il s'endort entre deux échanges : sans ça, la console ouverte ne verrait ni les derniers
+    // échanges ni le rythme de la carte avant le suivant.
+    this.echanges = Array.isArray(m.ech) ? m.ech.filter(Number.isFinite).slice(-ECHANGES_GARDES) : [];
+    this.rythmeCarte = Number(m.ry) || 0;
+    this.maj = m.maj && typeof m.maj === "object" ? m.maj : null;
+    this.consoleVue = Number(m.cv) || 0;   // dernière requête de la page console (gardée avec le reste : la « veille »
+                                           // de la carte en dépend même si le Durable Object s'est endormi entre-temps)
     this.derniereCommande = 0;   // dernière commande envoyée depuis la console
     this.sauve = Date.now();
     this.nouvelle = true;        // instance fraîchement réveillée : sa 1re requête sauvegarde tout de suite (voir fetch)
@@ -484,8 +507,12 @@ export class Relais {
   sauver(maintenant, force = false) {
     if (!force && maintenant - this.sauve < SAUVEGARDE_MS) return;
     this.sauve = maintenant;
+    // ech (derniers échanges, 12 suffisent au repos), ry (rythme annoncé), maj (suivi de mise à jour) : dans la même
+    // ligne, donc sans écriture de plus
     this.ecrire("memoire", JSON.stringify({ jour: this.jour, ...this.conso, vue: this.vue, uptime: this.uptime,
-                                            purge: this.purge, sautees: this.lignesSautees }));
+                                            purge: this.purge, sautees: this.lignesSautees,
+                                            ech: this.echanges.slice(-12), ry: this.rythmeCarte, maj: this.maj,
+                                            cv: this.consoleVue }));
   }
 
   // ---- nettoyage du journal, une fois par heure. Les deux requêtes suivent l'ordre des lignes (clé primaire) : elles
@@ -577,6 +604,7 @@ export class Relais {
       if (p === "/carte/manifeste" && request.method === "GET") {
         let m;
         try { m = await manifeste(this.env); } catch { return json({ erreur: "GitHub injoignable" }, 502); }
+        this.noterVerification(m, maintenant);
         return m ? json(m) : json({ erreur: "pas de release avec firmware.json" }, 404);
       }
       if (p === "/carte/firmware" && request.method === "GET") {
@@ -589,7 +617,9 @@ export class Relais {
         const h = new Headers({ "Content-Type": "application/octet-stream", "Cache-Control": "no-store" });
         const n = r.headers.get("Content-Length");
         if (n) h.set("Content-Length", n);
-        return new Response(r.body, { status: 200, headers: h });
+        // Pendant le téléchargement, la carte ne peut rien envoyer d'autre (une seule connexion HTTPS à la fois) : c'est
+        // le relais qui compte les octets qui passent, et la console affiche la progression sans rien coûter à la carte.
+        return new Response(this.suivreTelechargement(r.body, tag, Number(n) || 0, maintenant), { status: 200, headers: h });
       }
       return json({ erreur: "inconnu" }, 404);
     }
@@ -662,7 +692,10 @@ export class Relais {
         return json({
           lignes,
           carte: { vue: this.vue || null, version: this.etat.version || null, uptime: this.uptime,
-                   liaison: Number(this.etat.liaison) || null },
+                   liaison: Number(this.etat.liaison) || null,
+                   // délai annoncé à la carte avant son prochain échange, et ses derniers échanges (frise de la console)
+                   rythme: this.rythmeCarte || null, echanges: this.echanges },
+          maj: this.majVisible(maintenant),
           commandesEnAttente: attente,
           maintenant,
           // la page règle son rythme sur celui-ci, et affiche le quota du jour (en %)
@@ -719,6 +752,16 @@ export class Relais {
     const aGarder = [];
     if (boot && boot !== this.etat.boot) {
       aGarder.push([maintenant - millis, `── démarrage de la carte (version ${version}) ──`]);
+      // Redémarrage qui suit une mise à jour suivie ici : nouvelle version = installée (reste à la valider) ;
+      // même version qu'avant = la carte est revenue à l'ancienne.
+      const m = this.maj;
+      if (m && (m.etape === "telechargement" || m.etape === "installation")) {
+        m.tRedemarrage = maintenant - millis;
+        m.tReconnexion = maintenant;
+        m.etape = String(m.version) === version ? "redemarree" : "echec";
+        if (m.etape === "echec") m.raison = `la carte a redémarré en version ${version || "?"}`;
+        m.t = maintenant;
+      }
       this.ecrire("boot", boot);
       // 1er échange réussi après ce démarrage = « reliée au relais depuis » (le démarrage, lui, est daté par millis :
       // l'écart entre les deux est le temps pris par le Wi-Fi, l'heure NTP et la connexion TLS)
@@ -742,19 +785,35 @@ export class Relais {
                                   "presque atteint (les commandes et leurs réponses passent toujours)]"]);
       this.lignesSautees += lignes.length;
     }
+    // Nouvelle version validée ou abandonnée par la carte (lignes de surveillerOta / retourAncienneVersion) : lues même
+    // quand le journal n'est pas gardé (quota), pour que la console termine le suivi de la mise à jour.
+    const m = this.maj;
+    if (m && m.etape === "redemarree") {
+      for (const l of lignes) {
+        if (/Nouvelle version \d+ validée/.test(l)) { m.etape = "validee"; m.t = maintenant; break; }
+        if (/Nouvelle version en échec/.test(l)) { m.etape = "echec"; m.raison = "retour à l'ancienne version"; m.t = maintenant; break; }
+      }
+    }
     this.ajouterLignes(aGarder);
     this.purger(maintenant);
     this.vue = maintenant;
+    this.echanges.push(maintenant);
+    if (this.echanges.length > ECHANGES_GARDES) this.echanges.splice(0, this.echanges.length - ECHANGES_GARDES);
     this.uptime = Math.round(millis / 1000);
     if (version) this.ecrire("version", version);
     // commandes en attente : remises UNE seule fois (si la réponse se perd, la commande est perdue, jamais doublée)
     const cmds = this.q("SELECT id, texte FROM commandes ORDER BY id");
     if (cmds.length) this.q("DELETE FROM commandes WHERE id <= ?", cmds[cmds.length - 1].id);
-    // « presque direct » (un échange toutes les 2 s, 1 s juste après une commande) seulement hors mode économie
-    const live = this.niveau() === 0 && maintenant - this.consoleVue < CONSOLE_LIVE_MS;
+    // « presque direct » (un échange toutes les 2 s, 1 s juste après une commande) seulement hors mode économie ;
+    // « veille » (5 s) : console vue dans les 3 dernières minutes (onglet caché un moment, page rechargée)
+    const normal = this.niveau() === 0;
+    const live = normal && maintenant - this.consoleVue < CONSOLE_LIVE_MS;
     const vite = live && (cmds.length > 0 || maintenant - (this.derniereCommande || 0) < RAPIDE_APRES_COMMANDE_MS);
+    const veille = normal && !live && maintenant - this.consoleVue < CONSOLE_VEILLE_MS;
+    const recente = Number(request.headers.get("X-Proto")) >= 2;
+    this.rythmeCarte = rythmeAnnonce({ live, vite, veille, recente });
     // now : heure du relais (secondes UNIX), pour que la carte puisse régler son horloge quand AirCarto ne répond pas
-    const reponse = { live, vite, cmds: cmds.map((c) => c.texte), now: Math.floor(maintenant / 1000) };
+    const reponse = { live, vite, veille, cmds: cmds.map((c) => c.texte), now: Math.floor(maintenant / 1000) };
     // calibrage : seulement pour une carte qui le connaît (en-tête X-Cal), et seulement s'il a changé pour elle
     const versionCarte = request.headers.get("X-Cal");
     if (versionCarte !== null) {
@@ -765,6 +824,38 @@ export class Relais {
       }
     }
     return json(reponse);
+  }
+
+  // ---- suivi d'une mise à jour (mémoire seulement : perdu si le Durable Object s'endort, ce qui n'arrive pas tant que
+  // la console est ouverte). Étapes : verification -> telechargement -> installation -> redemarree -> validee | echec.
+  suivreTelechargement(corps, tag, total, maintenant) {
+    const version = Number(String(tag).slice(1)) || 0;
+    const m = this.maj = { etape: "telechargement", tag, version, versionAvant: this.etat.version || null,
+                           debut: maintenant, recu: 0, total, t: maintenant };
+    const compteur = new TransformStream({
+      transform(morceau, sortie) { m.recu += morceau.byteLength; m.t = Date.now(); sortie.enqueue(morceau); },
+      flush() { if (m.etape === "telechargement") { m.etape = "installation"; m.tFin = m.t = Date.now(); } },
+    });
+    corps.pipeTo(compteur.writable).catch(() => {
+      if (m.etape === "telechargement") { m.etape = "echec"; m.raison = "téléchargement interrompu"; m.t = Date.now(); }
+    });
+    return compteur.readable;
+  }
+  noterVerification(m, maintenant) {
+    // la carte a demandé le manifeste (« maj » ou « maj installer ») ; le téléchargement, s'il vient, prend la suite
+    if (this.maj && ["telechargement", "installation"].includes(this.maj.etape) && maintenant - this.maj.t < 120000) return;
+    this.maj = { etape: "verification", tag: m ? m.tag : null, version: m ? m.version : null,
+                 versionAvant: this.etat.version || null, debut: maintenant, t: maintenant };
+  }
+  majVisible(maintenant) {
+    const m = this.maj;
+    if (!m) return null;
+    // vérification sans téléchargement derrière (simple « maj », ou carte déjà à jour) : plus rien à suivre après 45 s
+    if (m.etape === "verification" && maintenant - m.t > 45000) return null;
+    // installation sans redémarrage au bout de 3 min : la carte a sans doute refusé l'image (empreinte, signature)
+    if (m.etape === "installation" && maintenant - m.t > 180000) { m.etape = "echec"; m.raison = "aucun redémarrage après le téléchargement"; m.t = maintenant; }
+    if (maintenant - m.t > MAJ_VISIBLE_MS) { this.maj = null; return null; }
+    return m;
   }
 
   // Calibrage publié avec le site, gardé dans la table etat (une instance réveillée ne refait pas la requête).

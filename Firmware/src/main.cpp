@@ -781,7 +781,7 @@ SemaphoreHandle_t mutexTls = NULL;
 TaskHandle_t hTacheLoop = NULL, hTacheEnvoi = NULL, hTacheRelais = NULL;   // pile restante (commande status)
 // ---------- Réserve mémoire des connexions HTTPS ----------
 // Une connexion HTTPS demande deux tampons de ~16,7 Ko d'un seul tenant (réception, émission). Pris puis rendus à
-// chaque échange (AirCarto toutes les 10 s quand des mesures sont en retard, relais toutes les 2 à 30 s), ils
+// chaque échange (AirCarto toutes les 10 s quand des mesures sont en retard, relais toutes les 1 à 20 s), ils
 // morcelaient la mémoire : de petits blocs alloués pendant la connexion restaient ensuite au milieu de leur place.
 // Après quelques heures : 60 Ko libres mais plus un seul bloc de 17 Ko (« échange reporté, mémoire insuffisante »),
 // et quand la connexion partait quand même, la vérification du certificat manquait de mémoire en pleine poignée de
@@ -4114,7 +4114,8 @@ void tacheEnvoi(void* param) {
 // entre la carte et la page « console » : la carte n'a besoin que d'HTTPS sortant (port 443), autorisé sur
 // la plupart des réseaux, eduroam compris.
 //  - JOURNAL : tout ce que la carte écrit (Console) est gardé dans journalTampon, puis envoyé au relais par paquets :
-//    toutes les SYNC_REPOS_MS au repos, toutes les SYNC_LIVE_MS quand la page console est ouverte.
+//    toutes les SYNC_REPOS_MS au repos, toutes les SYNC_LIVE_MS quand la page console est ouverte, toutes les
+//    SYNC_VEILLE_MS dans les 3 minutes qui suivent (onglet caché, page rechargée).
 //  - COMMANDES : la réponse du relais contient les commandes tapées dans la console. Elles passent par la même
 //    porte que celles du Bluetooth : seule une LISTE BLANCHE est acceptée (voir commandeAutoriseeADistance) ;
 //    Wi-Fi, clé, jeton, relais et effacements restent réservés au câble USB, même si le relais était piraté.
@@ -4126,11 +4127,18 @@ void tacheEnvoi(void* param) {
 //  - SÉCURITÉ RÉSEAU : HTTPS avec vérification du certificat du relais (racines_tls.h) ; la carte se présente avec
 //    son JETON (secret, entré au câble USB), différent du mot de passe de la console.
 #if CONSOLE_DISTANTE
-static const unsigned long SYNC_REPOS_MS        = 30000UL;   // personne ne regarde : un paquet toutes les 30 s
+static const unsigned long SYNC_REPOS_MS        = 20000UL;   // personne ne regarde : un paquet toutes les 20 s (30 s avant :
+                                                             // une console qu'on ouvre attendait jusqu'à 30 s la carte)
+static const unsigned long SYNC_VEILLE_MS       = 5000UL;    // console vue dans les 3 dernières minutes (onglet caché,
+                                                             // page rechargée) : le direct revient en 5 s au plus
 static const unsigned long SYNC_LIVE_MS         = 2000UL;    // console ouverte : presque en direct
 static const unsigned long SYNC_RAPIDE_MS       = 1000UL;    // commande tapée il y a moins d'1 min (le relais le dit) :
                                                              // la suivante, et les réponses, arrivent 1 s plus tôt
 static const unsigned long SYNC_ERREUR_MAX_MS   = 300000UL;  // relais injoignable : on espace jusqu'à 5 min
+static const unsigned long SYNC_ERREUR_MIN_MS   = 5000UL;    // connexion impossible (réseau, TLS) : 5 s, 10 s, 20 s... (et
+                                                             // non 30 s, 60 s, 90 s : après un redémarrage, le 1er échange
+                                                             // échoue souvent parce que le réseau n'est pas encore prêt)
+static const uint8_t       PROTO_RELAIS         = 2;         // en-tête X-Proto : cette carte connaît la veille et le repos à 20 s
 static const size_t        JOURNAL_TAILLE       = 6144;      // journal en attente d'envoi (les plus vieilles lignes sautent)
 static const size_t        PAQUET_MAX_OCTETS    = 3072;      // au plus par envoi
 static const unsigned long OTA_VALIDATION_MS    = 60000UL;   // nouvelle version : validée après 1 min + un échange réussi
@@ -4148,6 +4156,7 @@ SemaphoreHandle_t mutexJournal = NULL;
 volatile bool relaisConfigure = false;   // relais ET jeton présents : sinon on ne garde rien
 volatile bool consoleLive = false;       // le relais dit qu'une page console est ouverte
 volatile bool consoleVite = false;       // ... et qu'on vient d'y taper une commande (échanges plus rapprochés)
+volatile bool consoleVeille = false;     // console vue il y a moins de 3 min, plus ouverte (échanges toutes les 5 s)
 // Où en est la tâche du relais (affiché par status) : pour voir tout de suite où elle attend si les échanges cessent.
 enum EtatRelais : uint8_t { RELAIS_DEMARRAGE, RELAIS_SANS_RESEAU, RELAIS_ATTENTE, RELAIS_VERROU, RELAIS_MEMOIRE,
                             RELAIS_ECHANGE, RELAIS_MAJ };
@@ -4351,10 +4360,11 @@ static bool synchroniserRelais() {
   if (!ouvrirRequete(http, "/carte/sync")) { dernierCodeRelais = HTTPC_ERROR_CONNECTION_REFUSED; return false; }
   http.addHeader("Content-Type", "text/plain; charset=utf-8");
   // X-Cal : version du calibrage de l'écran (le relais ne renvoie les coefficients que s'ils ont changé)
-  static const char* const EN_TETES[] = {"X-Millis", "X-Version", "X-Boot", "X-Perdues", "X-Cal"};
+  // X-Proto : ce que cette carte sait faire (le relais en déduit le rythme qu'elle suit, affiché par la console)
+  static const char* const EN_TETES[] = {"X-Millis", "X-Version", "X-Boot", "X-Perdues", "X-Cal", "X-Proto"};
   const unsigned long valeurs[] = {millis(), (unsigned long)FW_VERSION, (unsigned long)bootId, (unsigned long)journalPerdues,
-                                   (unsigned long)calVersionVue};
-  for (uint8_t i = 0; i < 5; i++) {
+                                   (unsigned long)calVersionVue, (unsigned long)PROTO_RELAIS};
+  for (uint8_t i = 0; i < 6; i++) {
     char v[24];
     snprintf(v, sizeof(v), "%lu", valeurs[i]);
     http.addHeader(EN_TETES[i], v);
@@ -4374,6 +4384,7 @@ static bool synchroniserRelais() {
   if (deserializeJson(doc, rep)) return true;   // reçu, mais réponse illisible
   consoleLive = doc["live"] | false;
   consoleVite = consoleLive && (doc["vite"] | false);   // (ancien relais : jamais)
+  consoleVeille = !consoleLive && (doc["veille"] | false);
   // heure du relais (Cloudflare, HTTPS vérifié) : règle l'horloge si AirCarto n'a pas pu le faire, sinon la recoupe
   if (!doc["now"].isNull()) {
     if (!heureValide()) reglerHeureDepuisServeur(doc["now"].as<JsonVariant>());
@@ -4622,7 +4633,7 @@ void tacheRelais(void* param) {
     vTaskDelay(pdMS_TO_TICKS(100));
     unsigned long now = millis();
     surveillerOta();
-    if (!relaisConfigure || !reseauOK()) { consoleLive = consoleVite = false; changerEtatRelais(RELAIS_SANS_RESEAU); continue; }
+    if (!relaisConfigure || !reseauOK()) { consoleLive = consoleVite = consoleVeille = false; changerEtatRelais(RELAIS_SANS_RESEAU); continue; }
     if (demandeMaj != 0) {
       changerEtatRelais(RELAIS_MAJ);
       bool installer = (demandeMaj == 2);
@@ -4669,7 +4680,7 @@ void tacheRelais(void* param) {
       echecs = 0;
       nbSyncOK++;
       tDernierSyncOK = millis();
-      attente = consoleVite ? SYNC_RAPIDE_MS : consoleLive ? SYNC_LIVE_MS : SYNC_REPOS_MS;
+      attente = consoleVite ? SYNC_RAPIDE_MS : consoleLive ? SYNC_LIVE_MS : consoleVeille ? SYNC_VEILLE_MS : SYNC_REPOS_MS;
     } else if (dernierCodeRelais < 0 && !secondEssai) {
       // Connexion pas ouverte (le plus souvent : vérification du certificat à court de mémoire, une fois sur 50
       // environ) : un seul nouvel essai 2 s plus tard, sans message ; seul un 2e échec de suite compte et s'affiche.
@@ -4679,9 +4690,12 @@ void tacheRelais(void* param) {
       const bool apresDeuxEssais = secondEssai;
       secondEssai = false;
       nbSyncEchecs++;
-      consoleLive = consoleVite = false;
+      consoleLive = consoleVite = consoleVeille = false;
       if (echecs < 10) echecs++;
-      attente = min(SYNC_ERREUR_MAX_MS, SYNC_REPOS_MS * echecs);   // 30 s, 60 s, 90 s... jusqu'à 5 min
+      // Pas de connexion (code < 0 : réseau, TLS) : 5 s, 10 s, 20 s, 40 s... jusqu'à 5 min. Le relais a répondu une
+      // erreur (401, 503 quota...) : 20 s, 40 s, 60 s... jusqu'à 5 min (insister n'y changerait rien).
+      attente = dernierCodeRelais < 0 ? SYNC_ERREUR_MIN_MS << (echecs - 1) : SYNC_REPOS_MS * echecs;
+      if (attente > SYNC_ERREUR_MAX_MS) attente = SYNC_ERREUR_MAX_MS;
       // Visible (USB, Bluetooth, puis journal à distance dès que le relais répond) : sans ce message, un relais
       // injoignable ressemblait à une console qui ignore les commandes.
       char err[96] = "";
@@ -6519,13 +6533,19 @@ void dessinerLogo(int rangs, int lettres, int niveaux, bool eclat) {
 // le logo complet reste affiché 2,5 s pour qu'on ait le temps de le regarder (avant : ~2,7 s en tout, 0,5 s à la fin).
 static const uint16_t SPLASH_MONTEE_MS = 50, SPLASH_LETTRE_MS = 90, SPLASH_LETTRE_FIN_MS = 150, SPLASH_NIVEAU_MS = 180,
                       SPLASH_SCINTILLE_MS = 200, SPLASH_FIN_MS = 2500;
+// Le Wi-Fi est lancé AVANT l'animation (setup) : pendant ses ~7 s, la connexion avance (gererWiFi ne bloque jamais).
+// Avant, elle ne commençait qu'après : chaque démarrage, mise à jour comprise, rejoignait le relais 7 s plus tard.
+static void attendreSplash(unsigned long ms) {
+  const unsigned long t0 = millis();
+  do { gererWiFi(millis()); delay(10); } while (millis() - t0 < ms);
+}
 void afficherSplash() {
-  for (int r = 2; r <= 32; r += 2) { dessinerLogo(r, 0, 0, false); presenter(); delay(SPLASH_MONTEE_MS); }
-  for (int l = 1; l <= 13; l++)    { dessinerLogo(32, l, 0, false); presenter(); delay(l <= 8 ? SPLASH_LETTRE_MS : SPLASH_LETTRE_FIN_MS); }
-  for (int n = 1; n <= NB_NIVEAUX; n++) { dessinerLogo(32, 13, n, false); presenter(); delay(SPLASH_NIVEAU_MS); }
-  for (int k = 0; k < 6; k++)      { dessinerLogo(32, 13, NB_NIVEAUX, k % 2 == 0); presenter(); delay(SPLASH_SCINTILLE_MS); }
+  for (int r = 2; r <= 32; r += 2) { dessinerLogo(r, 0, 0, false); presenter(); attendreSplash(SPLASH_MONTEE_MS); }
+  for (int l = 1; l <= 13; l++)    { dessinerLogo(32, l, 0, false); presenter(); attendreSplash(l <= 8 ? SPLASH_LETTRE_MS : SPLASH_LETTRE_FIN_MS); }
+  for (int n = 1; n <= NB_NIVEAUX; n++) { dessinerLogo(32, 13, n, false); presenter(); attendreSplash(SPLASH_NIVEAU_MS); }
+  for (int k = 0; k < 6; k++)      { dessinerLogo(32, 13, NB_NIVEAUX, k % 2 == 0); presenter(); attendreSplash(SPLASH_SCINTILLE_MS); }
   dessinerLogo(32, 13, NB_NIVEAUX, false); presenter();   // logo complet, au repos (sans éclat)
-  delay(SPLASH_FIN_MS);
+  attendreSplash(SPLASH_FIN_MS);
 }
 
 // Choisit la luminosité : niveau de jour ou de nuit (« lum »), bridée sur batterie ; peut aussi éteindre l'écran
@@ -6981,7 +7001,7 @@ void afficherStatus() {
   } else {
     Console.printf("console à distance : %s | jeton présent | ", cfgRelais.c_str());
     if (tDernierSyncOK == 0) Console.printf("jamais joint (dernier code %d)", dernierCodeRelais);
-    else Console.printf("dernier échange il y a %lu s%s", (millis() - tDernierSyncOK) / 1000UL, consoleLive ? " | console ouverte" : "");
+    else Console.printf("dernier échange il y a %lu s%s", (millis() - tDernierSyncOK) / 1000UL, consoleLive ? " | console ouverte" : consoleVeille ? " | console en veille" : "");
     Console.printf(" | %u ok / %u échecs (+ %u rattrapés au 2e essai)\n", (unsigned)nbSyncOK, (unsigned)nbSyncEchecs,
                    (unsigned)nbSyncRattrapes);
     static const char* const ETATS[] = {"démarrage", "attend le Wi-Fi", "attend l'échange suivant", "attend le verrou HTTPS",
@@ -7817,19 +7837,6 @@ void setup() {
   display.setTextWrap(false);
   initialiserCouleurs();
   majLuminosite();
-  afficherSplash();  // écran d'accueil : logo animé LA BONNE M'AIR (~7 s)
-
-  // NextPM : Modbus, 8E1 (parité paire !), adresse 1
-  nextpmSerial.begin(115200, SERIAL_8E1, NEXTPM_RX, NEXTPM_TX);
-  nextpm.begin(1, nextpmSerial);
-
-#if MHZ_ACTIVE
-  // MH-Z19C : liaison série à 9600 bauds ; l'auto-calibration (ABC) recale seule le zéro à 400 ppm.
-  Serial2.begin(9600, SERIAL_8N1, MHZ_RX, MHZ_TX);
-  mhz.begin(Serial2);
-  mhz.autoCalibration(MHZ_ABC);  // ABC : 0 si la pièce n'est jamais aérée
-#endif
-
 #if BLUETOOTH_ACTIF
   // Bluetooth AVANT le Wi-Fi : la radio est partagée. Démarré pendant le scan ou la connexion (comme avant), il
   // coupait la radio au mauvais moment et le 1er essai Wi-Fi du démarrage échouait.
@@ -7846,10 +7853,23 @@ void setup() {
   }
 #endif
 
-  // Lance la connexion Wi-Fi en arrière-plan (scan puis meilleur réseau connu) : le programme n'attend pas,
-  // l'écran montre la progression (page de connexion) puis le résultat.
+  // Lance la connexion Wi-Fi en arrière-plan (scan puis meilleur réseau connu) : le programme n'attend pas. Lancée
+  // AVANT l'animation de démarrage, qui la fait avancer (attendreSplash) ; l'écran montre ensuite le résultat.
   initialiserWiFi();
   if (!cleOK()) Console.println("Clé du groupe absente : les mesures seront gardées en mémoire. Tapez 'aide'.");
+
+  afficherSplash();  // écran d'accueil : logo animé LA BONNE M'AIR (~7 s, pendant que le Wi-Fi se connecte)
+
+  // NextPM : Modbus, 8E1 (parité paire !), adresse 1
+  nextpmSerial.begin(115200, SERIAL_8E1, NEXTPM_RX, NEXTPM_TX);
+  nextpm.begin(1, nextpmSerial);
+
+#if MHZ_ACTIVE
+  // MH-Z19C : liaison série à 9600 bauds ; l'auto-calibration (ABC) recale seule le zéro à 400 ppm.
+  Serial2.begin(9600, SERIAL_8N1, MHZ_RX, MHZ_TX);
+  mhz.begin(Serial2);
+  mhz.autoCalibration(MHZ_ABC);  // ABC : 0 si la pièce n'est jamais aérée
+#endif
 
   // Watchdog : la carte redémarre toute seule si loop() reste bloquée 60 s
   esp_task_wdt_init(WDT_TIMEOUT_S, true);

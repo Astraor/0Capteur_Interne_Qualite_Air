@@ -30,7 +30,8 @@ new_sqlite_classes = ["Relais"]
 
 # Limites de débit par adresse IP (bloc /64 en IPv6), gérées par Cloudflare, gratuites.
 # namespace_id : un nombre libre, unique sur le compte Cloudflare.
-# Console + carte : la console lit toutes les 2 s (30/min), la carte aussi en direct (30/min).
+# Console : un relevé toutes les 2 s (30/min), toutes les secondes pendant une mise à jour (60/min). La carte, qui
+# présente son jeton, n'est jamais freinée par cette limite.
 [[ratelimits]]
 name = "LIMITE"
 namespace_id = "1001"
