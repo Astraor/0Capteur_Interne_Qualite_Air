@@ -497,8 +497,9 @@ function initStoryScrolling() {
           const dernier = i === secs.length - 1;
           const debut0 = f.top - ligne;                          // le chapitre commence à se remplir quand il devient « en cours »
           // … et il est plein quand le suivant prend le relais ; le dernier est plein en bas de page, quand on ne peut plus défiler
-          // le dernier chapitre est plein quand sa fin atteint le bas de l'écran : le pied de page n'en fait pas partie
-          const finDernier = Math.min(maximum, f.top + f.h - vh);
+          // le dernier chapitre est plein pile quand le pied de page prend le relais (même ligne des 40 %), et la jauge du
+          // pied de page part de zéro à cet instant ; sans point de pied de page : quand sa fin atteint le bas de l'écran
+          const finDernier = Math.min(maximum, sommaire.lienPied ? g.piedTop - ligne : f.top + f.h - vh);
           const fin = dernier ? finDernier : Math.min(secs[i + 1].top - ligne, maximum);
           const debut = dernier ? Math.min(debut0, fin - Math.max(40, vh * 0.3)) : debut0;
           p = (dernier && (auBas || y >= finDernier)) ? 1 : borne((y - debut) / Math.max(1, fin - debut));
