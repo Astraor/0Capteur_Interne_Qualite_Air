@@ -61,6 +61,7 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
   désactivés, exemptés, et du texte peint en dégradé, mesuré à tort).
 - **Stress test :** testé sous la CSP : les workers `blob:` démarrent ; un worker externe et un script en ligne sont bloqués.
 - Numéro de version des fichiers (`?v=`) passé à `20261209d`.
+- **Dépôt :** les commits sont signés (SSH) et portent l'adresse GitHub du propriétaire ; les balises d'aperçu de partage (Open Graph, Twitter) ont été retirées.
 
 ## 9 décembre 2026 (4e étape) : polices hébergées
 
