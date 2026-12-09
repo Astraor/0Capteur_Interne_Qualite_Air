@@ -51,7 +51,7 @@ jobs:
         if: steps.utile.outputs.publier == 'true'
         run: |
           mkdir _site
-          cp -r index.html css js lang img _site/
+          cp -r index.html css js lang img fonts _site/
           printf '{\n  "sha": "%s",\n  "date": "%s"\n}\n' "$GITHUB_SHA" "$(git show -s --format=%cI "$GITHUB_SHA")" > _site/version.json
       # Ne bloque jamais la publication : en cas d'échec, le script republie le calibrage déjà en ligne.
       - name: Calibrer le capteur (station de référence)

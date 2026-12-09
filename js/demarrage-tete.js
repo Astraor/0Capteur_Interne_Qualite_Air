@@ -31,17 +31,15 @@ document.addEventListener("mousedown", function (e) {
   if (t && t.closest && t.closest("a[href], input, textarea, select, [contenteditable='true']")) return;
   e.preventDefault();
 }, true);
-/* Chargement de Chart.js et de la feuille de polices : écouté ici (en phase de capture, car ces événements ne remontent pas)
+/* Chargement de Chart.js : écouté ici (en phase de capture, car ces événements ne remontent pas)
    plutôt que par des attributs onload / onerror dans le HTML, qui empêcheraient d'interdire les scripts en ligne. */
 document.addEventListener("load", function (e) {
   var el = e.target;
   if (!el || !el.id) return;
   if (el.id === "chartjs") { if (window.__chartPret) window.__chartPret(); }
-  else if (el.id === "polices-gf" && el.rel === "preload") el.rel = "stylesheet";   // feuille chargée : on l'applique
 }, true);
 document.addEventListener("error", function (e) {
   var el = e.target;
   if (!el || !el.id) return;
   if (el.id === "chartjs") window.__chartKO = true;
-  else if (el.id === "polices-gf") window.__policesKO = true;
 }, true);

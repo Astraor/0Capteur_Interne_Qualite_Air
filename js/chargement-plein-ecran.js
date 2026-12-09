@@ -21,7 +21,7 @@ const chargementLed = { logo: false, donnees: false, fini: false, ctl: null, tic
 //   station   : données AtmoSud de la période affichée reçues (ou en échec, ou comparaison coupée)
 //   calibrage : calibration.json lu et appliqué (les mesures sont relues avec la correction)
 //   graphique : Chart.js chargé (ou échec définitif)
-//   polices   : feuille de polices appliquée et polices téléchargées (la mise en page est mesurée avec les vraies polices)
+//   polices   : polices du site téléchargées (la mise en page est mesurée avec les vraies polices)
 //   image     : l'affiche de l'introduction, téléchargée et décodée
 //   recap     : module Récap'air (script + feuille de style) et comparaison.json, pour que la story s'ouvre sans attendre
 // Une étape qui échoue (hors ligne, serveur lent) ne bloque pas : elle compte comme terminée après un échec, et au pire
@@ -47,13 +47,9 @@ function etapesChargement() {
 }
 
 function lancerPrechargement(avecVoile) {
-  // polices : la feuille Google Fonts est appliquée par son <link rel="preload"> (onload) ; on attend qu'elle le soit
-  const feuille = () => document.querySelector('link[rel="stylesheet"][href*="family=Archivo"]');
-  const attendrePolices = Date.now();
+  // polices : hébergées sur le site (css/polices.css) ; on attend leur téléchargement pour mesurer la mise en page avec les vraies polices
   const polices = () => {
     if (!document.fonts || !document.fonts.load) { PRE.polices = true; return; }
-    // feuille refusée ou trop lente (hors ligne, polices bloquées) : les polices de secours restent, on n'attend pas plus
-    if (!feuille()) { if (!window.__policesKO && Date.now() - attendrePolices < PLAFOND_POLICES_MS) setTimeout(polices, 100); else PRE.polices = true; return; }
     Promise.all([
       document.fonts.load('400 1em "Archivo"'), document.fonts.load('800 1em "Archivo"'),
       document.fonts.load('500 1em "Chivo Mono"'), document.fonts.load('700 1em "Cinzel Decorative"', "La Bonne M’air"),

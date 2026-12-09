@@ -45,6 +45,15 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
   utilisé par la page doit être ajouté à cette ligne.
 - `.github/scripts/calibrer.mjs` et `surveiller-capteur.mjs` lisent `const URL_API = "…"` dans `js/config.js`.
 
+## 9 décembre 2026 (4e étape) : polices hébergées
+
+- Archivo (variable : graisse et largeur), Chivo Mono (400, 500, 600) et Cinzel Decorative (700) sont servies depuis `fonts/` et
+  déclarées dans `css/polices.css` (sous-ensemble latin, `font-display: swap`). Plus aucune requête vers Google Fonts au chargement.
+  Archivo et Chivo Mono 500 sont préchargées. Fichiers issus des paquets npm `@fontsource`, licence SIL OFL.
+- Noto Sans JP (japonais) reste chargée depuis Google Fonts, seulement quand la langue japonaise est choisie (js/i18n.js) : la police
+  complète pèse plusieurs Mo. Les entrées `fonts.googleapis.com` / `fonts.gstatic.com` restent donc dans la CSP.
+- `fonts/` ajouté à la copie de `.github/workflows/pages.yml`.
+
 ## 9 décembre 2026 (3e étape) : politique de sécurité
 
 - `<meta http-equiv="Content-Security-Policy">` : scripts du site uniquement (plus de script en ligne ni de CDN), connexions limitées

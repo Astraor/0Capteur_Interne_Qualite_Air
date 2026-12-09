@@ -5,7 +5,7 @@
 <!-- Politique de sécurité : seuls les scripts du site sont exécutés (aucun script en ligne, aucun CDN) ; le style en ligne reste permis
      (attributs style="…" du HTML) ; les mesures viennent du relais Cloudflare, la station d'AtmoSud et la version de GitHub ;
      worker-src blob: sert au « stress test » du jeu de particules. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://mair-relais.astraor.workers.dev https://api.atmosud.org https://api.github.com; worker-src blob:; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://mair-relais.astraor.workers.dev https://api.atmosud.org https://api.github.com; worker-src blob:; object-src 'none'; base-uri 'self'; form-action 'self'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>La Bonne M’air · Qualité de l’air en direct</title>
 <meta name="description" content="Mesures en direct de notre capteur de qualité de l'air : particules fines, température, humidité et CO2.">
@@ -33,13 +33,9 @@
 
 <script src="js/demarrage-tete.js?v=20261209c"></script>
 
-<!-- Polices : chargées sans bloquer l'affichage (polices de secours en attendant) -->
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="preload" as="style" id="polices-gf" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=Chivo+Mono:wght@400;500;600&display=swap">
-<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=Chivo+Mono:wght@400;500;600&display=swap"></noscript>
-<!-- Police du nom « La Bonne M'air » (proche de l'affiche) : &text= ne télécharge que les lettres du nom (quelques Ko) -->
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel+Decorative:wght@700&display=swap&text=LaBonM%27irABONEMIR%E2%80%99">
+<!-- Polices : hébergées sur le site (css/polices.css, dossier fonts/) ; les plus utilisées sont préchargées -->
+<link rel="preload" as="font" type="font/woff2" href="fonts/archivo-wdth.woff2" crossorigin>
+<link rel="preload" as="font" type="font/woff2" href="fonts/chivo-mono-500.woff2" crossorigin>
 <!-- L'affiche est la première image vue : chargée en priorité -->
 <link rel="preload" as="image" type="image/webp" href="img/basilique-800.webp" imagesrcset="img/basilique-800.webp 800w, img/basilique-1525.webp 1525w" imagesizes="(orientation: portrait) 118vw, 79vh">
 
@@ -48,6 +44,7 @@
      se dessinent dès qu'elle arrive (js/demarrage-tete.js appelle window.__chartPret à son chargement). -->
 <script async id="chartjs" src="js/vendor/chart.umd.js?v=20261209c"></script>
 
+<link rel="stylesheet" href="css/polices.css?v=20261209c">
 <link rel="stylesheet" href="css/base.css?v=20261209c">
 <link rel="stylesheet" href="css/hero.css?v=20261209c">
 <link rel="stylesheet" href="css/intro.css?v=20261209c">
