@@ -20,6 +20,7 @@ window.I18N_DICT.en = {
   "nav.chapitres": "Page chapters",
   "nav.chapitre": "Chapter {i}: {titre}",
   "chap.intro": "Introduction",
+  "nav.pied": "Footer",
   "chap.accueil": "Home",
   "chap.mesures": "Latest reading",
   "chap.particules": "Fine particles and CO₂",

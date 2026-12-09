@@ -4,7 +4,9 @@
 // =====================================================================
 // Story scrolling : chapitres numérotés, sommaire et sortie du bandeau
 // =====================================================================
-const sommaire = { signature: "", sections: [], liens: [], actif: "ouverture" };
+// lienPied : dernier point du sommaire (numéro suivant le dernier chapitre), il mène au pied de page ; piedActif : le pied
+// de page est ce qu'on lit (il n'est pas un chapitre : ni numéro « / total », ni remplissage, ni éclairage de chapitre).
+const sommaire = { signature: "", sections: [], liens: [], actif: "ouverture", lienPied: null, piedActif: false };
 let majDefilement = function () {};
 let majEtoilesOuverture = function () {};
 
@@ -51,6 +53,25 @@ function construireSommaire(sections) {
     liste.append(item);
     return lien;
   });
+  // Dernier point : le pied de page (05 quand il y a 4 chapitres)
+  sommaire.lienPied = null;
+  const pied = document.getElementById("pied");
+  if (pied && sections.length >= 2) {
+    const titre = trad("nav.pied");
+    const lien = el("a", "point-story");
+    lien.href = "#pied";
+    lien.dataset.cible = "pied";
+    lien.addEventListener("click", e => {
+      e.preventDefault();
+      window.scrollTo({ top: pied.getBoundingClientRect().top + window.scrollY, behavior: reduit() ? "auto" : "smooth" });
+    });
+    lien.setAttribute("aria-label", titre);
+    lien.append(el("span", "p-num", String(sections.length).padStart(2, "0")), el("span", "p-titre", titre));
+    const item = el("li");
+    item.append(lien);
+    liste.append(item);
+    sommaire.lienPied = lien;
+  }
   nav.hidden = sections.length < 2;
 }
 
@@ -58,15 +79,23 @@ function construireSommaire(sections) {
 function appliquerActif(id) {
   const total = sommaire.liens.length - 1;
   const index = sommaire.liens.findIndex(l => l.dataset.cible === id);
+  const surPied = !!sommaire.lienPied && sommaire.piedActif;
   sommaire.liens.forEach((lien, i) => {
-    lien.classList.toggle("actif", i === index);
-    lien.classList.toggle("passe", index >= 0 && i < index);
-    if (i === index) lien.setAttribute("aria-current", "step"); else lien.removeAttribute("aria-current");
+    lien.classList.toggle("actif", !surPied && i === index);
+    lien.classList.toggle("passe", surPied || (index >= 0 && i < index));
+    if (!surPied && i === index) lien.setAttribute("aria-current", "step"); else lien.removeAttribute("aria-current");
   });
+  if (sommaire.lienPied) {
+    sommaire.lienPied.classList.toggle("actif", surPied);
+    sommaire.lienPied.style.setProperty("--p", surPied ? 1 : 0);
+    if (surPied) sommaire.lienPied.setAttribute("aria-current", "step"); else sommaire.lienPied.removeAttribute("aria-current");
+  }
   document.querySelectorAll("main > .chapitre").forEach(s => s.classList.toggle("en-cours", s.id === id));
   const section = document.getElementById(id);
   const etat = document.getElementById("sommaire-etat");
-  if (etat && section && index >= 0) {
+  if (etat && surPied) {
+    etat.textContent = String(total + 1).padStart(2, "0") + " · " + trad("nav.pied");
+  } else if (etat && section && index >= 0) {
     etat.textContent = index === 0
       ? (section.dataset.titre || trad("chap.intro"))
       : String(index).padStart(2, "0") + " / " + String(total).padStart(2, "0") + " · " + (section.dataset.titre || "");
@@ -84,9 +113,6 @@ function actualiserChapitres() {
     if (n) n.textContent = String(i).padStart(2, "0");
     if (t) t.textContent = "/ " + String(total).padStart(2, "0");
   });
-  // Le pied de page prend le numéro suivant (05 quand il y a 4 chapitres), sans « / total ».
-  const nPied = document.querySelector("[data-n-pied]");
-  if (nPied) nPied.textContent = String(total + 1).padStart(2, "0");
   sommaire.sections = sections;
   const signature = sections.map(s => s.id).join("|");
   if (signature !== sommaire.signature) {
@@ -259,6 +285,7 @@ function initStoryScrolling() {
       heroH: hero ? hero.offsetHeight : 0,
       manifTop: hautDe(manifeste),
       manifH: hauteurDe(manifeste),
+      piedTop: (() => { const p = document.getElementById("pied"); return p ? hautDe(p) : Infinity; })(),
       secs: sommaire.sections.map((s, i) => {
         const f = fiche(s);
         // l'accueil est épinglé dans sa piste : sa position à l'écran varie, celle de la piste non
@@ -453,7 +480,9 @@ function initStoryScrolling() {
       let id = secs[0].el.id;
       if (y + vh >= g.doc - 4) id = secs[secs.length - 1].el.id;
       else for (let i = 1; i < secs.length; i++) if (secs[i].top - y <= ligne) id = secs[i].el.id;
-      if (!tout && id !== sommaire.actif) { sommaire.actif = id; appliquerActif(id); }
+      // le pied de page prend le relais dès que son haut passe la même ligne (ou tout en bas de la page)
+      const surPied = !!sommaire.lienPied && (y + vh >= g.doc - 4 || g.piedTop - y <= ligne);
+      if (!tout && (id !== sommaire.actif || surPied !== sommaire.piedActif)) { sommaire.actif = id; sommaire.piedActif = surPied; appliquerActif(id); }
 
       const auBas = y + vh >= g.doc - 4;   // tout en bas : on ne peut plus défiler
       for (let i = 0; i < secs.length; i++) {

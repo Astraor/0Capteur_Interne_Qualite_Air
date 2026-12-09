@@ -40,9 +40,9 @@
 <link rel="stylesheet" href="css/base.css?v=20261209d">
 <link rel="stylesheet" href="css/hero.css?v=20261209d">
 <link rel="stylesheet" href="css/intro.css?v=20261209d">
-<link rel="stylesheet" href="css/controle.css?v=20261209d">
+<link rel="stylesheet" href="css/controle.css?v=20261209e">
 <link rel="stylesheet" href="css/mesures.css?v=20261209d">
-<link rel="stylesheet" href="css/footer.css?v=20261209e">
+<link rel="stylesheet" href="css/footer.css?v=20261209f">
 <link rel="stylesheet" href="css/adaptatif.css?v=20261209d">
 </head>
 
@@ -583,10 +583,8 @@
 
 </main>
 
-<footer class="pied">
+<footer class="pied" id="pied">
   <div class="conteneur">
-    <!-- Numéro du pied de page : celui du dernier chapitre + 1 (mis à jour par actualiserChapitres, js/story-scrolling.js) -->
-    <p class="numero-chapitre pied-numero"><span class="n" data-n-pied>05</span></p>
     <!-- En-tête : nom, phrase, état du capteur en direct (recopié du bandeau) -->
     <div class="pied-tete">
       <div>
@@ -682,9 +680,9 @@
 <!-- Traductions : un fichier par langue, puis le moteur. L'ordre compte (voir js/i18n.js).
      ?v=… : à changer à chaque modification de ces fichiers, sinon le navigateur peut garder l'ancienne version en cache
      (la page affichait alors les noms des clés, « pied.devise »…). -->
-<script src="lang/fr.js?v=20261209d"></script>
-<script src="lang/en.js?v=20261209d"></script>
-<script src="lang/ja.js?v=20261209d"></script>
+<script src="lang/fr.js?v=20261209e"></script>
+<script src="lang/en.js?v=20261209e"></script>
+<script src="lang/ja.js?v=20261209e"></script>
 <script src="js/i18n.js?v=20261124b"></script>
 <!-- Logo LED de la carte : onglet animé, écran d'entrée, introduction, chargement, pied de page (initLogosLed) -->
 <script src="js/logo-led.js?v=20261129a"></script>
@@ -701,7 +699,7 @@
 <script defer src="js/affichage.js?v=20261209d"></script>
 <script defer src="js/animations.js?v=20261209d"></script>
 <script defer src="js/chargement-plein-ecran.js?v=20261209d"></script>
-<script defer src="js/story-scrolling.js?v=20261209e"></script>
+<script defer src="js/story-scrolling.js?v=20261209f"></script>
 <script defer src="js/mise-a-jour.js?v=20261209d"></script>
 <script defer src="js/export-controles.js?v=20261209d"></script>
 <script defer src="js/demarrage.js?v=20261209d"></script>

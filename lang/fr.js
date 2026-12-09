@@ -25,6 +25,7 @@ window.I18N_DICT.fr = {
   "nav.chapitres": "Chapitres de la page",
   "nav.chapitre": "Chapitre {i} : {titre}",
   "chap.intro": "Introduction",
+  "nav.pied": "Pied de page",
   "chap.accueil": "Accueil",
   "chap.mesures": "Dernière mesure",
   "chap.particules": "Particules fines et CO₂",

@@ -21,6 +21,7 @@ window.I18N_DICT.ja = {
   "nav.chapitres": "ページのチャプター",
   "nav.chapitre": "チャプター {i}:{titre}",
   "chap.intro": "イントロダクション",
+  "nav.pied": "フッター",
   "chap.accueil": "ホーム",
   "chap.mesures": "最新の測定値",
   "chap.particules": "微小粒子とCO₂",
