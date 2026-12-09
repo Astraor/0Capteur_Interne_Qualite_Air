@@ -112,6 +112,7 @@
  * VERSIONS : ce programme est écrit pour ESP32 Arduino 2.x. Dans platformio.ini :
  *   platform = espressif32@^6.0.0
  * et fixe les versions de lib_deps (pio pkg list te donne celles qui marchent aujourd'hui).
+ * Test signature
  */
 
 // VUE D'ENSEMBLE DU PROGRAMME
