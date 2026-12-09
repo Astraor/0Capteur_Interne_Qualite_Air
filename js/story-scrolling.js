@@ -6,7 +6,7 @@
 // =====================================================================
 // lienPied : dernier point du sommaire (numéro suivant le dernier chapitre), il mène au pied de page ; piedActif : le pied
 // de page est ce qu'on lit (il n'est pas un chapitre : ni numéro « / total », ni remplissage, ni éclairage de chapitre).
-const sommaire = { signature: "", sections: [], liens: [], actif: "ouverture", lienPied: null, piedActif: false };
+const sommaire = { signature: "", sections: [], liens: [], actif: "ouverture", lienPied: null, piedActif: false, pPied: -1 };
 let majDefilement = function () {};
 let majEtoilesOuverture = function () {};
 
@@ -71,6 +71,7 @@ function construireSommaire(sections) {
     item.append(lien);
     liste.append(item);
     sommaire.lienPied = lien;
+    sommaire.pPied = -1;   // la jauge du nouveau point est à écrire
   }
   nav.hidden = sections.length < 2;
 }
@@ -87,7 +88,6 @@ function appliquerActif(id) {
   });
   if (sommaire.lienPied) {
     sommaire.lienPied.classList.toggle("actif", surPied);
-    sommaire.lienPied.style.setProperty("--p", surPied ? 1 : 0);
     if (surPied) sommaire.lienPied.setAttribute("aria-current", "step"); else sommaire.lienPied.removeAttribute("aria-current");
   }
   document.querySelectorAll("main > .chapitre").forEach(s => s.classList.toggle("en-cours", s.id === id));
@@ -514,6 +514,12 @@ function initStoryScrolling() {
         if (i > 0) ecrireChapitre(f, p, e);
         const lien = sommaire.liens[i];
         if (lien && !tout) lien.style.setProperty("--p", p);
+      }
+      // Jauge du pied de page : elle se remplit du moment où il devient « en cours » jusqu'au bas de la page
+      if (sommaire.lienPied && !tout) {
+        const debutPied = Math.min(g.piedTop - ligne, maximum - Math.max(40, vh * 0.3));
+        const pp = surPied ? Math.round(borne(auBas ? 1 : (y - debutPied) / Math.max(1, maximum - debutPied)) * 100) / 100 : 0;
+        if (pp !== sommaire.pPied) { sommaire.pPied = pp; sommaire.lienPied.style.setProperty("--p", pp); }
       }
     }
   }
