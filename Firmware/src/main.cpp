@@ -11,7 +11,7 @@
  * La carte garde jusqu'à 5 réseaux en mémoire et se connecte toute seule au meilleur réseau
  * connu visible (pas besoin de reboot). Le type (entreprise / classique) est choisi PAR RÉSEAU.
  *   wifi list | wifi del <n|nom> | wifi scan | wifi connect
- * Autres commandes : aide (aide page | ecran | wifi | maj | bt) | status | verbose on/off | calib oui | vider_file |
+ * Autres commandes : aide (aide page | ecran | wifi | maj | bt) | status | verbose on/off | vider_file |
  *   oublier | maj
  *   bt appairer | bt demarrage on/off | bt liste | bt oublier [n]   (Bluetooth, câble USB seulement)
  *   set relais <url> | set jeton <jeton>   (console à distance)
@@ -33,7 +33,7 @@
  *   et nuit aussi), une par seconde au plus, sauf page et aide, exécutées dès réception (wifi scan / wifi connect /
  *   maj : une fois par 30 s ; reboot et diag tls : une fois par 5 min). Une commande refusée ou mal tapée affiche
  *   pourquoi, puis l'aide de cette commande (ou celle de la source : « aide » n'y montre que ce qui est possible) :
- *   Wi-Fi, clé, jeton, relais, oublier, vider_file, calib oui = câble USB uniquement, et ce qu'affichent Wi-Fi,
+ *   Wi-Fi, clé, jeton, relais, oublier, vider_file = câble USB uniquement, et ce qu'affichent Wi-Fi,
  *   set et oublier ne quitte jamais le câble USB. (Le nom du réseau connecté, lui, apparaît dans « status ».)
  * SAISIE : le texte saisi s'affiche (écho), Retour arrière efface un caractère,
  * Ctrl+U efface toute la ligne. Les flèches / Suppr sont ignorées.
@@ -4314,13 +4314,34 @@ static bool signatureValide(const char* message, const char* sigHexa) {
 // --- échanges avec le relais ---
 ClientTlsDate clientRelais("Relais");   // vérifie aussi la date du certificat à chaque ouverture
 
+// Connexion gardée ouverte pendant que la console est ouverte (échanges toutes les 1 à 2 s) : la poignée de main
+// chiffrée (6 à 7 s sur la carte) n'est faite qu'une fois pour une série d'échanges au lieu d'une à chaque fois, ce qui
+// fait passer un échange de ~6,7 s à moins d'1 s. Mettre 0 pour revenir à une connexion par échange.
+#ifndef RELAIS_CONNEXION_GARDEE
+#define RELAIS_CONNEXION_GARDEE 1
+#endif
+// Une série dure au plus RELAIS_SERIE_MAX échanges, puis la connexion est fermée et le verrou HTTPS rendu : AirCarto
+// (et la mémoire des connexions) reprend la main au moins un délai complet entre deux séries.
+static const uint8_t RELAIS_SERIE_MAX = 4;
+static bool relaisVerrouGarde = false;   // vrai : tacheRelais garde le verrou HTTPS ET la connexion entre deux échanges
+static uint8_t relaisSerie = 0;          // échanges déjà faits sur la connexion gardée
+// Ferme la connexion gardée et rend le verrou (appelé avant tout ce qui a besoin du verrou ou de la mémoire de la connexion).
+static void relaisLacher() {
+  if (!relaisVerrouGarde && relaisSerie == 0) return;
+  clientRelais.stop();
+  relaisSerie = 0;
+  if (relaisVerrouGarde) { relaisVerrouGarde = false; rendreVerrouTls(); }
+}
+
 // Prépare une requête vers le relais (chemin = "/carte/...") avec le jeton de la carte.
-// Une connexion par échange (setReuse(false)) : clientRelais (ClientTlsDate) vérifie certificat, nom et date à
+// Par défaut une connexion par échange (setReuse(false)) : clientRelais (ClientTlsDate) vérifie certificat, nom et date à
 // chaque ouverture, avant que le jeton ne parte ; aucune connexion chiffrée ne reste ouverte entre deux échanges.
-static bool ouvrirRequete(HTTPClient& http, const char* chemin) {
+// « reutiliser » : la connexion déjà ouverte sert encore (déjà vérifiée à son ouverture) ; seul l'échange de la console
+// ouverte le demande (synchroniserRelais).
+static bool ouvrirRequete(HTTPClient& http, const char* chemin, bool reutiliser = false) {
   http.setConnectTimeout(8000);
   http.setTimeout(10000);
-  http.setReuse(false);
+  http.setReuse(reutiliser);
   if (!http.begin(clientRelais, lireReglageRelais(cfgRelais) + chemin)) return false;
   http.addHeader("Authorization", "Bearer " + lireReglageRelais(cfgJeton));
   return true;
@@ -4369,7 +4390,9 @@ static bool synchroniserRelais() {
   size_t n = journalExtraire(paquet, sizeof(paquet), &base);
   const unsigned long tDebutEchange = millis();
   HTTPClient http;
-  if (!ouvrirRequete(http, "/carte/sync")) { dernierCodeRelais = HTTPC_ERROR_CONNECTION_REFUSED; return false; }
+  // Console ouverte (vue au dernier échange) : on garde la connexion pour le suivant (voir RELAIS_CONNEXION_GARDEE)
+  const bool reutiliser = RELAIS_CONNEXION_GARDEE && (consoleLive || consoleVite);
+  if (!ouvrirRequete(http, "/carte/sync", reutiliser)) { dernierCodeRelais = HTTPC_ERROR_CONNECTION_REFUSED; return false; }
   http.addHeader("Content-Type", "text/plain; charset=utf-8");
   // X-Cal : version du calibrage de l'écran (le relais ne renvoie les coefficients que s'ils ont changé)
   // X-Proto : ce que cette carte sait faire (le relais en déduit le rythme qu'elle suit, affiché par la console)
@@ -4609,6 +4632,29 @@ void verifierDemarrageOta() {
 // Revient au programme précédent, resté intact dans l'autre emplacement. marquer = la version elle-même est en cause
 // (redémarrages en boucle) : elle ne sera plus réinstallée à distance (« maj oublier » au câble USB pour l'autoriser).
 // Pas de marque si la cause peut être extérieure (relais injoignable, Wi-Fi) : on pourra la réinstaller.
+// Avant un redémarrage voulu : le journal (dont le « bien reçu » de la commande) part au relais, puis seulement la carte
+// redémarre. Sans cela il n'arrivait qu'APRÈS le redémarrage. Appelé depuis loop() (commande reçue) : demande un échange
+// à tacheRelais et attend qu'il parte (jusqu'à 12 s : une connexion neuve prend 6 à 7 s). Sans relais ni Wi-Fi : rien à attendre.
+void viderJournalAvantRedemarrage() {
+  if (!relaisConfigure || !reseauOK()) return;
+  const uint32_t avant = nbSyncOK;
+  syncDemandee = true;
+  const unsigned long t0 = millis();
+  while (millis() - t0 < 12000UL) {
+    delay(50);
+    if (nbSyncOK != avant && journalLong == 0) break;   // un échange est passé et le journal est vide
+  }
+}
+// Même chose depuis tacheRelais elle-même (retour automatique à l'ancienne version) : un dernier échange direct.
+static void viderJournalDepuisTacheRelais() {
+  if (!relaisConfigure || !reseauOK() || journalLong == 0) return;
+  relaisLacher();
+  if (!prendreVerrouTls(8000)) return;
+  synchroniserRelais();
+  clientRelais.stop();
+  rendreVerrouTls();
+}
+
 void retourAncienneVersion(const char* raison, bool marquer) {
   const esp_partition_t* p = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, otaAncienne.c_str());
   oublierEssaiOta();
@@ -4620,6 +4666,7 @@ void retourAncienneVersion(const char* raison, bool marquer) {
   }
   if (marquer) prefsOta.putULong("refusee", (uint32_t)FW_VERSION);   // pas de réinstallation à distance de cette version
   Console.printf("Nouvelle version en échec (%s) : retour à l'ancienne (%s), redémarrage.\n", raison, otaAncienne.c_str());
+  viderJournalDepuisTacheRelais();   // le journal part avant le redémarrage (sans effet au démarrage : pas encore de réseau)
   delay(300);
   ESP.restart();
 }
@@ -4641,7 +4688,8 @@ void retourManuelAncienneVersion() {
   if (esp_ota_set_boot_partition(autre) != ESP_OK) { Console.println("Retour impossible : emplacement refusé."); return; }
   oublierEssaiOta();
   prefsOta.putULong("refusee", (uint32_t)FW_VERSION);
-  Console.printf("Retour à la version précédente (emplacement %s, programme du %s %s) : redémarrage.\n", autre->label, desc.date, desc.time);
+  Console.printf("Bien reçu : retour à la version précédente (emplacement %s, programme du %s %s), redémarrage maintenant.\n", autre->label, desc.date, desc.time);
+  viderJournalAvantRedemarrage();   // le journal part avant le redémarrage
   delay(300);
   ESP.restart();
 }
@@ -4677,8 +4725,16 @@ void tacheRelais(void* param) {
     vTaskDelay(pdMS_TO_TICKS(100));
     unsigned long now = millis();
     surveillerOta();
-    if (!relaisConfigure || !reseauOK()) { consoleLive = consoleVite = consoleVeille = false; changerEtatRelais(RELAIS_SANS_RESEAU); continue; }
+    if (!relaisConfigure || !reseauOK()) { relaisLacher(); consoleLive = consoleVite = consoleVeille = false; changerEtatRelais(RELAIS_SANS_RESEAU); continue; }
     if (demandeMaj != 0) {
+      // « Bien reçu » d'abord : le journal part au relais AVANT le long travail (vérification, téléchargement), sur la
+      // connexion encore ouverte si elle l'est, sinon par un échange normal.
+      if (journalLong > 0 && (relaisVerrouGarde || prendreVerrouTls(5000))) {
+        const bool avaitVerrou = relaisVerrouGarde;
+        synchroniserRelais();
+        if (!avaitVerrou) { clientRelais.stop(); rendreVerrouTls(); }
+      }
+      relaisLacher();   // la mise à jour prend le verrou et la mémoire de la connexion
       changerEtatRelais(RELAIS_MAJ);
       bool installer = (demandeMaj == 2);
       demandeMaj = 0;
@@ -4697,8 +4753,8 @@ void tacheRelais(void* param) {
     syncDemandee = false;
     tSync = now;
     changerEtatRelais(RELAIS_VERROU);
-    if (!prendreVerrouTls(20000)) { attente = 2000; continue; }
-    if (!memoireTlsOK()) {
+    if (!relaisVerrouGarde && !prendreVerrouTls(20000)) { attente = 2000; continue; }   // gardé : déjà à nous
+    if (!relaisVerrouGarde && !memoireTlsOK()) {   // (connexion gardée : sa mémoire est déjà prise)
       changerEtatRelais(RELAIS_MEMOIRE);
       rendreVerrouTls();
       static unsigned long tMsgMemoire = 0;      // message au plus une fois par minute (USB, Bluetooth)
@@ -4715,8 +4771,19 @@ void tacheRelais(void* param) {
     const uint32_t memAvant = heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
     const uint32_t blocAvant = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
     bool syncOK = synchroniserRelais();
-    clientRelais.stop();    // une connexion par échange : on libère tout de suite la mémoire de la connexion chiffrée
-    rendreVerrouTls();
+    // Console ouverte et échange réussi : connexion et verrou gardés pour l'échange suivant, dans la limite d'une série.
+    // Sinon (repos, échec, fin de série) : comme avant, on ferme et on libère tout de suite la mémoire de la connexion.
+    const bool garder = RELAIS_CONNEXION_GARDEE && syncOK && (consoleLive || consoleVite) && relaisSerie + 1 < RELAIS_SERIE_MAX &&
+                        clientRelais.connected();
+    if (garder) {
+      relaisSerie++;
+      relaisVerrouGarde = true;
+    } else {
+      clientRelais.stop();
+      relaisSerie = 0;
+      relaisVerrouGarde = false;
+      rendreVerrouTls();
+    }
     tSync = millis();       // l'attente suivante part de la FIN de l'échange : AirCarto a sa place entre deux
     if (syncOK) {
       if (secondEssai) nbSyncRattrapes++;
@@ -4754,6 +4821,7 @@ void tacheRelais(void* param) {
 
 #else   // CONSOLE_DISTANTE 0
 void journalEcrire(const uint8_t*, size_t) {}
+void viderJournalAvantRedemarrage() {}
 #endif
 
 // =====================================================================
@@ -6832,12 +6900,12 @@ void afficherAideDistante(uint8_t source) {
   Console.println("  Écran    page | page suivante | page precedente (ou + / -) | page fixe | page auto");
   Console.println("           page co2 | aerer | pm1 | pm2.5 | pm10 | atmo | courbe | wifi | etat");
   if (bt) Console.println("           lum | lum + | lum - | lum jour|nuit <1..10> | lum defaut | nuit <début> <fin> | nuit off");
-  Console.println("  Carte    status | verbose on | verbose off | reboot | calib (explications) | plantages | plantages effacer");
+  Console.println("  Carte    status | verbose on | verbose off | reboot | plantages | plantages effacer");
   Console.println("  Calibrage (station de référence)   correction | correction on | correction off");
   Console.println("  Mémoire  bt off | bt on   (Bluetooth coupé / rallumé au prochain démarrage, puis reboot)");
   Console.println("  Réseau   wifi scan | wifi connect | diag tls");
   Console.println("  Mise à jour   maj | maj installer");
-  Console.printf("Câble USB seulement : ajout / suppression de Wi-Fi, clé, relais, jeton, calib oui, Bluetooth, effacements%s.\n",
+  Console.printf("Câble USB seulement : ajout / suppression de Wi-Fi, clé, relais, jeton, Bluetooth, effacements%s.\n",
                  bt ? "" : " ; lum et nuit : câble USB ou Bluetooth");
 }
 
@@ -6855,7 +6923,6 @@ void afficherAide(uint8_t source) {
     "  status                état de la carte (réseau, file d'attente, clé...)",
     "  verbose on|off        active / coupe l'affichage automatique des mesures",
     "  reboot                redémarre la carte",
-    "  calib | calib oui     calibrage du zéro CO2 : explications | le lance (après 20 min à l'air libre)",
     "  correction [on|off]   calibrage de l'écran (station de référence, reçu par le relais) : état | active | coupe",
     "  bt off | bt on        Bluetooth coupé (mémoire rendue) / rallumé, au prochain démarrage ; aussi à distance",
     " Réseau",
@@ -6881,7 +6948,7 @@ void afficherAide(uint8_t source) {
 // Commande réservée au câble USB (elle existe, mais pas à distance) : réglages du Wi-Fi, clé, relais, jeton,
 // Bluetooth, calibrage, effacements. (Wi-Fi : seuls « wifi scan » et « wifi connect » passent à distance.)
 static bool commandeUsbSeule(const String &bas, const String &mot) {
-  return mot == "set" || mot == "bt" || bas == "oublier" || bas == "vider_file" || bas == "calib oui" ||
+  return mot == "set" || mot == "bt" || bas == "oublier" || bas == "vider_file" ||
          bas == "maj oublier" || bas == "wifi" || bas == "wifi list" || bas.startsWith("wifi add") ||
          bas.startsWith("wifi ent") || bas.startsWith("wifi del");
 }
@@ -6894,7 +6961,7 @@ static void expliquerRefus(const String &bas, uint8_t source) {
   int sp = bas.indexOf(' ');
   String mot = (sp < 0) ? bas : bas.substring(0, sp);
   bool sansSecret = mot.startsWith("page") || mot.startsWith("lum") || mot == "nuit" || mot == "verbose" || mot == "maj" ||
-                    mot == "calib" || mot == "aide" || mot == "help" || mot == "status" || mot == "reboot" || mot == "diag" || mot == "plantages" ||
+                    mot == "aide" || mot == "help" || mot == "status" || mot == "reboot" || mot == "diag" || mot == "plantages" ||
                     mot == "correction";
   String montre = sansSecret ? bas.substring(0, 40) : ((sp < 0) ? bas.substring(0, 20) : mot.substring(0, 20) + " ...");
   if (mot.startsWith("page")) {   // aussi « page1 », « pages »
@@ -6918,10 +6985,6 @@ static void expliquerRefus(const String &bas, uint8_t source) {
   if (mot == "wifi") { Console.printf("> %s : inconnue.\n", montre.c_str()); aideWifi(source); return; }
   if (mot == "maj") { Console.printf("> %s : forme inconnue.\n", montre.c_str()); aideMaj(source); return; }
   if (mot == "verbose") { Console.printf("> %s : forme inconnue. verbose on | verbose off\n", montre.c_str()); return; }
-  if (mot == "calib") {
-    Console.printf("> %s : forme inconnue. 'calib' : les explications ; 'calib oui' (le calibrage) : câble USB.\n", montre.c_str());
-    return;
-  }
   Console.printf("> %s : commande inconnue (%s).\n", montre.c_str(), origine);
   afficherAideDistante(source);
 }
@@ -7370,7 +7433,8 @@ void executerCommande(const String &cmd) {
   } else if (bas == "status") {
     afficherStatus();
   } else if (bas == "reboot") {
-    Console.println("Redémarrage...");
+    Console.println("Bien reçu : redémarrage de la carte maintenant (elle revient en 30 s environ).");
+    viderJournalAvantRedemarrage();   // ce message part au relais avant le redémarrage
     delay(200);
     ESP.restart();
   } else if (commandeEcran(bas, true)) {
@@ -7400,16 +7464,6 @@ void executerCommande(const String &cmd) {
     String valeur = reste.substring(sp + 1);
     valeur.trim();
     definirParametre(nom, valeur);
-  } else if (bas == "calib oui") {
-#if MHZ_ACTIVE
-    // Ordre au capteur de se caler : l'air actuel devient la référence 400 ppm (le zéro).
-    mhz.calibrate();
-    Console.println("Calibrage du zéro CO2 envoyé au MH-Z19C (à faire après 20 min à l'air libre).");
-#else
-    Console.println("MH-Z19C désactivé (MHZ_ACTIVE 0).");
-#endif
-  } else if (bas == "calib") {
-    Console.println("Calibrage : l'air doit être extérieur (~400 ppm) depuis 20 min. Tapez 'calib oui' au câble USB pour confirmer.");
   } else if (bas == "correction" || bas == "correction on" || bas == "correction off") {
     if (bas != "correction") {
       correctionCoupee = (bas == "correction off");
@@ -7430,7 +7484,8 @@ void executerCommande(const String &cmd) {
     if (!relaisConfigure) { Console.println("Mise à jour : relais non configuré (set relais / set jeton, câble USB)."); return; }
     if (!reseauOK()) { Console.println("Mise à jour : pas de Wi-Fi."); return; }
     demandeMaj = (bas == "maj") ? 1 : 2;
-    Console.println(demandeMaj == 2 ? "Recherche et installation de la mise à jour..." : "Recherche d'une mise à jour...");
+    Console.println(demandeMaj == 2 ? "Bien reçu : recherche puis installation de la mise à jour (signature vérifiée avant tout)..."
+                                    : "Bien reçu : recherche d'une mise à jour...");
 #else
     Console.println("Mise à jour à distance désactivée (CONSOLE_DISTANTE 0).");
 #endif
@@ -7603,12 +7658,11 @@ void diagnosticTls() {
 // Commandes acceptées par Bluetooth et par la console à distance : rien qui touche aux mots de passe, à la clé,
 // au jeton, au relais, rien qui efface, rien qui ait un effet durable. Comparaison sur la commande ENTIÈRE (en
 // minuscules, espaces réduits). Les commandes « page » (changer la page de l'écran, sans effet durable) passent
-// aussi, sous leurs formes exactes (commandePage). « calib oui » n'y est plus : lancé depuis un téléphone appairé ou une console dont
-// le mot de passe aurait fuité, il fausserait les mesures de CO2 jusqu'au prochain calibrage (câble USB seulement).
+// aussi, sous leurs formes exactes (commandePage).
 // MÊME LISTE dans relais/src/index.js (COMMANDES_AUTORISEES).
 bool commandeAutoriseeADistance(const String &bas) {
   static const char* const AUTORISEES[] = {
-    "aide", "help", "status", "verbose on", "verbose off", "calib", "reboot",
+    "aide", "help", "status", "verbose on", "verbose off", "reboot",
     "wifi scan", "wifi connect", "maj", "maj installer", "maj retour", "diag tls", "plantages",
     "correction", "correction on", "correction off",  // calibrage de l'ÉCRAN : sans effet sur les mesures envoyées
     "bt off", "bt on"   // Bluetooth coupé / rallumé au prochain démarrage (mémoire) ; il revient seul si le relais se tait

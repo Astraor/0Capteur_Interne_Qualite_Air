@@ -558,9 +558,6 @@ const GROUPES = [
     { c: "wifi scan", nom: "Chercher les réseaux", aide: "Réseaux visibles par la carte", attente: 30 },
     { c: "wifi connect", nom: "Se reconnecter", aide: "Refait la connexion", attente: 30 },
   ] },
-  { titre: "Capteur de CO₂", touches: [
-    { c: "calib", nom: "Procédure de calibrage", aide: "Affiche les étapes (la confirmation se fait au câble USB)", large: true },
-  ] },
   { titre: "Mémoire de la carte", touches: [
     { c: "bt off", nom: "Couper le Bluetooth", aide: "Au prochain démarrage : sa mémoire va aux connexions HTTPS" },
     { c: "bt on", nom: "Rallumer le Bluetooth", aide: "Au prochain démarrage" },
@@ -709,9 +706,11 @@ function retour(txt, genre) {
 
 // Délai attendu avant que la carte prenne une commande : son prochain échange (d'après le dernier vu et le rythme
 // que le relais lui a annoncé), plus ~1,5 s de connexion chiffrée.
+// Temps réel entre deux échanges : délai annoncé + durée d'un échange (le relais fait le calcul ; vieux relais : délai seul).
+const delaiCarte = () => carte.delai || carte.rythme || 0;
 function delaiPriseMs() {
   if (!carte.vue || !carte.rythme) return 8000;
-  return Math.max(1500, carte.vue + carte.rythme + 1500 - maintenantRelais());
+  return Math.max(1500, carte.vue + delaiCarte() + 1500 - maintenantRelais());
 }
 async function envoyer(t) {
   try {
@@ -990,7 +989,7 @@ function peindreVoyant() {
     ecrire($("etatDetail"), "La carte n'a encore jamais joint le relais : set relais et set jeton au câble USB.");
   } else {
     const age = Math.max(0, (maintenantRelais() - carte.vue) / 1000);
-    const enRetard = carte.rythme && age * 1000 > carte.rythme + 15000 && !carteOccupee();
+    const enRetard = carte.rythme && age * 1000 > delaiCarte() + 15000 && !carteOccupee();
     if (age < AGE_HORS_LIGNE_S && !enRetard) mot("en-ligne", "En ligne");
     else if (age < AGE_HORS_LIGNE_S) mot("lente", "Silencieuse");
     else mot("absente", "Hors ligne");
@@ -1033,7 +1032,7 @@ function majPouls() {
     const dl = majCourante && majCourante.etape === "telechargement" && majCourante.recu;
     $("dernier").textContent = dl ? "Téléchargement en cours : dernier octet il y a " + duree((t - majCourante.t) / 1000)
                                   : "Dernier échange il y a " + duree((t - carte.vue) / 1000);
-    const attendu = carte.rythme ? carte.vue + carte.rythme + 1500 : 0;
+    const attendu = carte.rythme ? carte.vue + delaiCarte() + 1500 : 0;
     const p = $("prochain");
     if (!attendu) p.textContent = "";
     else if (carteOccupee()) { p.textContent = "Occupée par la mise à jour"; p.className = ""; }
@@ -1060,7 +1059,7 @@ function dessinerFrise(t) {
     const i = passe - 1 - Math.floor((t - e) / 1000);
     if (i >= 0 && i < passe) allumees.add(i);
   }
-  const attendu = carte.vue && carte.rythme ? carte.vue + carte.rythme + 1500 : 0;
+  const attendu = carte.vue && carte.rythme ? carte.vue + delaiCarte() + 1500 : 0;
   const iAttendu = attendu ? passe - 1 + Math.ceil((attendu - t) / 1000) : -1;
   const clignote = !matchMedia("(prefers-reduced-motion: reduce)").matches && Math.floor(t / 500) % 2 === 0;
   ctx.clearRect(0, 0, w, h);
@@ -1582,7 +1581,10 @@ function dessinerReseau() {
   }
   const intervalles = [];
   for (let k = 1; k < pts.length; k++) {
-    const dt = pts[k][0] - pts[k - 1][0], attendu = pts[k - 1][3] ? pts[k - 1][3] + 1500 : 0;
+    // La carte attend le délai annoncé APRÈS la fin d'un échange, puis ouvre une connexion : l'écart normal entre deux
+    // échanges est ce délai plus la durée du second (que la carte donne dans l'échange suivant, ou à défaut dans celui-ci).
+    const dureeEch = pts[k + 1] && pts[k + 1][1] > 0 ? pts[k + 1][1] : pts[k][1] > 0 ? pts[k][1] : 0;
+    const dt = pts[k][0] - pts[k - 1][0], attendu = pts[k - 1][3] ? pts[k - 1][3] + Math.max(1500, dureeEch * 1.25) : 0;
     intervalles.push({ dt, ratio: attendu ? dt / attendu : null, t: pts[k][0] });
   }
   const bons = intervalles.filter((x) => x.ratio !== null && x.ratio <= 1.6).length, evalues = intervalles.filter((x) => x.ratio !== null).length;
@@ -1600,7 +1602,7 @@ function dessinerReseau() {
     stat("Durée d'un échange", durees.length ? Math.round(mediane(durees)) + " ms" : "—", durees.length ? "médiane, 95 % sous " + Math.round(centile(durees, 0.95)) + " ms" : ""),
     stat("Wi-Fi", wifis.length ? Math.round(wifis.reduce((a, b) => a + b, 0) / wifis.length) + " dBm" : "—",
          wifis.length ? qualite(wifis.reduce((a, b) => a + b, 0) / wifis.length) + ", pire " + Math.min(...wifis) + " dBm" : ""));
-  note.textContent = durees.length || wifis.length ? "Les " + pts.length + " derniers échanges. Les colonnes vertes sont à l'heure, ambre en retard, rouge un trou."
+  note.textContent = durees.length || wifis.length ? "Les " + pts.length + " derniers échanges. Les colonnes vertes sont à l'heure (délai annoncé + durée de l'échange), ambre en retard, rouge un trou."
     : "La carte n'envoie pas encore la durée de ses échanges ni la force du Wi-Fi : cela viendra avec la prochaine version de son programme.";
   const ok = couleur("--atmo-moyen"), degrade = couleur("--atmo-degrade"), mauvais = couleur("--atmo-mauvais"), neutre = couleur("--brume");
   barresGraphique($("gIntervalles"), intervalles.map((x) => x.dt / 1000),

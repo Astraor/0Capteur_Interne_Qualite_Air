@@ -282,7 +282,7 @@ async function main() {
       "1. Moniteur série, commande `status` : ligne « CO2 » (en erreur ? lectures impossibles écartées ?).",
       "2. Écran, page CO₂ : **« PANNE »** = le capteur ne répond plus (câblage du MH-Z19C, GPIO 36 / 27, alimentation 5 V) ; " +
         "**« A CALIBRER »** = valeurs impossibles.",
-      "3. Valeurs impossibles : placer la carte 20 min à l'air libre (fenêtre ouverte), puis lancer `calib oui`.",
+      "3. Valeurs impossibles : placer la carte 20 min à l'air libre (fenêtre ouverte) ; l'auto-calibration du capteur (ABC) recale le zéro toute seule.",
       "",
       "> _Cette issue se fermera toute seule dès qu'un CO₂ valable reviendra._",
     ].join("\n"),

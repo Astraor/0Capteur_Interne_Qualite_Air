@@ -64,6 +64,19 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
   une étape imminente qui n'a pas commencé.
 - **Bandeau du haut** : le voyant et l'état se recalculent avec l'horloge (une carte qui se tait passe en « Silencieuse »
   sans recharger la page) ; pendant le téléchargement, il indique l'âge du dernier octet reçu.
+- **« Bien reçu » avant le redémarrage** : `reboot`, `maj retour`, `maj` et `maj installer` écrivent leur message, et la
+  carte l'envoie au relais AVANT de redémarrer (ou de commencer le long travail de vérification et de téléchargement),
+  au lieu de le livrer après. Retour automatique à l'ancienne version : même envoi du journal avant le redémarrage.
+- **Suivi de mise à jour jusqu'à la validation** : une recherche de mise à jour faite par la carte pendant la validation
+  ne remplace plus le suivi ; le bandeau reste affiché jusqu'à « validée » ou « échec ».
+- **Commande `calib` / `calib oui` (calibrage du zéro CO₂) retirée** de la carte, du relais et de la console (l'auto-calibration
+  ABC du capteur reste active).
+- **Page Réseau et bandeau : fin du faux « retard »** : le relais annonce le temps réel entre deux échanges (délai annoncé
+  + durée mesurée d'un échange, médiane des 7 derniers) ; le bandeau (« Prochain dans… », voyant) et le graphique jugent
+  d'après lui. Avant, un échange de 6,7 s comparé à un délai de 2 s s'affichait en ambre.
+- **Carte : connexion chiffrée gardée ouverte quand la console est ouverte** : la poignée de main (6 à 7 s) n'est faite
+  qu'une fois pour 4 échanges au plus, puis la connexion est fermée et le verrou HTTPS rendu (AirCarto, mises à jour).
+  Interrupteur : `RELAIS_CONNEXION_GARDEE` (0 = une connexion par échange comme avant). Non compilé ni testé sur carte.
 
 ## 9 décembre 2026 (7e étape) : barre de progression des mises à jour plus fiable
 

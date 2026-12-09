@@ -21,13 +21,12 @@ import PAGE_CONSOLE from "./console.html";
 import { reponsePwa } from "./pwa.js";
 
 // Commandes acceptées à distance : même liste que sur la carte (commandeAutoriseeADistance dans main.cpp).
-// « calib oui » n'y est plus : il fausserait les mesures de CO2 jusqu'au prochain calibrage (câble USB seulement).
 // Commandes « page » : changer la page de l'écran (sans effet durable). MÊMES NOMS que NOMS_PAGES dans main.cpp.
 export const NOMS_PAGES = ["co2", "aerer", "aérer", "pm1", "pm2.5", "pm25", "pm10", "atmo", "courbe", "wifi", "etat", "état"];
 // « aide <sujet> » : le détail d'une commande (lecture seule). MÊMES SUJETS que aideSujet dans main.cpp.
 export const SUJETS_AIDE = ["page", "pages", "ecran", "écran", "lum", "nuit", "wifi", "maj", "bt", "bluetooth"];
 export const COMMANDES_AUTORISEES = [
-  "aide", "help", "status", "verbose on", "verbose off", "calib", "reboot",
+  "aide", "help", "status", "verbose on", "verbose off", "reboot",
   "wifi scan", "wifi connect", "maj", "maj installer", "maj retour", "diag tls", "plantages",   // plantages : historique en lecture seule
   "correction", "correction on", "correction off",   // calibrage de l'écran (station de référence) : sans effet sur les envois
   "bt off", "bt on",   // Bluetooth coupé / rallumé au prochain démarrage (mémoire) ; revient seul si le relais se tait 30 min
@@ -982,7 +981,7 @@ export class Relais {
       carte: { vue: this.vue || null, version: this.etat.version || null, uptime: this.uptime,
                liaison: Number(this.etat.liaison) || null,
                // délai annoncé à la carte avant son prochain échange, et ses derniers échanges (frise de la console)
-               rythme: this.rythmeCarte || null, echanges: this.echanges },
+               rythme: this.rythmeCarte || null, delai: this.delaiCarte(), echanges: this.echanges },
       maj,
       commandesEnAttente: attente,
       maintenant,
@@ -1161,7 +1160,11 @@ export class Relais {
   noterVerification(m, maintenant) {
     // la carte a demandé le manifeste (« maj » ou « maj installer ») ; le téléchargement, s'il vient, prend la suite
     if (m && Number.isInteger(m.taille)) this.tailleAttendue = { tag: m.tag, taille: m.taille };
-    if (this.maj && ["preparation", "telechargement", "installation"].includes(this.maj.etape) && maintenant - this.maj.t < 120000) return;
+    // (une mise à jour en cours n'est pas remplacée par une simple recherche ; « redemarree » = nouvelle version pas encore
+    // validée : le suivi reste affiché jusqu'à la validation, ou l'échec, même si la carte cherche une mise à jour entre-temps)
+    const enCours = this.maj && ["preparation", "telechargement", "installation"].includes(this.maj.etape) && maintenant - this.maj.t < 120000;
+    const aValider = this.maj && this.maj.etape === "redemarree" && maintenant - this.maj.t < MAJ_VISIBLE_MS;
+    if (enCours || aValider) return;
     this.maj = { etape: "verification", tag: m ? m.tag : null, version: m ? m.version : null,
                  versionAvant: this.etat.version || null, debut: maintenant, t: maintenant,
                  total: m && Number.isInteger(m.taille) ? m.taille : 0 };   // (taille connue d'avance : la console dimensionne ses barres)
@@ -1195,6 +1198,14 @@ export class Relais {
         return;
       }
     }
+  }
+  // Temps réel entre deux échanges de la carte : le délai annoncé (elle l'attend APRÈS la fin d'un échange) plus la durée
+  // d'un échange (connexion chiffrée comprise : 6 à 7 s quand elle n'est pas gardée ouverte). Médiane des derniers
+  // échanges mesurés par la carte ; sans mesure (vieux programme), le délai annoncé seul.
+  delaiCarte() {
+    if (!this.rythmeCarte) return null;
+    const d = this.reseau.slice(-7).map((x) => x[1]).filter((x) => x > 0).sort((a, b) => a - b);
+    return this.rythmeCarte + (d.length ? Math.min(20000, d[d.length >> 1]) : 0);
   }
   majVisible(maintenant) {
     const m = this.maj;
