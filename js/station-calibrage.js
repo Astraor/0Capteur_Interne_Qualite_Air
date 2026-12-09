@@ -62,25 +62,10 @@ const enColoc = t => { const l = periodesColoc(); return !l || l.some(p => t >= 
 //   PM  : y = a·x_sec + b + c·(h − h0), x_sec = x / (1 + k·aw/(1 − aw)), aw = h/100 (humidité interne du NextPM)
 //   CO2 : y = a·x + b   (a = pente, b = ordonnée à l'origine)
 // force : ignore l'interrupteur « Mesures corrigées » (les jauges montrent toujours la valeur corrigée, voir lirePoints).
-function coefCorrection(champ, p, force) {
-  if ((!correctionVoulue && !force) || !calibrage || !calibrage.mesures) return null;
-  const m = calibrage.mesures[champ];
-  if (!m || !m.applique || !estNombre(m.a) || !estNombre(m.b)) return null;
-  // seulement la carte calibrée (une autre carte du groupe garde ses mesures brutes)
-  if (calibrage.capteur && p && p.device_id && String(p.device_id).replace(/[^0-9a-f]/gi, "").toUpperCase() !== calibrage.capteur) return null;
-  return m;
-}
-function corrigerMesure(champ, x, p, force) {
-  const m = coefCorrection(champ, p, force);
-  if (!m) return x;
-  if (champ === "co2") return m.a * x + m.b;
-  const h0 = estNombre(m.h0) ? m.h0 : 50;
-  const hum = p ? Number(p.x_hum_pm) : NaN;
-  const h = Number.isFinite(hum) && hum >= 0 && hum <= 100 ? hum : h0;
-  let xs = x;
-  if (m.k > 0) { const aw = Math.min(Math.max(h, 0), 95) / 100; xs = x / (1 + m.k * aw / (1 - aw)); }
-  return Math.max(0, m.a * xs + m.b + (m.c || 0) * (h - h0));
-}
+// La formule vit dans js/logique/correction.mjs (module ES, testé) ; ces fonctions lui passent l'état courant de la page.
+const etatCorrection = () => ({ calibrage, correctionVoulue });
+const coefCorrection = (champ, p, force) => coefCorrectionAvec(etatCorrection(), champ, p, force);
+const corrigerMesure = (champ, x, p, force) => corrigerMesureAvec(etatCorrection(), champ, x, p, force);
 const calibrageApplique = () => !!(calibrage && calibrage.mesures
   && Object.values(calibrage.mesures).some(m => m && (m.applique || (m.experimental && m.experimental.applique))));
 const correctionAppliquee = () => !!(correctionVoulue && calibrageApplique());
@@ -91,30 +76,8 @@ const correctionAppliquee = () => !!(correctionVoulue && calibrageApplique());
 // Σ = covariance de (a, b, c) estimée par bootstrap des jours ; s_res = erreur validée ; u_ref = station de référence (hypothèse).
 // Renvoie null si le calibrage n'est pas appliqué à cette grandeur, n'a pas d'incertitude publiée, ou si le modèle
 // expérimental (non couvert par ce budget) la remplace.
-function incertitudeDisponible(champ) {
-  const m = calibrage && calibrage.mesures && calibrage.mesures[champ];
-  const inc = m && m.incertitude;
-  return !!(inc && Array.isArray(inc.cov) && inc.cov.length === 3 && estNombre(inc.s_res) && estNombre(inc.u_ref_rel)
-    && coefCorrection(champ, null, true) && !(m.experimental && m.experimental.applique));
-}
-function incertitudeMesure(champ, xb, h) {
-  if (!incertitudeDisponible(champ)) return null;
-  const m = calibrage.mesures[champ], inc = m.incertitude;
-  const y = corrigerMesure(champ, xb, { x_hum_pm: h }, true);
-  let g;
-  if (champ === "co2") g = [xb, 1, 0];
-  else {
-    const h0 = estNombre(m.h0) ? m.h0 : 50;
-    const hh = Number.isFinite(h) && h >= 0 && h <= 100 ? h : h0;
-    let xs = xb;
-    if (m.k > 0) { const aw = Math.min(Math.max(hh, 0), 95) / 100; xs = xb / (1 + m.k * aw / (1 - aw)); }
-    g = [xs, 1, hh - h0];
-  }
-  let up2 = 0;
-  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) up2 += g[i] * inc.cov[i][j] * g[j];
-  const u = Math.sqrt(Math.max(0, up2) + inc.s_res * inc.s_res + (inc.u_ref_rel * y) ** 2);
-  return { y, u, U: (inc.k || 2) * u };
-}
+const incertitudeDisponible = champ => incertitudeDisponibleAvec(etatCorrection(), champ);
+const incertitudeMesure = (champ, xb, h) => incertitudeMesureAvec(etatCorrection(), champ, xb, h);
 
 // ---------- Modèle expérimental (calibrage enrichi par les classes de taille du NextPM) ----------
 // Le script de calibrage (calibrage-calcul.mjs, « 8. ») ajuste aussi, à chaque recalcul, un modèle qui tient compte de

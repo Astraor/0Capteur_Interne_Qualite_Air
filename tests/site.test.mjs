@@ -1,117 +1,90 @@
-// Tests de la logique pure du site (aucun navigateur) : node --test tests/
-// Les fichiers js/*.js sont des scripts classiques : on les charge dans un contexte « vm » avec un DOM factice,
-// comme le ferait le navigateur, puis on appelle leurs fonctions. Les valeurs attendues viennent de l'indice ATMO
-// (arrêté du 10 juillet 2020) et des règles écrites dans les commentaires du code.
+// Tests de la logique pure du site (aucun navigateur, aucun DOM) : node --test tests/site.test.mjs
+// Ils importent directement les modules ES de js/logique/ (les mêmes que ceux de la page). Les valeurs attendues viennent de
+// l'indice ATMO (arrêté du 10 juillet 2020) et des règles écrites dans les commentaires du code.
 process.env.TZ = "Europe/Paris";
 import test from "node:test";
 import assert from "node:assert/strict";
-import vm from "node:vm";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { dirname, join } from "node:path";
+import { indiceNiveau, positionJauge } from "../js/logique/seuils.mjs";
+import { corrigerMesureAvec, incertitudeMesureAvec } from "../js/logique/correction.mjs";
+import { ecarterIsoles, marquerPics, regrouper } from "../js/logique/mesures.mjs";
 
-const RACINE = join(dirname(fileURLToPath(import.meta.url)), "..");
-
-// DOM factice : n'importe quelle propriété ou méthode existe et ne fait rien.
-function factice() {
-  const f = function () { return factice(); };
-  return new Proxy(f, {
-    get: (_, p) => (p === Symbol.toPrimitive ? () => "" : p === "length" ? 0 : p === "then" ? undefined : factice()),
-    apply: () => factice(), construct: () => factice(), set: () => true,
-  });
-}
-const ctx = vm.createContext({
-  console, Date, Math, JSON, Object, Array, Number, String, Map, Set, Promise, Intl, URLSearchParams, Symbol, Error, RegExp,
-  setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, requestAnimationFrame: () => 0, cancelAnimationFrame() {},
-  localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
-  addEventListener() {}, removeEventListener() {}, innerWidth: 1200, innerHeight: 800, scrollY: 0, getComputedStyle: () => factice(),
-  document: factice(), navigator: { languages: ["fr"], language: "fr" }, matchMedia: () => ({ matches: false, addEventListener() {} }),
-  IntersectionObserver: class { observe() {} disconnect() {} }, ResizeObserver: class { observe() {} disconnect() {} },
-  I18N: { t: c => c, tp: c => c, existe: () => false, nombre: v => String(v), date: v => String(new Date(v)), langue: () => "fr", locale: () => "fr-FR", initialiser() {}, surChangement() {}, appliquer() {} },
-});
-ctx.window = ctx;
-for (const f of ["amorce", "config", "outils", "lecture-mesures", "station-calibrage", "export-controles"]) {
-  vm.runInContext(readFileSync(join(RACINE, "js", f + ".js"), "utf8"), ctx, { filename: f + ".js" });
-}
-const ev = code => vm.runInContext(code, ctx);
 
 test("indice ATMO : valeur pile sur un seuil = niveau du dessous (PM2.5)", () => {
   // limites PM2.5 : 10, 20, 25, 50, 75 -> Bon, Moyen, Dégradé, Mauvais, Très mauvais, Extrêmement mauvais
   const attendu = [[0, 0], [10, 0], [10.4, 0], [10.5, 1], [11, 1], [20, 1], [21, 2], [25, 2], [26, 3], [50, 3], [51, 4], [75, 4], [76, 5], [500, 5]];
-  for (const [v, i] of attendu) assert.equal(ev(`indiceNiveau("pm25", ${v})`), i, `PM2.5 = ${v}`);
+  for (const [v, i] of attendu) assert.equal(indiceNiveau("pm25", v), i, `PM2.5 = ${v}`);
 });
 test("indice ATMO : PM1 suit PM2.5, PM10 a ses propres seuils", () => {
-  for (const v of [0, 9, 10, 11, 30, 60, 80]) assert.equal(ev(`indiceNiveau("pm1", ${v})`), ev(`indiceNiveau("pm25", ${v})`));
+  for (const v of [0, 9, 10, 11, 30, 60, 80]) assert.equal(indiceNiveau("pm1", v), indiceNiveau("pm25", v));
   const attendu = [[20, 0], [21, 1], [40, 1], [41, 2], [50, 2], [51, 3], [100, 3], [101, 4], [150, 4], [151, 5]];
-  for (const [v, i] of attendu) assert.equal(ev(`indiceNiveau("pm10", ${v})`), i, `PM10 = ${v}`);
+  for (const [v, i] of attendu) assert.equal(indiceNiveau("pm10", v), i, `PM10 = ${v}`);
 });
 test("CO₂ : 800 ppm = Bon, 801 = Moyen ; limites 800 / 1000 / 1500", () => {
   const attendu = [[400, 0], [800, 0], [801, 1], [1000, 1], [1001, 2], [1500, 2], [1501, 3], [5000, 3]];
-  for (const [v, i] of attendu) assert.equal(ev(`indiceNiveau("co2", ${v})`), i, `CO2 = ${v}`);
+  for (const [v, i] of attendu) assert.equal(indiceNiveau("co2", v), i, `CO2 = ${v}`);
 });
 test("indice ATMO : une grandeur sans seuils (température) renvoie -1", () => {
-  assert.equal(ev(`indiceNiveau("temp", 20)`), -1);
-  assert.equal(ev(`niveau("temp", 20)`), null);
+  assert.equal(indiceNiveau("temp", 20), -1);
 });
 test("jauge : position croissante, bornée à 0-100, 6 segments égaux pour les particules", () => {
-  assert.equal(ev(`positionJauge("pm25", -5)`), 0);
-  assert.equal(ev(`positionJauge("pm25", 1000)`), 100);
-  assert.ok(Math.abs(ev(`positionJauge("pm25", 10)`) - 100 / 6) < 1e-9, "la limite Bon/Moyen est à 1/6 de la jauge");
+  assert.equal(positionJauge("pm25", -5), 0);
+  assert.equal(positionJauge("pm25", 1000), 100);
+  assert.ok(Math.abs(positionJauge("pm25", 10) - 100 / 6) < 1e-9, "la limite Bon/Moyen est à 1/6 de la jauge");
   let prec = -1;
-  for (let v = 0; v <= 120; v += 2) { const p = ev(`positionJauge("pm25", ${v})`); assert.ok(p >= prec); prec = p; }
+  for (let v = 0; v <= 120; v += 2) { const p = positionJauge("pm25", v); assert.ok(p >= prec); prec = p; }
 });
 
-const calibrer = (mesures, capteur) => ev(`correctionVoulue = true; calibrage = ${JSON.stringify({ mesures, capteur })}; 0`);
+let etat = { calibrage: null, correctionVoulue: true };
+const calibrer = (mesures, capteur) => { etat = { calibrage: { mesures, capteur }, correctionVoulue: true }; };
 test("correction : sans calibrage appliqué, la valeur brute est renvoyée", () => {
-  ev(`correctionVoulue = true; calibrage = null; 0`);
-  assert.equal(ev(`corrigerMesure("pm25", 12.3, {})`), 12.3);
+  (etat = { calibrage: null, correctionVoulue: true });
+  assert.equal(corrigerMesureAvec(etat, "pm25", 12.3, {}), 12.3);
   calibrer({ pm25: { a: 0.5, b: 1, applique: false } });
-  assert.equal(ev(`corrigerMesure("pm25", 12.3, {})`), 12.3);
+  assert.equal(corrigerMesureAvec(etat, "pm25", 12.3, {}), 12.3);
 });
 test("correction CO₂ : y = a·x + b", () => {
   calibrer({ co2: { a: 1.1, b: -20, applique: true } });
-  assert.ok(Math.abs(ev(`corrigerMesure("co2", 500, {})`) - 530) < 1e-9);
+  assert.ok(Math.abs(corrigerMesureAvec(etat, "co2", 500, {}) - 530) < 1e-9);
 });
 test("correction PM : y = a·x + b, jamais négative ; k = 0 sans effet de l'humidité", () => {
   calibrer({ pm25: { a: 0.8, b: 1, h0: 50, k: 0, c: 0, applique: true } });
-  assert.ok(Math.abs(ev(`corrigerMesure("pm25", 10, { x_hum_pm: 70 })`) - 9) < 1e-9);
+  assert.ok(Math.abs(corrigerMesureAvec(etat, "pm25", 10, { x_hum_pm: 70 }) - 9) < 1e-9);
   calibrer({ pm25: { a: 0.8, b: -10, h0: 50, k: 0, c: 0, applique: true } });
-  assert.equal(ev(`corrigerMesure("pm25", 5, {})`), 0, "plancher à 0");
+  assert.equal(corrigerMesureAvec(etat, "pm25", 5, {}), 0, "plancher à 0");
 });
 test("correction PM : l'humidité du NextPM sèche la mesure (k > 0)", () => {
   calibrer({ pm25: { a: 1, b: 0, h0: 50, k: 0.5, c: 0, applique: true } });
-  const sec = ev(`corrigerMesure("pm25", 10, { x_hum_pm: 80 })`), plusSec = ev(`corrigerMesure("pm25", 10, { x_hum_pm: 30 })`);
+  const sec = corrigerMesureAvec(etat, "pm25", 10, { x_hum_pm: 80 }), plusSec = corrigerMesureAvec(etat, "pm25", 10, { x_hum_pm: 30 });
   assert.ok(sec < plusSec && sec < 10);
 });
 test("correction : une autre carte du groupe garde ses mesures brutes ; « force » ignore l'interrupteur", () => {
   calibrer({ co2: { a: 2, b: 0, applique: true } }, "5C013BF153BC");
-  assert.equal(ev(`corrigerMesure("co2", 100, { device_id: "AA:BB:CC:DD:EE:FF" })`), 100);
-  assert.equal(ev(`corrigerMesure("co2", 100, { device_id: "5c:01:3b:f1:53:bc" })`), 200);
-  ev(`correctionVoulue = false; 0`);
-  assert.equal(ev(`corrigerMesure("co2", 100, { device_id: "5c:01:3b:f1:53:bc" })`), 100);
-  assert.equal(ev(`corrigerMesure("co2", 100, { device_id: "5c:01:3b:f1:53:bc" }, true)`), 200);
+  assert.equal(corrigerMesureAvec(etat, "co2", 100, { device_id: "AA:BB:CC:DD:EE:FF" }), 100);
+  assert.equal(corrigerMesureAvec(etat, "co2", 100, { device_id: "5c:01:3b:f1:53:bc" }), 200);
+  (etat.correctionVoulue = false);
+  assert.equal(corrigerMesureAvec(etat, "co2", 100, { device_id: "5c:01:3b:f1:53:bc" }), 100);
+  assert.equal(corrigerMesureAvec(etat, "co2", 100, { device_id: "5c:01:3b:f1:53:bc" }, true), 200);
 });
 test("incertitude : u² = gᵀΣg + s_res² + (u_ref·y)², U = k·u", () => {
   const nulle = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
   calibrer({ co2: { a: 1, b: 0, applique: true, incertitude: { cov: nulle, s_res: 30, u_ref_rel: 0, k: 2 } } });
-  const r = ev(`incertitudeMesure("co2", 500, 50)`);
+  const r = incertitudeMesureAvec(etat, "co2", 500, 50);
   assert.ok(Math.abs(r.y - 500) < 1e-9 && Math.abs(r.u - 30) < 1e-9 && Math.abs(r.U - 60) < 1e-9);
   calibrer({ co2: { a: 1, b: 0, applique: true, incertitude: { cov: nulle, s_res: 0, u_ref_rel: 0.1 } } });
-  const r2 = ev(`incertitudeMesure("co2", 1000, 50)`);
+  const r2 = incertitudeMesureAvec(etat, "co2", 1000, 50);
   assert.ok(Math.abs(r2.u - 100) < 1e-9 && Math.abs(r2.U - 200) < 1e-9, "k vaut 2 par défaut");
   calibrer({ co2: { a: 1, b: 0, applique: false } });
-  assert.equal(ev(`incertitudeMesure("co2", 500, 50)`), null, "calibrage non appliqué : pas d'incertitude");
+  assert.equal(incertitudeMesureAvec(etat, "co2", 500, 50), null, "calibrage non appliqué : pas d'incertitude");
 });
 
 // Série de mesures brutes d'une carte : { t, v, b, d }.
 const serie = (t0, n, pasMs, f) => Array.from({ length: n }, (_, i) => ({ t: t0 + i * pasMs, d: "carte", v: { pm25: f(i) }, b: { pm25: f(i) } }));
 test("regrouper : moyenne par case de 5 min, cases vides = trou (p = null)", () => {
-  ev(`correctionVoulue = false; calibrage = null; 0`);
+  (etat = { calibrage: null, correctionVoulue: false });
   const t0 = Date.UTC(2026, 11, 1, 10, 0, 0);
   const lus = serie(t0, 10, 60000, i => i).filter(l => l.t < t0 + 5 * 60000 || l.t >= t0 + 10 * 60000 - 1e9).slice(0, 5)
     .concat(serie(t0 + 10 * 60000, 5, 60000, i => 100 + i));
-  ctx.__lus = lus;
-  const cases = ev(`regrouper(__lus, 300000, false)`);
+  const cases = regrouper(lus, 300000, false);
   assert.equal(cases.length, 3);
   assert.equal(cases[0].p.pm25, 2);          // moyenne de 0..4
   assert.equal(cases[1].p, null);            // aucune mesure entre 10 h 05 et 10 h 10
@@ -121,8 +94,8 @@ test("regrouper : moyenne par case de 5 min, cases vides = trou (p = null)", () 
 test("regrouper : un pas d'un jour va de minuit à minuit (heure locale), même un jour de changement d'heure", () => {
   // 25 octobre 2026 : fin de l'heure d'été en France, ce jour-là dure 25 heures ; le 28 mars 2027 dure 23 heures.
   const debut = new Date(2026, 9, 24, 0, 0, 0).getTime();
-  ctx.__lus = serie(debut, 24 * 3 + 1, 3600000, () => 10);
-  const cases = ev(`regrouper(__lus, 86400000, false)`);
+  const lus = serie(debut, 24 * 3 + 1, 3600000, () => 10);
+  const cases = regrouper(lus, 86400000, false);
   assert.ok(cases.length >= 3);
   assert.equal(new Date(cases[1].t).getHours(), 0, "la 2e case commence à minuit");
   assert.equal(new Date(cases[2].t).getHours(), 0, "la 3e case commence à minuit");
@@ -132,8 +105,7 @@ test("mesure isolée aberrante : un point > 2 × la médiane des voisines et ≥
   const t0 = Date.UTC(2026, 11, 1, 10, 0, 0);
   const lus = serie(t0, 30, 30000, () => 5);
   lus[10].v.pm25 = lus[10].b.pm25 = 40;
-  ctx.__lus = lus;
-  assert.equal(ev(`ecarterIsoles(__lus)`), 1);
+  assert.equal(ecarterIsoles(lus), 1);
   assert.equal(lus[10].v.pm25, undefined);
   assert.equal(lus[10].ecartes.pm25, 40);
 });
@@ -142,8 +114,7 @@ test("mesure isolée : un petit écart (< 8 µg/m³ au-dessus de la médiane) es
   const lus = serie(t0, 30, 30000, () => 5);
   for (const i of [10, 11, 12]) lus[i].v.pm25 = lus[i].b.pm25 = 40;   // 3 points de suite
   lus[20].v.pm25 = lus[20].b.pm25 = 11;                               // > 2 × 5 mais seulement +6
-  ctx.__lus = lus;
-  ev(`ecarterIsoles(__lus)`);
+  ecarterIsoles(lus);
   assert.equal(lus[20].v.pm25, 11, "+6 µg/m³ : gardé");
   assert.equal(lus[11].v.pm25, 40, "le point central d'un épisode de 3 : gardé");
 });
@@ -155,24 +126,20 @@ test("mesure isolée : un épisode de 3 points hauts de suite est gardé en enti
   const t0 = Date.UTC(2026, 11, 1, 10, 0, 0);
   const lus = serie(t0, 30, 30000, () => 5);
   for (const i of [10, 11, 12]) lus[i].v.pm25 = lus[i].b.pm25 = 40;
-  ctx.__lus = lus;
-  assert.equal(ev(`ecarterIsoles(__lus)`), 0);
+  assert.equal(ecarterIsoles(lus), 0);
 });
 test("pics locaux : un seul point isolé n'est pas un pic ; au moins 2 mesures hautes qui retombent vite en sont un", () => {
   const t0 = Date.UTC(2026, 11, 1, 10, 0, 0);
   let lus = serie(t0, 60, 30000, () => 5);
   lus[40].v.pm25 = 120;                                // un seul point : bruit du capteur
-  ctx.__lus = lus;
-  assert.equal(ev(`marquerPics(__lus, null)`), 0);
+  assert.equal(marquerPics(lus, null), 0);
   lus = serie(t0, 60, 30000, () => 5);
   for (const i of [40, 41, 42, 43]) lus[i].v.pm25 = 120;   // 4 mesures (1,5 min), retour au niveau d'avant
-  ctx.__lus = lus;
-  assert.equal(ev(`marquerPics(__lus, null)`), 1);
+  assert.equal(marquerPics(lus, null), 1);
   assert.deepEqual([39, 40, 43, 44].map(i => lus[i].pic), [false, true, true, false]);
 });
 test("pics locaux : une hausse qui dure plus de 10 minutes est de la vraie pollution, elle est gardée", () => {
   const t0 = Date.UTC(2026, 11, 1, 10, 0, 0);
   const lus = serie(t0, 120, 30000, i => (i >= 40 && i < 80 ? 120 : 5));   // 20 minutes
-  ctx.__lus = lus;
-  assert.equal(ev(`marquerPics(__lus, null)`), 0);
+  assert.equal(marquerPics(lus, null), 0);
 });

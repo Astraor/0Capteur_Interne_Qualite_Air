@@ -165,7 +165,7 @@ export function huber(X, y, echelleFixe) {
 }
 
 // ---------- modèles ----------
-// Coefficients de y = ax + b + … : { a (pente), b (ordonnée à l'origine), c, k, h0 } (PM) ou { a, b } (CO2). La même formule est codée dans le site (js/station-calibrage.js)
+// Coefficients de y = ax + b + … : { a (pente), b (ordonnée à l'origine), c, k, h0 } (PM) ou { a, b } (CO2). La même formule est codée dans le site (js/logique/correction.mjs)
 // et dans la carte (corrigerPM / corrigerCO2 du firmware) : à garder identique.
 export function sec(x, h, k) {
   if (!(k > 0) || !Number.isFinite(h)) return x;
@@ -181,7 +181,7 @@ export function predire(coef, x, h, f, T) {
 }
 
 // Modèle enrichi (voir 8.) : une variable manquante prend sa valeur de référence (son terme vaut alors 0).
-// La même formule est codée dans le site (corrigerEnrichi, js/station-calibrage.js) : à garder identique.
+// La même formule est codée dans le site (corrigerEnrichi, js/station-calibrage.js ; corrigerMesure, js/logique/correction.mjs) : à garder identique.
 // Les variables h, f et T sont ramenées dans la plage vue à l'apprentissage (coef.plage) : un modèle appris sur quelques
 // heures d'air sec ne doit pas extrapoler de façon linéaire quand l'humidité ou la température change (c'est ce qui
 // donnait des valeurs négatives, ramenées à 0). predireEnrichiBrut renvoie la valeur AVANT le plancher à 0.

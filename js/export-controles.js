@@ -42,10 +42,8 @@ function horodatageFichier(t) {
   const d = new Date(t);
   return "" + d.getFullYear() + deux(d.getMonth() + 1) + deux(d.getDate()) + "-" + deux(d.getHours()) + deux(d.getMinutes());
 }
-// Minuit (heure locale) du jour qui contient t
-function minuit(t) { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); }
-// Jour suivant / précédent en heure locale (les jours de changement d'heure font 23 h ou 25 h)
-function jourDecale(t, n) { const d = new Date(t); d.setDate(d.getDate() + n); d.setHours(0, 0, 0, 0); return d.getTime(); }
+
+// minuit, jourDecale : js/logique/commun.mjs
 
 // Points bruts du serveur sur [debut, fin], tranche par tranche. progres(i, n) avant chaque requête.
 async function chargerPlage(debut, fin, freq, progres) {

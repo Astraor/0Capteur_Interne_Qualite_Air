@@ -95,7 +95,7 @@ function el(balise, classe, texte) {
   return e;
 }
 
-const estNombre = v => typeof v === "number" && Number.isFinite(v);
+// estNombre, indiceNiveau, positionJauge : js/logique/ (modules ES)
 // Valeurs physiquement impossibles écartées (traitées comme une mesure absente) : le serveur garde des CO2 de 37 ppm
 // envoyés par un capteur qui dérivait (nuit du 13/11/2026) ; l'air ne descend pas sous ~400 ppm, et 5000 ppm est le
 // haut de la gamme du MH-Z19C. La carte applique la même règle depuis (CO2_MIN_PLAUSIBLE dans main.cpp).
@@ -193,32 +193,9 @@ function hexVersRgba(hex, alpha) {
   return "rgba(" + (n >> 16) + "," + ((n >> 8) & 255) + "," + (n & 255) + "," + alpha + ")";
 }
 
-// Indice du niveau (0 = Bon … 5 = Extrêmement mauvais) d'une valeur, ou -1 si le champ n'a pas de seuils.
-// Même règle que la carte : une valeur PILE sur un seuil reste dans le niveau le plus bas (PM2.5 = 10 -> Bon,
-// CO₂ = 800 -> Bon), et l'on compare la valeur arrondie à l'unité (10,4 -> 10 -> Bon ; 10,5 -> 11 -> Moyen).
-function indiceNiveau(champ, valeur) {
-  const s = SEUILS[champ];
-  if (!s) return -1;
-  const v = Math.round(valeur);
-  const i = s.limites.findIndex(limite => v <= limite);
-  return i === -1 ? s.limites.length : i;
-}
-
 function niveau(champ, valeur) {
   const i = indiceNiveau(champ, valeur);
   return i < 0 ? null : NIVEAUX[i];
-}
-
-// Position (0 à 100) d'une valeur sur la jauge : un segment de même largeur par niveau, chacun étalé
-// sur son propre intervalle de valeurs, pour que les petites valeurs restent lisibles.
-function positionJauge(champ, valeur) {
-  const s = SEUILS[champ];
-  const bornes = [s.plancher].concat(s.limites, [s.plafond]);
-  const n = bornes.length - 1;   // nombre de segments
-  const v = Math.min(Math.max(valeur, bornes[0]), bornes[n]);
-  let i = 0;
-  while (i < n - 1 && v > bornes[i + 1]) i++;
-  return (i + (v - bornes[i]) / (bornes[i + 1] - bornes[i])) * 100 / n;
 }
 
 // Petite mémoire du navigateur (pas, courbes cochées). Navigation privée ou stockage bloqué : on s'en passe.

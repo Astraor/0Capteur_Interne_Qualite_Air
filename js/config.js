@@ -54,9 +54,7 @@ const POINTS_ANNONCES = 2500;
 const FENETRE_DERNIERE_MS = 5 * 60000;
 const AGE_MAX_S = 30 * 86400;     // un âge plus grand est jugé invalide (champ ignoré)
 const SEUIL_REJOUE_S = 120;       // au-delà, la mesure est comptée comme « rejouée après une coupure »
-// Durée couverte par les mesures rejouées : chaque mesure rejouée compte jusqu'à la suivante, au plus ECART_REJEU_MAX_MS
-// (au-delà, c'est un vrai trou : il n'est pas compté). 2 min > 60 s, le plus long rythme de la carte (batterie, rattrapage).
-const ECART_REJEU_MAX_MS = 2 * 60000;
+// (ECART_REJEU_MAX_MS, seuils, incertitudes : js/logique/)
 
 // Nom, unité, nombre de décimales, couleur de courbe et axe de chaque champ de l'API.
 // zero : l'axe démarre à 0 (utile pour les particules et l'humidité).
@@ -70,34 +68,6 @@ const CHAMPS = {
   hum:  { nom: "Humidité", nomCle: "champ.hum.nom", unite: "%",     decimales: 0, couleur: "#2347a8", axe: "y1", zero: true },
   co2:  { nom: "CO₂",         unite: "ppm",   decimales: 0, couleur: "#7a4fd6", axe: "y1", zero: false },   // axe de droite du graphe commun
 };
-
-// Limites hautes de chaque niveau : une valeur ≤ limites[0] est « Bon », ≤ limites[1] « Moyen », etc.
-//  - PM2.5 et PM10 : indice ATMO national (Atmo France, arrêté du 10 juillet 2020), 6 niveaux :
-//      Bon | Moyen | Dégradé | Mauvais | Très mauvais | Extrêmement mauvais
-//      PM2.5 : 0-10 | 11-20 | 21-25 | 26-50 | 51-75 | > 75 µg/m³
-//      PM10  : 0-20 | 21-40 | 41-50 | 51-100 | 101-150 | > 150 µg/m³
-//  - PM1 : pas de seuil ATMO, on réutilise les limites de PM2.5.
-//  - CO2 (inchangé) : 800 ppm (objectif HCSP), 1000 et 1500 ppm (repères usuels) : 4 niveaux, de Bon à Mauvais.
-// tracer : indices des limites dessinées en pointillés sur le graphe.
-// plancher et plafond : bornes de la jauge « dernière mesure » (un segment de même largeur par niveau).
-const SEUILS = {
-  pm1:  { limites: [10, 20, 25, 50, 75],   tracer: [1, 3], atmo: true,  plancher: 0,   plafond: 100, libelle: "PM1 / PM2.5" },   // mêmes limites que PM2.5
-  pm25: { limites: [10, 20, 25, 50, 75],   tracer: [1, 3], atmo: true,  plancher: 0,   plafond: 100, libelle: "PM1 / PM2.5" },
-  pm10: { limites: [20, 40, 50, 100, 150], tracer: [1, 3], atmo: true,  plancher: 0,   plafond: 200 },
-  co2:  { limites: [800, 1000, 1500],      tracer: [0, 1], atmo: false, plancher: 400, plafond: 2500 },
-};
-
-// Incertitude de chaque mesure, d'après la fiche technique du capteur : u = abs + rel × valeur.
-//  - CO₂ : MH-Z19C (Winsen) : ±(50 ppm + 5 % de la valeur lue).
-//  - Particules : NextPM (Tera Sensor) : limite de détection < 1 µg/m³, erreur de linéarité < 5 %, répétabilité < 3 % ;
-//    le distributeur (RS) annonce ±10 %. On retient ±(1 µg/m³ + 10 % de la valeur).
-const INCERTITUDES = {
-  pm1:  { abs: 1,  rel: 0.10, cle: "pm" },
-  pm25: { abs: 1,  rel: 0.10, cle: "pm" },
-  pm10: { abs: 1,  rel: 0.10, cle: "pm" },
-  co2:  { abs: 50, rel: 0.05, cle: "co2" },
-};
-const incertitude = (champ, v) => (INCERTITUDES[champ] ? INCERTITUDES[champ].abs + INCERTITUDES[champ].rel * Math.abs(v) : 0);
 
 // Couleurs officielles de l'indice ATMO (ciel : bandeau et jauge). couleur / fond : texte et fond des pastilles,
 // assombris ou éclaircis pour rester lisibles. texte : couleur du texte posé sur « ciel ».
