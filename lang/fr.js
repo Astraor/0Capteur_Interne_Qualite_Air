@@ -386,6 +386,7 @@ window.I18N_DICT.fr = {
   "export.erreur": "Export impossible\u00a0: {message}",
   /* ---------- Raccourci, calendrier d'export ---------- */
   "mesures.aller": "Sauter l’introduction",
+  "a11y.eviter": "Aller aux mesures",
   "export.p_30d": "30 derniers jours",
   "export.p_tout": "Tout l'historique",
   "export.recherche": "Recherche de la première mesure…",

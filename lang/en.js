@@ -381,6 +381,7 @@ window.I18N_DICT.en = {
   "export.erreur": "Export failed: {message}",
   /* ---------- Raccourci, calendrier d'export ---------- */
   "mesures.aller": "Skip the introduction",
+  "a11y.eviter": "Skip to the readings",
   "export.p_30d": "Last 30 days",
   "export.p_tout": "Whole history",
   "export.recherche": "Looking for the first reading…",

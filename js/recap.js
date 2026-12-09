@@ -1,9 +1,9 @@
 /* =====================================================================================================================
    Récap'air : le bilan de l'air de l'année (ou des 7 derniers jours), raconté en « story » plein écran, comme un récap
-   musical de fin d'année. Ouvert par les boutons « Récap'air » de la page (voir initRecap dans index.html), qui chargent
+   musical de fin d'année. Ouvert par les boutons « Récap'air » de la page (voir initRecap dans js/demarrage.js), qui chargent
    ce fichier et js/recap.css au premier clic seulement : la page principale ne s'alourdit pas.
 
-   Données : les mêmes que le reste du site, par les mêmes fonctions (index.html) :
+   Données : les mêmes que le reste du site, par les mêmes fonctions (js/*.js, chargées par index.html) :
      - année : moyennes horaires du serveur (chargerPlage, tranches de 31 jours), mesures rejouées remises à leur heure
        (remplacerRejeus), calibrage appliqué (versMesures) ;
      - 7 derniers jours : moyennes de 5 min sur 14 jours (la semaine d'avant sert à la comparaison), pics locaux
@@ -1991,8 +1991,8 @@
       voile.style.background = fond;
       let images;
       if (type === "cercle") {
-        // Disque qui s'ouvre : découpe circulaire (clip-path) d'un voile qui couvre le cadre. Avant : un disque de 120 px
-        // agrandi jusqu'à ×20 par transform, que Firefox redessinait flou et par à-coups (taille arrondie au pixel).
+        // Disque qui s'ouvre : découpe circulaire (clip-path) d'un voile qui couvre le cadre. (Un disque de 120 px agrandi par
+        // transform serait redessiné flou et par à-coups par Firefox : taille arrondie au pixel.)
         // La découpe est recalculée exactement à chaque image ; le voile est d'une seule couleur, donc peu coûteux.
         const r = etat.cadre.getBoundingClientRect(), o = origine || { x: 50, y: 62 };
         const ox = o.x / 100 * r.width, oy = o.y / 100 * r.height;
@@ -2173,7 +2173,7 @@
     colorer(COULEURS.encre, COULEURS.papier);
     const type = opts.type === "semaine" || opts.type === "station" ? opts.type : "annee";
     construireAccueil(type);
-    if (typeof pauseAnimationsPage === "function") pauseAnimationsPage(true);   // particules du bandeau, étoiles… (index.html)
+    if (typeof pauseAnimationsPage === "function") pauseAnimationsPage(true);   // particules du bandeau, étoiles… (js/outils.js)
     html.classList.add("rc-ouvert");
     void etat.racine.offsetWidth;
     etat.racine.classList.add("visible");

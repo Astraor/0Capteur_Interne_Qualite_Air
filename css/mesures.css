@@ -1,0 +1,394 @@
+/* css/mesures.css : Sections de mesures : dernière mesure, graphes, zoom, tableaux, « Comprendre les mesures ».
+   Extrait de index.html (ordre de chargement = ordre de la cascade : voir les <link> de index.html). */
+/* ---------- Sections ---------- */
+.bloc {
+  position: relative; display: grid; grid-template-columns: 1fr;
+  gap: 20px clamp(24px, 4vw, 56px);
+  padding: clamp(26px, 4vw, 42px) 0 clamp(34px, 5vw, 60px);
+}
+.bloc > * { min-width: 0; }
+.bloc::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px; background: var(--encre); transform-origin: left; }
+.js .bloc::before { transform: scaleX(0); transition: transform 1.1s var(--courbe); }
+.js .bloc.vu::before { transform: none; }
+main > .bloc:first-of-type { margin-top: 10px; }
+.bloc-tete h2 {
+  margin: 0 0 8px;
+  font-family: var(--titre); font-size: clamp(1.9rem, 3.4vw, 2.7rem);
+  font-weight: 800; font-stretch: 68%; line-height: 1; letter-spacing: -.005em; text-transform: uppercase;
+}
+.bloc-tete h2 .u { display: block; margin-top: 8px; font: 500 .8rem/1.2 var(--mono); letter-spacing: 0; text-transform: none; color: var(--doux); }
+.note { margin: 0; max-width: 34ch; font-size: .9rem; color: var(--doux); }
+@media (min-width: 900px) {
+  .bloc { grid-template-columns: minmax(220px, 300px) 1fr; }
+  .bloc.large { grid-template-columns: 1fr; }
+}
+
+/* Apparition au défilement */
+.js .revele { opacity: 0; transform: translateY(26px); transition: opacity .9s var(--courbe), transform .9s var(--courbe); transition-delay: calc(var(--d, 0) * 90ms); }
+.js .revele.vu { opacity: 1; transform: none; }
+
+/* ---------- Dernière mesure ---------- */
+/* En attendant la dernière mesure : le logo de la carte se rallume en boucle */
+.squelette { display: grid; justify-items: center; gap: 14px; padding: 26px 0 30px; }
+.squelette .module-led { width: min(100%, 340px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .1), 0 16px 36px -22px rgba(14, 27, 36, .5); }
+.squelette-texte { margin: 0; font: 600 .74rem/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--doux); animation: attente 1.4s ease-in-out infinite; }
+.rangee { display: grid; grid-template-columns: minmax(170px, 250px) 1fr; gap: 14px clamp(20px, 4vw, 56px); align-items: center; padding: 24px 0; border-top: 1px solid var(--filet); }
+.rangee:first-child { border-top: 0; padding-top: 4px; }
+.rangee-tete, .stat-tete { display: grid; justify-items: start; gap: 3px; }
+.mesure-nom { font-size: .76rem; font-weight: 700; font-stretch: 118%; text-transform: uppercase; letter-spacing: .06em; }
+.mesure-detail { font-size: .8rem; color: var(--doux); }
+.chiffre {
+  display: inline-flex; align-items: baseline; gap: 6px; margin: 6px 0 8px;
+  font-family: var(--titre); font-weight: 800; font-stretch: 68%;
+  font-size: clamp(3rem, 7vw, 4.8rem); line-height: .88; letter-spacing: -.015em;
+  font-variant-numeric: tabular-nums;
+}
+.chiffre small { font-family: var(--sans); font-size: .9rem; font-weight: 500; font-stretch: 100%; letter-spacing: 0; color: var(--doux); }
+.badge { display: inline-block; padding: 3px 9px; border-radius: 2px; font-size: .7rem; font-weight: 700; font-stretch: 115%; letter-spacing: .06em; text-transform: uppercase; }
+
+.echelle { position: relative; padding: 38px 0 30px; }
+.echelle-barre { display: flex; height: 14px; }
+.echelle-barre i { display: block; height: 100%; flex: none; box-sizing: border-box; }
+.echelle-barre i:not(:last-child) { border-right: 3px solid var(--fond); }
+.graduation { position: absolute; top: 60px; transform: translateX(-50%); font: 500 .68rem/1 var(--mono); color: var(--doux); white-space: nowrap; }
+.echelle > .graduation { z-index: 1; padding: 0 3px; background: var(--fond); }   /* devant les traits de la loupe */
+.graduation::before { content: ""; position: absolute; left: 50%; top: -8px; height: 5px; width: 1px; background: var(--doux); }
+/* Repère de la dernière mesure : un point de largeur nulle placé à la valeur ; le trait et la pastille sont tous deux
+   centrés dessus par le même translate(-50 %), ils restent donc alignés quel que soit l'arrondi des pixels. */
+.repere { position: absolute; top: 28px; left: var(--pos, 0%); width: 0; height: 32px; transition: left 1.7s var(--courbe); }
+.repere::after { content: ""; position: absolute; left: 0; top: 0; width: 4px; height: 100%; transform: translateX(-50%); background: var(--encre); border-radius: 1px; }
+.js .bloc:not(.vu) .repere { left: 0%; }
+/* Minimum et maximum de la période : un trait avec deux butées au-dessus de la jauge, et leurs valeurs.
+   L'étiquette glisse de --c (centre du trait) tout en restant dans la jauge : translateX(-c %) de sa propre largeur. */
+.plage {
+  position: absolute; top: 17px; height: 2px; background: var(--doux);
+  left: var(--min, 0%); width: calc(var(--max, 0%) - var(--min, 0%));
+  transition: left 1.7s var(--courbe), width 1.7s var(--courbe);
+}
+.plage::before, .plage::after { content: ""; position: absolute; top: -4px; width: 2px; height: 10px; background: var(--doux); }
+.plage::before { left: -1px; }
+.plage::after { right: -1px; }
+.plage-texte {
+  position: absolute; top: 0; left: var(--c, 0%); transform: translateX(calc(var(--c, 0%) * -1));
+  font: 500 .66rem/1 var(--mono); color: var(--doux); white-space: nowrap;
+  transition: left 1.7s var(--courbe), transform 1.7s var(--courbe);
+}
+.js .bloc:not(.vu) .plage { left: 0%; width: 0%; }
+.repere::before { content: ""; position: absolute; z-index: 1; top: -6px; left: 0; width: 12px; height: 12px; transform: translateX(-50%); border-radius: 50%; background: var(--encre); border: 2px solid var(--fond); }
+/* Incertitude du capteur (fiche technique) : bande hachurée sur la jauge, de (valeur − u) à (valeur + u) */
+.incert-bande {
+  position: absolute; top: 34px; height: 22px; left: var(--a, 0%); width: calc(var(--b, 0%) - var(--a, 0%));
+  border: 1.5px solid var(--encre); border-radius: 2px;
+  background: repeating-linear-gradient(135deg, rgba(14, 27, 36, .28) 0 2px, transparent 2px 5px);
+  transition: left 1.7s var(--courbe), width 1.7s var(--courbe);
+}
+.js .bloc:not(.vu) .incert-bande { left: 0%; width: 0%; }
+/* Tant que le chapitre n'est pas apparu, les jauges se placent sans transition. Leur transition de « left » (1,7 s)
+   recalcule la mise en page à chaque image : elle tournait pendant le chargement, sous l'écran d'entrée, quand les
+   mesures arrivaient (le chapitre était encore invisible). Elle se joue toujours à l'apparition. */
+.js .bloc:not(.vu) :is(.plage, .plage-texte, .repere, .incert-bande) { transition: none; }
+/* Loupe automatique (voir majLoupe) : seconde jauge, plus fine, sous la principale */
+/* Une ligne réservée au titre (« loupe ×11 ») tout en haut ; le trait min–max, la barre, le repère et les graduations
+   sont dessous : rien ne peut plus le recouvrir. Le titre a un fond : les pointillés qui relient la loupe à la jauge
+   passent derrière lui, jamais à travers les chiffres. */
+.loupe { position: relative; margin-top: 30px; padding: 36px 0 54px; }
+.loupe[hidden] { display: none; }
+.loupe-barre { height: 10px; border-radius: 1px; }
+.loupe .plage { top: 21px; }
+.loupe .repere { top: 30px; height: 22px; }
+.loupe .incert-bande { top: 32px; height: 18px; }
+.loupe .incert-bande[hidden] { display: none; }
+.loupe .graduation { top: 58px; }
+/* Repères des mesures corrigées (voir majCarte) : losange cobalt = corrigé, anneau = modèle expérimental, centrés
+   sur la barre ; le repère noir (trait + point) montre alors la mesure brute. */
+.repere-v { position: absolute; z-index: 2; top: 45px; left: var(--pos, 0%); width: 0; height: 0; transition: left 1.7s var(--courbe); pointer-events: none; }
+.repere-v[hidden] { display: none; }
+.repere-v::before { content: ""; position: absolute; left: 0; top: 0; box-sizing: border-box; }
+.repere-v.cor::before { width: 13px; height: 13px; transform: translate(-50%, -50%) rotate(45deg); background: var(--cobalt); border: 2px solid var(--fond); }
+.repere-v.exp::before { width: 15px; height: 15px; transform: translate(-50%, -50%); border-radius: 50%; background: var(--fond); border: 3.5px solid var(--c, #7a4fd6); }
+.loupe .repere-v { top: 41px; transition: none; }
+.js .bloc:not(.vu) .repere-v { left: 0%; transition: none; }
+/* Légende sous le chiffre : une ligne par valeur (brut, corrigé, modèle expérimental, station), avec l'écart en % à Longchamp */
+.reperes-legende { display: grid; justify-items: start; align-content: start; gap: 4px; margin-top: 8px; font: 500 .72rem/1.3 var(--mono); color: var(--doux); }
+.reperes-legende:empty { display: none; }
+.reperes-legende .rl { display: grid; grid-template-columns: 18px 7em auto auto auto; align-items: center; column-gap: 5px; white-space: nowrap; }
+.reperes-legende b { font-weight: 700; color: var(--encre); }
+.reperes-legende i { flex: none; justify-self: center; display: inline-block; box-sizing: border-box; }
+.reperes-legende .brut i { width: 3px; height: 12px; background: var(--encre); border-radius: 1px; }
+.reperes-legende .cor i { width: 9px; height: 9px; transform: rotate(45deg); background: var(--cobalt); }
+.reperes-legende .exp i { width: 11px; height: 11px; border-radius: 50%; border: 2.5px solid var(--c, #7a4fd6); background: var(--fond); }
+.reperes-legende .ref i { width: 16px; height: 0; border-top: 2.5px dashed var(--encre); }
+.reperes-legende .ref { color: var(--encre); font-weight: 600; }
+.reperes-legende .ecart { padding: 1px 5px; border-radius: 2px; background: rgba(14, 27, 36, .09); color: var(--encre); font: 700 .68rem/1.2 var(--mono); font-style: normal; }
+.reperes-legende .rl-heure { font-weight: 500; color: var(--doux); }
+/* Les quatre lignes de la légende restent réservées (sur grand écran) : activer ou couper une option ne change pas la
+   hauteur des jauges, donc rien ne bouge dans la page. */
+@media (min-width: 641px) { .reperes-legende, .reperes-legende:empty { display: grid; min-height: calc(4 * 1.3 * .72rem + 3 * 4px); } }
+/* Station de référence sur la jauge : étiquette noire au-dessus (« LONGCHAMP 25,9 »), trait en tirets qui traverse la
+   barre (le trait plein noir reste la mesure du capteur). Même repère, plus fin, sur la loupe. */
+.jauge-boite { position: relative; min-width: 0; }
+.ref-ligne { position: relative; height: 30px; }
+.ref-pin { position: absolute; z-index: 4; left: var(--pos, 0%); bottom: 0; width: 0; height: 0; transition: left 1.7s var(--courbe); }
+.ref-pin[hidden] { display: block; visibility: hidden; }
+.ref-pin::after { content: ""; position: absolute; left: -6px; bottom: 1px; border: 6px solid transparent; border-top-color: var(--encre); border-bottom: 0; }
+.ref-pin-etiq { position: absolute; left: -10px; bottom: 8px; display: inline-flex; align-items: baseline; gap: 7px; padding: 4px 9px; border-radius: 3px 3px 3px 0; background: var(--encre); color: var(--fond); white-space: nowrap; font: 700 .8rem/1 var(--mono); }
+.ref-pin-etiq small { font: 600 .6rem/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; opacity: .85; }
+.ref-pin.d .ref-pin-etiq { left: auto; right: -10px; border-radius: 3px 3px 0 3px; }
+.repere-ref { position: absolute; z-index: 1; left: var(--pos, 0%); top: -4px; width: 3px; height: 64px; transform: translateX(-50%); pointer-events: none;
+  background: repeating-linear-gradient(to bottom, var(--encre) 0 5px, rgba(255, 255, 255, .88) 5px 8px); transition: left 1.7s var(--courbe); }
+.repere-ref[hidden] { display: none; }
+.loupe .repere-ref { top: 24px; height: 38px; transition: none; }
+.loupe .ref-pin { top: 74px; bottom: auto; transition: none; }
+.loupe .ref-pin::after { top: 1px; bottom: auto; border-top: 0; border-bottom: 6px solid var(--encre); border-top-color: transparent; }
+.loupe .ref-pin-etiq { top: 8px; bottom: auto; border-radius: 0 3px 3px 3px; padding: 3px 8px; font-size: .72rem; }
+.loupe .ref-pin.d .ref-pin-etiq { border-radius: 3px 0 3px 3px; }
+.js .bloc:not(.vu) :is(.ref-pin, .repere-ref) { left: 0%; transition: none; }
+.plage-texte { z-index: 2; padding: 0 3px; background: var(--fond); }   /* devant le trait de la station */
+.outils-jauges { margin: 0 0 20px; }
+.loupe .plage, .loupe .repere, .loupe .incert-bande { transition: none; }   /* l'échelle change à chaque mise à jour */
+.loupe-titre {
+  position: absolute; z-index: 3; top: 0; right: 0; padding: 2px 0 2px 8px; background: var(--fond);
+  font: 600 .66rem/1.2 var(--mono); letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; color: var(--doux);
+}
+.loupe-fenetre {
+  position: absolute; top: 34px; height: 22px; box-sizing: border-box; pointer-events: none;
+  left: var(--wa, 0%); width: max(6px, calc(var(--wb, 0%) - var(--wa, 0%)));
+  border: 1.5px dashed var(--doux); border-radius: 2px;
+}
+.loupe-fenetre[hidden] { display: none; }
+/* traits du cadre vers les bords de la loupe : du bas du cadre (56 px) au haut de la barre agrandie (82 + 36 px) */
+.loupe-lien { position: absolute; left: 0; top: 56px; width: 100%; height: 62px; overflow: visible; pointer-events: none; }
+.loupe-lien path { fill: none; stroke: var(--doux); stroke-width: 1; stroke-dasharray: 3 3; opacity: .55; vector-effect: non-scaling-stroke; }
+.js .bloc:not(.vu) .loupe, .js .bloc:not(.vu) .loupe-lien, .js .bloc:not(.vu) .loupe-fenetre { opacity: 0; }
+.loupe, .loupe-lien, .loupe-fenetre { transition: opacity .8s ease 1.2s; }
+.incert { display: block; margin: -2px 0 6px; font: 500 .74rem/1.3 var(--mono); color: var(--doux); }
+.incert b { font-weight: 700; color: var(--encre); }
+
+.autres { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 26px 32px; padding-top: 26px; border-top: 1px solid var(--filet); }
+.autres:empty { display: none; }
+
+/* ---------- Graphes ---------- */
+.zone-graphe { position: relative; height: 340px; clip-path: inset(0 0 0 0); transition: clip-path 1.5s var(--courbe) .25s; }
+.js .bloc:not(.vu) .zone-graphe { clip-path: inset(0 100% 0 0); }
+/* Tactile : un glissement horizontal parcourt les points du graphe, un glissement vertical fait défiler la page.
+   Pas de sélection ni de menu contextuel quand on maintient le doigt appuyé. */
+.lecture-graphe { min-height: 84px; margin: 0 0 12px; padding: 10px 14px; border: 2px solid var(--encre); border-radius: 3px; background: var(--fond); }
+.lecture-graphe.vide { display: flex; align-items: center; border: 2px dashed var(--filet); color: var(--doux); font: 500 .8rem/1.4 var(--mono); }
+.lg-titre { font: 600 .78rem/1.3 var(--mono); color: var(--doux); text-transform: capitalize; }
+.lg-valeurs { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: 6px; }
+.lg-val { display: inline-flex; align-items: baseline; gap: 6px; }
+.lg-val i { width: 10px; height: 10px; border-radius: 50%; align-self: center; flex: none; }
+.lg-nom { font-weight: 600; font-size: .85rem; }
+.lg-val b { font: 700 1.3rem/1.1 var(--mono); }
+.lg-unite { font: 500 .78rem/1.2 var(--mono); color: var(--doux); }
+.lg-niv { align-self: center; padding: 3px 7px; border-radius: 2px; font: 700 .68rem/1 var(--sans); font-style: normal; text-transform: uppercase; letter-spacing: .04em; }
+.lg-niv.pic { color: #4f5755; background: #e3e6e4; }   /* mesure d'un pic local (voir « Pics locaux » dans le script) */
+.lg-pic { margin: 6px 0 0; font: 500 .74rem/1.4 var(--mono); color: var(--doux); }
+/* Lecture en tableau (station ou modèle expérimental affichés) : une ligne par mesure, une colonne par source */
+.lg-grille { display: grid; grid-template-columns: minmax(84px, auto) repeat(var(--n, 1), minmax(0, 1fr)); gap: 5px 12px; align-items: center; margin-top: 8px; }
+.lg-col { display: inline-flex; align-items: center; gap: 7px; font: 600 .7rem/1.2 var(--mono); color: var(--doux); text-transform: uppercase; letter-spacing: .04em; }
+.lg-trait { flex: none; width: 22px; height: 0; border-top: 2.5px solid var(--encre); }
+.lg-trait.ref { border-top-style: dashed; border-top-width: 2px; }
+.lg-trait.brut { border-top-color: var(--doux); }   /* mesure brute : pas de courbe, seulement une colonne de lecture */
+/* modèle expérimental : un trait ponctué de ronds creux (comme sur le graphe) */
+.lg-trait.exp { height: 8px; border: 0; background: radial-gradient(circle at 50% 50%, var(--fond) 0 1.9px, var(--encre) 2.1px 3.7px, transparent 3.9px) 0 0 / 11px 8px repeat-x, linear-gradient(var(--encre), var(--encre)) 0 50% / 100% 1.6px no-repeat; }
+.lg-ecart { align-self: center; padding: 2px 4px; border-radius: 2px; background: rgba(14, 27, 36, .09); font: 700 .62rem/1 var(--mono); font-style: normal; white-space: nowrap; }
+.lg-ligne { display: inline-flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.lg-ligne i { width: 10px; height: 10px; border-radius: 50%; align-self: center; flex: none; }
+.lg-ligne b { font-weight: 600; font-size: .85rem; }
+.lg-ligne small { font: 500 .7rem/1 var(--mono); color: var(--doux); }
+.lg-cellule { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 5px; min-width: 0; }
+.lg-cellule b { font: 700 1.02rem/1.1 var(--mono); }
+.lg-cellule .lg-niv { padding: 3px 5px; font-size: .6rem; }
+@media (max-width: 560px) {
+  .lg-grille { grid-template-columns: auto repeat(var(--n, 1), minmax(0, 1fr)); gap: 5px 10px; }
+  .lg-col { font-size: .62rem; gap: 4px; }
+  .lg-trait { width: 14px; }
+  .lg-ligne small { display: none; }
+  .lg-cellule b { font-size: 1rem; }
+  .lg-niv { padding: 2px 5px; font-size: .6rem; }
+}
+/* Légende des seuils, sous le graphe (les seuils n'ont plus d'étiquette dans le graphe) */
+.seuils-legende { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; margin: 8px 0 0; font: 500 .74rem/1.5 var(--mono); color: var(--doux); }
+.seuils-legende[hidden] { display: none; }
+.sl-titre { font-weight: 600; }
+.sl-groupe { white-space: nowrap; }
+.seuils-legende b { color: var(--c); font-weight: 700; }
+.seuils-legende b i { display: inline-block; width: 13px; margin-right: 4px; vertical-align: middle; border-top: 2px dashed var(--c); }
+.seuils-legende b.hors { opacity: .62; }
+/* Cases à cocher des courbes : une pastille par mesure, de la couleur de sa courbe */
+.puces { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.puces:empty { display: none; }
+.puce {
+  position: relative; display: inline-flex; align-items: center; gap: 8px;
+  min-height: 36px; padding: 6px 13px 6px 10px;
+  border: 2px solid var(--encre); border-radius: 999px; cursor: pointer;
+  font: 600 .85rem/1 var(--sans); -webkit-user-select: none; user-select: none;
+  transition: opacity .2s, background-color .2s;
+}
+.puce input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
+.puce i { width: 12px; height: 12px; flex: none; border-radius: 50%; background: var(--c); border: 2px solid var(--c); transition: background-color .2s; }
+.puce.off { opacity: .55; border-style: dashed; }
+.puce.off i { background: transparent; }
+.puce:has(input:focus-visible) { outline: 3px solid var(--cobalt); outline-offset: 2px; }
+@media (hover: hover) { .puce:hover { background: rgba(14, 27, 36, .06); } }
+@media (pointer: coarse) { .puce { min-height: 44px; } }
+.zone-graphe canvas {
+  display: block; touch-action: pan-y;
+  -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none;
+  -webkit-user-select: none; user-select: none;
+}
+/* Téléphone : le doigt posé sur le graphe ne fait jamais défiler la page tout seul ; c'est le script (axe verrouillé) qui décide. */
+@media (pointer: coarse) { .zone-graphe canvas { touch-action: none; } }
+/* ---------- Zoom et échelle des graphes ---------- */
+@media (hover: hover) and (pointer: fine) { .zone-graphe canvas { cursor: crosshair; } }
+.selection-zoom { position: absolute; z-index: 2; pointer-events: none; background: rgba(35, 71, 168, .12); border: 1.5px solid var(--cobalt); border-width: 0 1.5px; }
+.graphe-nav { margin-top: 10px; }
+.graphe-nav[hidden] { display: none; }
+/* Aperçu : toute la période en petit ; la fenêtre claire est la partie affichée au-dessus */
+/* overflow visible : les poignées dépassent du cadre quand la fenêtre touche un bord (sinon à moitié coupées) */
+.apercu { position: relative; height: 52px; margin: 0 8px; border: 2px solid var(--encre); border-radius: 3px; overflow: visible; touch-action: none; cursor: pointer; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+@media (pointer: coarse) { .apercu { height: 64px; margin: 0 14px; } }
+/* zone de saisie élargie autour du cadre : un doigt posé juste à côté (ou un peu au-dessus / en dessous) compte */
+.apercu::before { content: ""; position: absolute; inset: -8px -14px; }
+.apercu-fond { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.apercu-voile { position: absolute; top: 0; bottom: 0; background: rgba(14, 27, 36, .14); pointer-events: none; }
+.apercu-voile.g { left: 0; width: var(--f0, 0%); }
+.apercu-voile.d { right: 0; width: calc(100% - var(--f1, 100%)); }
+.apercu-fenetre {
+  position: absolute; top: 0; bottom: 0; left: var(--f0, 0%); width: calc(var(--f1, 100%) - var(--f0, 0%)); min-width: 10px;
+  box-sizing: border-box; border: 2px solid var(--cobalt); border-width: 0 2px; cursor: grab;
+  background: rgba(35, 71, 168, .06);
+}
+.apercu.glisse, .apercu.glisse .apercu-fenetre { cursor: grabbing !important; }
+.apercu-fenetre { cursor: inherit; }
+.apercu-fenetre:focus-visible { outline: 3px solid var(--cobalt); outline-offset: -3px; }
+/* Poignées : simples repères visuels (pointer-events: none). Le choix bord gauche / bord droit / déplacer se fait
+   dans le script selon la distance du doigt aux bords (zone de ±26 px au doigt, ±12 px à la souris), pour qu'une
+   fenêtre étroite reste saisissable. Repère : une pastille avec deux traits de prise. */
+.apercu-poignee { position: absolute; top: 0; bottom: 0; width: 0; pointer-events: none; }
+.apercu-poignee.g { left: -1px; }
+.apercu-poignee.d { right: -1px; }
+.apercu-poignee::after {
+  content: ""; position: absolute; left: 0; top: 50%; width: 12px; height: 30px; margin: -15px 0 0 -6px; box-sizing: border-box;
+  border: 2px solid var(--fond); border-radius: 4px; background: var(--cobalt);
+  background-image: linear-gradient(90deg, transparent 2px, rgba(255,255,255,.75) 2px 3px, transparent 3px 5px, rgba(255,255,255,.75) 5px 6px, transparent 6px);
+  box-shadow: 0 1px 3px rgba(14, 27, 36, .35); transition: transform .12s ease;
+}
+@media (pointer: coarse) { .apercu-poignee::after { width: 16px; height: 40px; margin: -20px 0 0 -8px; background-image: linear-gradient(90deg, transparent 3px, rgba(255,255,255,.75) 3px 4px, transparent 4px 8px, rgba(255,255,255,.75) 8px 9px, transparent 9px); } }
+/* fenêtre étroite : les poignées s'écartent vers l'extérieur pour ne pas se chevaucher */
+.apercu.etroite .apercu-poignee.g::after { margin-left: -14px; }
+.apercu.etroite .apercu-poignee.d::after { margin-left: 2px; }
+@media (pointer: coarse) { .apercu.etroite .apercu-poignee.g::after { margin-left: -19px; } .apercu.etroite .apercu-poignee.d::after { margin-left: 3px; } }
+.apercu.saisi-g .apercu-poignee.g::after, .apercu.saisi-d .apercu-poignee.d::after { transform: scale(1.18); }
+@media (prefers-reduced-motion: reduce) { .apercu-poignee::after { transition: none; } }
+.graphe-boutons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; }
+.zoom-groupe { display: inline-flex; gap: 6px; }
+.zb {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 36px; min-height: 36px; padding: 0 10px;
+  border: 2px solid var(--encre); border-radius: 999px; background: var(--fond); color: var(--encre);
+  font: 700 1rem/1 var(--sans); cursor: pointer;
+}
+.zb-texte { font-size: .8rem; font-stretch: 108%; padding: 0 14px; }
+.zb:disabled { opacity: .35; cursor: default; }
+@media (hover: hover) { .zb:not(:disabled):hover { background: var(--encre); color: var(--fond); } }
+.zb:focus-visible { outline: 3px solid var(--cobalt); outline-offset: 2px; }
+.zb[aria-expanded="true"] { background: var(--encre); color: var(--fond); }
+@media (pointer: coarse) { .zb { min-height: 44px; min-width: 44px; } }
+/* Hauteurs figées : le texte d'état et le bouton d'échelle ne changent jamais la taille de la zone, sinon tout ce qui
+   est dessous descend puis remonte à chaque clic. */
+.graphe-boutons { min-height: 44px; }
+.zoom-etat { margin: 6px 0 0; min-height: 1.3em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 .74rem/1.3 var(--mono); color: var(--doux); }
+.zb-echelle { margin-left: auto; white-space: nowrap; }
+.zb-mode { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: currentColor; opacity: 0; }   /* réservé : visible seulement hors Auto */
+.zb-mode.actif { opacity: 1; background: var(--cobalt); }
+.zb[aria-expanded="true"] .zb-mode.actif { background: #8cc8f5; }
+.panneau-echelle { display: grid; gap: 10px; margin-top: 10px; padding: 12px 14px; border: 2px solid var(--encre); border-radius: 3px; }
+.panneau-echelle[hidden] { display: none; }
+.ech-ligne { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.ech-nom { min-width: 11em; font: 600 .82rem/1.3 var(--sans); }
+.ech-modes { display: inline-flex; border: 2px solid var(--encre); border-radius: 999px; overflow: hidden; }
+.ech-modes button { min-height: 32px; padding: 0 12px; border: 0; background: transparent; color: var(--encre); font: 600 .76rem/1 var(--sans); cursor: pointer; }
+.ech-modes button + button { border-left: 2px solid var(--encre); }
+.ech-modes button[aria-checked="true"] { background: var(--encre); color: var(--fond); }
+.ech-modes button:focus-visible { outline: 3px solid var(--cobalt); outline-offset: -3px; }
+@media (pointer: coarse) { .ech-modes button { min-height: 40px; } }
+.ech-manuel { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font: 500 .76rem/1 var(--mono); color: var(--doux); }
+.ech-manuel[hidden] { display: inline-flex; visibility: hidden; pointer-events: none; }   /* place gardée : la ligne ne change pas de hauteur */
+.ech-manuel input { width: 6.5em; min-height: 32px; padding: 0 8px; border: 2px solid var(--encre); border-radius: 3px; background: var(--fond); color: var(--encre); font: 500 .85rem/1 var(--mono); }
+.ech-manuel input[aria-invalid="true"] { border-color: #c0392b; }
+.aide-zoom { margin: 8px 0 0; font: 500 .72rem/1.4 var(--mono); color: var(--doux); }
+/* zoom à la molette : actif après un clic sur le graphe (voir initZoomGraphe) */
+.zone-graphe .molette-etat { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 3; max-width: calc(100% - 24px); display: inline-flex; align-items: center; gap: 7px; padding: 4px 12px 4px 10px; border-radius: 99px; background: rgba(28, 32, 30, .72); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); color: #fff; font: 600 .72rem/1.3 var(--mono); letter-spacing: .01em; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .2s; }
+.zone-graphe .molette-etat::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: #8fb0ff; animation: pouls-invite 1.8s ease-out infinite; }
+@keyframes pouls-invite { 0% { box-shadow: 0 0 0 0 rgba(143, 176, 255, .7); } 70%, 100% { box-shadow: 0 0 0 7px rgba(143, 176, 255, 0); } }
+html.mouvement-reduit .zone-graphe .molette-etat::before { animation: none; }
+.zone-graphe.molette-active .molette-etat, .zone-graphe.molette-invite .molette-etat { opacity: .95; }
+/* graphe actif : plus d'étiquette dans le graphe, le bandeau est dessous (.bandeau-actif) */
+.zone-graphe.molette-active .molette-etat { display: none; }
+.zone-graphe.molette-survol { outline: 2px solid var(--cobalt); outline-offset: -2px; }
+.zone-graphe.molette-active { outline: 2px dashed var(--cobalt); outline-offset: -2px; }
+html.mouvement-reduit .zone-graphe .molette-etat { transition: none; }
+.bandeau-actif { width: fit-content; max-width: 100%; margin: 8px 0 0; padding: 3px 10px; border-radius: 99px; background: var(--cobalt); color: #fff; font: 600 .7rem/1.3 var(--mono); letter-spacing: .01em; pointer-events: none; }
+.bandeau-actif:empty { display: none; }
+@media print { .graphe-nav { display: none !important; } }
+
+/* ---------- Tableaux ---------- */
+.defile { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: .95rem; }
+th, td { padding: 14px; border-bottom: 1px solid var(--filet); text-align: right; white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; padding-left: 0; }
+thead th { border-bottom: 2px solid var(--encre); font-size: .7rem; font-weight: 700; font-stretch: 115%; letter-spacing: .07em; text-transform: uppercase; color: var(--doux); }
+.unite { text-transform: none; letter-spacing: 0; }   /* « µg/m³ » en majuscules deviendrait « MG/M³ » */
+tbody th { font-weight: 600; }
+td { font-family: var(--mono); font-size: .9rem; font-variant-numeric: tabular-nums; }
+tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
+.ligne { transition: opacity .7s var(--courbe) calc(var(--i, 0) * 80ms + 250ms), background-color .2s ease 0s; }
+.js .bloc:not(.vu) .ligne { opacity: 0; }
+@media (hover: hover) { .ligne:hover { background: rgba(14, 27, 36, .05); } }
+
+/* ---------- Comprendre les mesures ---------- */
+.bloc.large > h2 {
+  margin: 0; font-family: var(--titre); font-weight: 900; font-stretch: 62%;
+  font-size: clamp(2.8rem, 9vw, 6.4rem); line-height: .86; letter-spacing: -.015em; text-transform: uppercase;
+  overflow-wrap: break-word;   /* filet de sécurité si la police condensée n'a pas pu se charger */
+}
+.texte-ligne { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px 40px; padding: 20px 0 26px; border-top: 2px solid var(--encre); }
+.texte-ligne h3 { margin: 0; font-family: var(--titre); font-size: 1.5rem; font-weight: 800; font-stretch: 68%; line-height: 1; text-transform: uppercase; }
+.texte-ligne p { margin: 0 0 10px; max-width: 66ch; }
+.texte-ligne p:last-child { margin-bottom: 0; }
+.petit { font-size: .85rem; color: var(--doux); }
+@media (min-width: 760px) { .texte-ligne { grid-template-columns: 230px minmax(0, 1fr); } }
+
+/* Tailles comparées : 1 µm = 2 px */
+.tailles { margin: 22px 0 4px; display: flex; flex-wrap: wrap; gap: 18px 34px; align-items: flex-end; }
+.taille { display: grid; justify-items: center; gap: 4px; text-align: center; }
+.taille .zone { position: relative; height: 144px; min-width: 112px; display: grid; place-items: center; }
+/* Le script dessine alors le point et sa traînée sur un canvas ; le point fixe du HTML sert de repli. */
+.taille .zone canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.taille .zone.anime .rond { opacity: 0; }
+.taille b { font-size: .82rem; font-weight: 700; }
+.taille small { font: 500 .72rem/1 var(--mono); color: var(--doux); }
+.rond { display: block; border-radius: 50%; background: var(--encre); }
+.rond.cheveu { width: 140px; height: 140px; background: none; border: 2px solid var(--encre); }
+.rond.pm10 { width: 20px; height: 20px; }
+.rond.pm25 { width: 5px; height: 5px; background: var(--cobalt); }
+.rond.pm1 { width: 2px; height: 2px; background: var(--cobalt); }
+/* Molécule de CO₂ (O=C=O), agrandie : à l'échelle elle mesurerait moins d'un millième de pixel */
+.rond.co2 {   /* version fixe (sans script) : O=C=O aux couleurs conventionnelles */
+  width: 42px; height: 16px; border-radius: 0;
+  background:
+    radial-gradient(circle at 50% 50%, #3a3d42 7.2px, transparent 7.7px),
+    radial-gradient(circle at 8px 50%, #e0261d 8px, transparent 8.5px),
+    radial-gradient(circle at calc(100% - 8px) 50%, #e0261d 8px, transparent 8.5px);
+}
+.tailles figcaption { flex-basis: 100%; font-size: .78rem; color: var(--doux); }
+/* Barre d'échelle de la figure, sur sa propre ligne sous les ronds : 100 px = 50 µm, un cran tous les 10 µm */
+.tailles .echelle-figure { flex-basis: 100%; display: flex; align-items: center; justify-items: start; gap: 12px; text-align: left; }
+.echelle-figure .zone { height: auto; min-width: 0; display: block; }
+.echelle-figure b { order: -1; }
+.echelle-trait {
+  display: block; width: 100px; height: 10px;
+  border: solid var(--encre); border-width: 0 2px 2px;
+  background: repeating-linear-gradient(90deg, transparent 0 18px, var(--encre) 18px 20px) bottom / 100% 5px no-repeat;
+}

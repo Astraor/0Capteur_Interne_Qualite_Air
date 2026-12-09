@@ -378,6 +378,7 @@ window.I18N_DICT.ja = {
   "export.erreur": "エクスポートできません：{message}",
   /* ---------- Raccourci, calendrier d'export ---------- */
   "mesures.aller": "イントロをスキップ",
+  "a11y.eviter": "測定値へ移動",
   "export.p_30d": "直近30日間",
   "export.p_tout": "全履歴",
   "export.recherche": "最初の測定値を探しています…",

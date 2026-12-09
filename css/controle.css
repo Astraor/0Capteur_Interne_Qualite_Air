@@ -1,0 +1,327 @@
+/* css/controle.css : Barre de contrôle collée en haut, sommaire et story scrolling (chapitres).
+   Extrait de index.html (ordre de chargement = ordre de la cascade : voir les <link> de index.html). */
+/* ---------- Barre de contrôle (reste collée en haut) ---------- */
+.barre { position: sticky; top: 0; z-index: 30; background: var(--fond); border-bottom: 2px solid var(--encre); }
+.barre-int { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px; padding-top: 10px; padding-bottom: 10px; }
+.periodes { position: relative; display: inline-flex; border: 2px solid var(--encre); border-radius: 3px; }
+.curseur { position: absolute; z-index: 0; top: 0; bottom: 0; left: 0; width: 0; background: var(--encre); }
+.curseur.pret { transition: transform .5s var(--courbe), width .5s var(--courbe); }
+.periode {
+  position: relative; z-index: 1;
+  min-height: 40px; padding: 8px 18px;
+  border: 0; background: transparent; color: var(--encre);
+  font: 600 .85rem/1 var(--sans); font-stretch: 112%;
+  cursor: pointer; transition: color .35s;
+}
+.periode.actif { color: var(--fond); }
+@media (hover: hover) { .periode:not(.actif):hover { background: rgba(14, 27, 36, .08); } }
+.periode[aria-expanded="true"]:not(.actif) { background: rgba(14, 27, 36, .12); }
+
+/* Durée personnalisée : panneau sous la barre */
+.perso { border-top: 1px solid var(--filet); }
+.perso-int { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding-top: 10px; padding-bottom: 12px; }
+.perso label { font-size: .85rem; font-weight: 600; }
+.perso input, .perso select {
+  min-height: 40px; padding: 6px 10px;
+  border: 2px solid var(--encre); border-radius: 3px;
+  background: var(--fond); color: var(--encre);
+  font: 600 1rem/1.2 var(--mono);   /* 16 px : évite le zoom automatique de l'iPhone dans les champs */
+}
+.perso input { width: 5.5em; }
+.perso select { font-family: var(--sans); font-size: .9rem; }
+.perso input:focus-visible, .perso select:focus-visible { outline: 3px solid var(--cobalt); outline-offset: 2px; }
+.perso-ok {
+  min-height: 40px; padding: 8px 18px;
+  border: 2px solid var(--encre); border-radius: 3px;
+  background: var(--encre); color: var(--fond);
+  font: 600 .85rem/1 var(--sans); font-stretch: 112%; cursor: pointer;
+}
+.perso-aide { flex-basis: 100%; margin: 0; font: 500 .75rem/1.4 var(--mono); color: var(--doux); }
+.perso-aide.erreur { color: #9c1f17; font-weight: 600; }
+@media (pointer: coarse) { .perso input, .perso select, .perso-ok { min-height: 44px; } }
+
+/* Export CSV : bouton dans la barre, panneau dessous (mêmes styles que la durée personnalisée) */
+.bouton-export {
+  min-height: 40px; padding: 8px 14px;
+  border: 2px solid var(--encre); border-radius: 3px;
+  background: transparent; color: var(--encre);
+  font: 600 .85rem/1 var(--sans); font-stretch: 112%; cursor: pointer;
+}
+.bouton-export[aria-expanded="true"] { background: var(--encre); color: var(--fond); }
+@media (hover: hover) { .bouton-export[aria-expanded="false"]:hover { background: rgba(14, 27, 36, .08); } }
+.bouton-export:focus-visible { outline: 3px solid var(--cobalt); outline-offset: 2px; }
+.export button[type="submit"][disabled] { opacity: .55; cursor: wait; }
+@media (pointer: coarse) { .bouton-export { min-height: 44px; } }
+/* Le panneau d'export peut être long (calendrier) : dans la barre collante, il défile sur lui-même */
+/* La barre reste collée, mais se range quand on descend (place pour les courbes et la lecture) et revient dès qu'on
+   remonte, comme la barre d'adresse du navigateur (voir initBarreMobile). Téléphone comme ordinateur. */
+.barre { transition: transform .3s var(--courbe); }
+.barre.barre-rangee { transform: translateY(calc(-100% + 2px)); }   /* il reste un filet de 2 px, sous la barre de progression, d'où pend la languette */
+/* Languette accrochée sous le bandeau (visible quand il est collé en haut) : flèche vers le haut = replier, vers le bas =
+   déplier. Elle se range avec lui mais reste visible sous la barre de progression, donc plus besoin de remonter la page. */
+.barre-pliage { position: absolute; z-index: 2; top: calc(100% + 2px); right: clamp(12px, 3vw, 32px); display: none; width: 56px; height: 28px; padding: 0; cursor: pointer;
+  border: 2px solid var(--encre); border-top: 0; border-radius: 0 0 9px 9px; background: var(--fond); color: var(--encre); }
+.barre.barre-collee .barre-pliage { display: block; }
+.barre-pliage::before { content: ""; position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; border-left: 2.5px solid currentColor; border-top: 2.5px solid currentColor;
+  transform: translate(-50%, -25%) rotate(45deg); transition: transform .25s var(--courbe); }
+.barre.barre-rangee .barre-pliage::before { transform: translate(-50%, -75%) rotate(225deg); }
+.barre-pliage::after { content: ""; position: absolute; inset: -6px -10px -10px; }   /* zone de toucher plus large */
+.barre-pliage:hover { background: var(--encre); color: var(--fond); }
+.barre-pliage:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+html.mouvement-reduit .barre-pliage::before { transition: none; }
+@media print { .barre-pliage { display: none !important; } }
+html.mouvement-reduit .barre { transition: none; }
+.barre > .export { max-height: calc(100vh - 120px); max-height: calc(100svh - 120px); overflow-y: auto; overscroll-behavior: contain; }
+
+.outils-graphe { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 16px; margin: 0 0 12px; }
+.outils-graphe .puces { flex: 1 1 auto; margin: 0; }
+/* Station de référence et calibrage : interrupteurs + une ligne d'état chacun (vide = cachée) */
+.comparer { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; }
+.comparer .option { font-size: .85rem; gap: 10px; }
+.comparer .option[hidden] { display: none; }
+.ref-etat { flex: 1 1 100%; margin: 0; font: 500 .74rem/1.5 var(--mono); color: var(--doux); }
+.notes-graphe { display: grid; gap: 8px; margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--filet); }
+.notes-graphe:not(:has(.ref-etat:not(:empty):not([hidden]))) { display: none; }
+.ref-etat:empty { display: none; }
+.evol-correction { margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--filet); display: grid; gap: 8px; }
+.evol-correction[hidden] { display: none; }
+.evol-tete { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.evol-titre { margin: 0; font: 600 .8rem/1.4 var(--mono); letter-spacing: .04em; text-transform: uppercase; color: var(--encre); }
+.evol-choix { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.evol-choix button { font: 500 .74rem/1.4 var(--mono); color: var(--doux); background: none; border: 1px solid var(--filet); border-radius: 999px; padding: 2px 10px; cursor: pointer; }
+.evol-choix button[aria-pressed="true"] { color: var(--encre); border-color: var(--encre); font-weight: 600; }
+.evol-aide, .evol-note, .evol-lecture { margin: 0; font: 500 .74rem/1.5 var(--mono); color: var(--doux); }
+.evol-lecture { color: var(--encre); min-height: 1.5em; }
+.evol-svg { width: 100%; height: auto; display: block; touch-action: pan-y; overflow: visible; }
+.evol-svg text { font: 500 11px var(--mono); fill: var(--doux); }
+.evol-svg .evol-grille { stroke: var(--filet); stroke-width: 1; }
+.evol-svg .evol-zero { stroke: var(--doux); stroke-width: 1; stroke-dasharray: 2 3; }
+.evol-svg .evol-curseur { stroke: var(--encre); stroke-width: 1; opacity: .5; }
+.ref-etat .ref-r2 { font: inherit; color: inherit; background: none; border: 1px solid currentColor; border-radius: 999px; padding: 0 .6em; cursor: pointer; }
+.ref-etat .trait { display: inline-block; width: 18px; margin-right: 6px; vertical-align: middle; border-top: 2px dashed currentColor; }
+.ref-etat a { color: inherit; }
+.ref-etat.erreur { color: var(--encre); }
+.lg-val i.ref { background: transparent !important; border: 2px dashed var(--c); }
+.lg-val i.exp { background: var(--fond) !important; border: 2.5px solid var(--c); border-radius: 50%; }   /* modèle expérimental : rond creux */
+.exp-apprentissage { display: block; margin-top: 2px; }
+
+/* Calendrier « Dates précises » : blanc = des mesures existent ce jour-là, noir = aucune mesure (jour non sélectionnable) */
+.cal {
+  flex-basis: 100%; width: 100%; max-width: 400px;
+  padding: 14px; border: 2px solid var(--encre); border-radius: 6px; background: var(--fond-2);
+}
+.cal-tete { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.cal-mois { margin: 0; font: 800 1.05rem/1.2 var(--titre); font-stretch: 100%; text-transform: capitalize; text-align: center; }
+.cal-nav {
+  flex: none; width: 40px; height: 40px; display: grid; place-items: center; padding: 0;
+  border: 2px solid var(--encre); border-radius: 50%; background: var(--fond); color: var(--encre);
+  font: 700 1.35rem/1 var(--sans); cursor: pointer; transition: background .2s, color .2s;
+}
+.cal-nav span { margin-top: -2px; }
+.cal-nav:disabled { opacity: .3; cursor: default; }
+@media (hover: hover) { .cal-nav:not(:disabled):hover { background: var(--encre); color: var(--fond); } }
+.cal-nav:focus-visible { outline: 3px solid var(--cobalt); outline-offset: 2px; }
+.cal-semaine, .cal-grille { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.cal-semaine { margin-bottom: 4px; }
+.cal-semaine span { padding: 4px 0; text-align: center; font: 600 .66rem/1 var(--mono); letter-spacing: .04em; text-transform: uppercase; color: var(--doux); }
+.cal-jour {
+  position: relative; aspect-ratio: 1; min-height: 34px; padding: 0;
+  border: 1px solid var(--filet); border-radius: 4px; background: #fff; color: var(--encre);
+  font: 600 .9rem/1 var(--mono); cursor: pointer;
+  transition: background .15s, color .15s, box-shadow .15s, transform .15s var(--courbe);
+}
+.cal-jour.vide { background: var(--encre); border-color: var(--encre); color: #6b7a83; cursor: not-allowed; }
+.cal-jour.attente { background: #cfd5d0; border-color: #cfd5d0; color: transparent; cursor: progress; animation: cal-attente 1.1s ease-in-out infinite alternate; }
+@keyframes cal-attente { to { background: #e9ece8; border-color: #e9ece8; } }
+.cal-jour.dans:not(.vide) { background: #dce4f7; border-color: #9fb2e4; }
+.cal-jour.vide.dans { box-shadow: inset 0 -4px 0 var(--cobalt); }
+.cal-grille .cal-jour.debut, .cal-grille .cal-jour.fin { background: var(--cobalt); border-color: var(--cobalt); color: #fff; box-shadow: none; }
+.cal-jour.auj::after { content: ""; position: absolute; left: 50%; bottom: 4px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: currentColor; }
+.cal-jour:focus-visible { outline: 3px solid var(--cobalt); outline-offset: 2px; z-index: 1; }
+@media (hover: hover) {
+  .cal-jour:not(.vide):not(.attente):hover { transform: translateY(-1px); box-shadow: 0 3px 10px rgba(14, 27, 36, .2); z-index: 1; }
+}
+.cal-legende { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 12px 0 0; font: 500 .74rem/1.3 var(--mono); color: var(--doux); }
+.cal-legende > span { display: inline-flex; align-items: center; gap: 7px; }
+.cal-pastille { width: 14px; height: 14px; border-radius: 3px; border: 1px solid var(--filet); }
+.cal-pastille.dispo { background: #fff; }
+.cal-pastille.vide { background: var(--encre); border-color: var(--encre); }
+.cal-choix { margin: 10px 0 0; font: 600 .82rem/1.4 var(--sans); }
+.cal-choix.erreur { color: #9c1f17; }
+.cal-heures { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 10px; }
+.cal-heures label { font-size: .8rem; }
+.cal-heures input { width: auto; min-height: 36px; font-size: .95rem; }
+html.mouvement-reduit .cal-jour { transition: none; }
+html.mouvement-reduit .cal-jour.attente { animation: none; }
+
+/* « Sauter l'introduction » (après l'écran d'entrée) : petit bouton en haut à droite, comme sur une vidéo */
+.aller-mesures {
+  position: fixed; z-index: 75; top: calc(12px + env(safe-area-inset-top, 0px)); right: var(--gouttiere);
+  display: inline-flex; align-items: center; min-height: 36px; padding: 8px 16px;
+  border: 1px solid rgba(242, 244, 240, .45); border-radius: 999px; background: rgba(0, 0, 0, .55); color: #f2f4f0;
+  font: 600 .8rem/1 var(--sans); font-stretch: 108%; white-space: nowrap; cursor: pointer;
+  animation: aller-apparait .45s var(--courbe) both;
+}
+/* manifeste (fond clair) : mêmes couleurs que le texte de la page */
+html:not(.scene-libre) .aller-mesures { border-color: rgba(14, 27, 36, .35); background: rgba(242, 244, 240, .8); color: var(--encre); }
+@media (pointer: coarse) { .aller-mesures { min-height: 40px; } }
+@keyframes aller-apparait { from { opacity: 0; } }
+@media (hover: hover) { .aller-mesures:hover { background: #f2f4f0; color: #000; } }
+.aller-mesures:focus-visible { outline: 3px solid var(--cobalt); outline-offset: 3px; }
+/* téléphone : la carte « Introduction » du bas s'efface pendant l'introduction (elle couvrait le texte du manifeste) */
+@media (max-width: 899px) { html.scene-intro .sommaire-story { opacity: 0; pointer-events: none; } }
+html.jeu-actif .aller-mesures, html.gate-ouvert .aller-mesures { display: none !important; }
+html.mouvement-reduit .aller-mesures { animation: none; }
+@media print { .aller-mesures { display: none !important; } }
+
+/* Pas de la moyenne (fréquence d'échantillonnage des graphes) */
+.pas { display: inline-flex; align-items: center; gap: 8px; font-size: .9rem; font-weight: 600; }
+.pas select {
+  min-height: 40px; padding: 6px 10px;
+  border: 2px solid var(--encre); border-radius: 3px;
+  background: var(--fond); color: var(--encre); cursor: pointer;
+  font: 600 1rem/1.2 var(--mono);   /* 16 px : pas de zoom automatique sur iPhone */
+}
+.pas select:focus-visible { outline: 3px solid var(--cobalt); outline-offset: 2px; }
+@media (pointer: coarse) { .pas select { min-height: 44px; } }
+
+.option { display: inline-flex; align-items: center; gap: 12px; font-size: .9rem; font-weight: 500; cursor: pointer; -webkit-user-select: none; user-select: none; }
+.option-court, .court { display: none; }
+.option input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.interrupteur { position: relative; flex: none; width: 44px; height: 24px; border: 2px solid var(--encre); border-radius: 3px; transition: background .3s; }
+.interrupteur::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
+  background: var(--encre); border-radius: 1px;
+  transition: transform .35s var(--courbe), background .3s;
+}
+.option input:checked + .interrupteur { background: var(--encre); }
+.option input:checked + .interrupteur::after { transform: translateX(20px); background: var(--fond); }
+.option input:focus-visible + .interrupteur { outline: 3px solid var(--cobalt); outline-offset: 3px; }
+
+.etat { margin: 14px 0 0; font: 500 .8rem/1.4 var(--mono); color: var(--doux); }
+/* dans la barre des plages de mesures : une ligne discrète sous les boutons */
+.barre .etat { flex: 1 1 100%; margin: -2px 0 0; font-size: .72rem; line-height: 1.35; }
+.barre .etat.erreur { margin: 0; padding: 8px 12px; font-size: .85rem; }
+.barre .etat:empty { display: none; }
+.etat.erreur {
+  padding: 12px 16px; border-left: 4px solid #9c1f17; background: #f6d3cf; color: #7a1812;
+  font-family: var(--sans); font-size: .92rem;
+}
+
+/* ---------- Story scrolling : lecture en chapitres ---------- */
+/* La barre de progression, les numéros et les traits de chapitre prennent la couleur du verdict. */
+.progression-lecture { position: fixed; z-index: 80; inset: 0 0 auto; height: 4px; background: rgba(14,27,36,.12); pointer-events: none; }
+.progression-lecture span { display: block; width: 100%; height: 100%; background: var(--accent); transform: scaleX(0); transform-origin: 0 50%; will-change: transform; }
+.barre { top: 4px; box-shadow: 0 -4px 0 var(--fond); }   /* la barre collante se range sous la barre de progression */
+
+/* Sommaire : rail vertical sur ordinateur, barre de progression en bas sur téléphone et tablette */
+.sommaire-story {
+  position: fixed; z-index: 60; left: 12px; top: 50%; transform: translateY(-50%);
+  padding: 8px 6px; border: 1px solid var(--filet); border-radius: 28px;
+  background: var(--fond);   /* opaque : un flou d'arrière-plan sur un élément fixe oblige à tout recalculer à chaque image de défilement */
+}
+.sommaire-story ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.sommaire-etat { display: none; margin: 0; }
+.point-story {
+  position: relative; display: grid; place-items: center;
+  width: 34px; height: 34px; border-radius: 50%;
+  color: var(--encre); text-decoration: none;
+  transition: background .25s, color .25s, transform .3s var(--courbe);
+}
+.p-num { font-family: var(--mono); font-size: .74rem; font-weight: 600; line-height: 1; letter-spacing: 0; }
+.p-titre {
+  position: absolute; left: calc(100% + 14px); top: 50%;
+  padding: 6px 11px; border-radius: 2px;
+  background: var(--encre); color: var(--fond);
+  font-size: .8rem; font-weight: 600; line-height: 1.2; white-space: nowrap;
+  opacity: 0; transform: translate(-6px, -50%); pointer-events: none;
+  transition: opacity .2s, transform .3s var(--courbe);
+}
+.point-story.actif { background: var(--encre); color: var(--fond); transform: scale(1.1); }
+.point-story:focus-visible { outline: 3px solid var(--cobalt); outline-offset: 2px; }
+.point-story:focus-visible .p-titre { opacity: 1; transform: translate(0, -50%); }
+@media (hover: hover) {
+  .point-story:hover .p-titre { opacity: 1; transform: translate(0, -50%); }
+  .point-story:not(.actif):hover { background: rgba(14,27,36,.1); }
+}
+
+/* En-tête de chapitre : gros numéro + total + accroche */
+.numero-chapitre { margin: 0 0 14px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.numero-chapitre .n {
+  font-family: var(--titre); font-weight: 900; font-stretch: 62%;
+  font-size: clamp(3rem, 7vw, 4.6rem); line-height: .85; letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums; color: var(--accent);
+}
+.numero-chapitre .total { font-family: var(--mono); font-size: .8rem; font-weight: 500; color: var(--doux); }
+.numero-chapitre .accroche { flex-basis: 100%; margin-top: 6px; font-size: 1rem; font-weight: 600; font-stretch: 108%; line-height: 1.25; }
+
+.chapitre { min-height: 68svh; align-content: center; scroll-margin-top: 84px; }
+.chapitre .bloc-corps { align-self: center; width: 100%; }
+.chapitre .zone-graphe { height: clamp(260px, 42vh, 430px); }
+.bloc.large.chapitre { min-height: auto; padding-top: clamp(44px, 8vw, 100px); }
+
+/* Ordinateur : chapitre du graphe (03). La mise en page est la même de bout en bout (titre au-dessus, graphe dessous) : rien
+   ne change de hauteur, donc la page ne saute pas. En arrivant sur le chapitre, le GRAPHE s'élargit
+   jusqu'aux bords de la fenêtre, par une simple transition des marges ; il se resserre quand on s'en éloigne.
+   --elar-g / --elar-d (posées par le script) : distance de la section aux bords de la fenêtre.
+   Sur téléphone et tablette, le graphe a déjà presque toute la largeur : rien ne change. */
+@media (min-width: 1000px) and (hover: hover) and (pointer: fine) {
+  #chapitre-air { grid-template-columns: 1fr; }
+  #chapitre-air .bloc-tete { position: static; display: grid; grid-template-columns: minmax(220px, 300px) 1fr; column-gap: clamp(24px, 4vw, 56px); align-items: start; }
+  #chapitre-air .bloc-tete .numero-chapitre { grid-row: 1 / span 2; }
+  #chapitre-air .bloc-tete h2, #chapitre-air .bloc-tete .note { grid-column: 2; }
+  #chapitre-air .bloc-tete .note { max-width: 70ch; }
+  #chapitre-air .zone-graphe { height: clamp(300px, 46vh, 560px); }
+  /* --p (0 à 1) suit le défilement : le script la met à jour à chaque image, la largeur grandit avec la page qu'on fait défiler */
+  /* Seul le graphe s'élargit : les textes (interrupteurs, lignes sous le graphe, zoom) gardent leur largeur et ne se
+     réécrivent plus à chaque image du défilement. */
+  #chapitre-air .zone-graphe { margin-left: calc(var(--p, 0) * (96px - var(--elar-g, 96px))); margin-right: calc(var(--p, 0) * (var(--gouttiere) - var(--elar-d, 0px))); }
+  /* Pendant que la largeur change, le graphe n'est pas redessiné à chaque image : son dessin est étiré (GPU), puis redessiné net d'un coup à l'arrêt */
+  #chapitre-air #graphe-air { transform-origin: 0 0; }
+  #chapitre-air.largeur-gele #graphe-air { will-change: transform; }
+  #chapitre-air .zone-graphe { contain: layout style; }   /* la largeur qui change ne fait pas recalculer le reste de la page */
+}
+
+@media (min-width: 900px) {
+  main.conteneur { padding-left: 76px; }   /* laisse la place au rail */
+  .chapitre:not(.large) { min-height: min(78svh, 850px); }
+  /* le titre du chapitre reste visible pendant qu'on lit son contenu */
+  .chapitre:not(.large) .bloc-tete { position: sticky; top: 96px; align-self: start; }
+  /* seul le chapitre en cours est « allumé » */
+  .js .chapitre .bloc-tete h2, .js .chapitre .numero-chapitre .n { transition: color .5s ease; }
+  .js .chapitre:not(.en-cours) .bloc-tete h2, .js .chapitre:not(.en-cours) .numero-chapitre .n { color: var(--doux); }
+}
+/* 04 : seul le bloc du numéro suit la lecture, comme celui de 02 : on voit toujours « 04 » et sa barre de progression.
+   Les intitulés des lignes occupent déjà la colonne de gauche : une fois collé en haut (classe badge-colle, posée par le
+   script), le bloc glisse dans la marge, à gauche du texte, pour ne jamais passer sur un intitulé. Le script pose
+   gutter-ok seulement si la marge est assez large (--gout = place disponible) ; sinon le bloc défile avec le chapitre. */
+@media (min-width: 900px) {
+  #aller-plus-loin { display: flex; flex-direction: column; gap: 20px; }
+  #aller-plus-loin > .numero-chapitre { align-self: flex-start; }   /* largeur du contenu (mesurée par le script) */
+  #aller-plus-loin.gutter-ok > .numero-chapitre { position: sticky; top: 96px; z-index: 30; transition: margin-left .35s ease, opacity .9s var(--courbe), transform .9s var(--courbe); }
+  #aller-plus-loin.badge-colle > .numero-chapitre { pointer-events: none; margin-left: calc(-1 * var(--gout, 0px)); }
+}
+@media (max-width: 899px) {
+  .sommaire-story {
+    left: 10px; right: 10px; top: auto; bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    transform: none; max-width: 520px; margin: 0 auto; padding: 8px 12px 4px; border-radius: 14px;
+  }
+  .sommaire-etat {
+    display: block; margin: 0 0 2px;
+    font-family: var(--mono); font-size: .72rem; font-weight: 600; line-height: 1.3;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .sommaire-story ol { display: flex; gap: 5px; }
+  .sommaire-story li { flex: 1; min-width: 0; }
+  .point-story { display: block; width: 100%; height: 26px; border-radius: 0; background: none; color: inherit; transform: none; }
+  .point-story::before { content: ""; position: absolute; left: 0; right: 0; top: 11px; height: 4px; border-radius: 2px; background: var(--filet); transition: background .3s, top .3s, height .3s; }
+  .point-story.passe::before { background: var(--encre); }
+  .point-story.actif { background: none; color: inherit; transform: none; }
+  .point-story.actif::before { background: var(--encre); top: 9px; height: 8px; }
+  .p-titre { display: none; }
+  .p-num { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  body { padding-bottom: calc(86px + env(safe-area-inset-bottom, 0px)); }
+  /* la barre de chapitres est fixée en bas de l'écran : le bandeau lui laisse sa place */
+  .hero { padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+  .chapitre { min-height: auto; padding-top: 42px; padding-bottom: 48px; scroll-margin-top: 76px; }
+}

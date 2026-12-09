@@ -1,0 +1,68 @@
+/* css/footer.css : Pied de page.
+   Extrait de index.html (ordre de chargement = ordre de la cascade : voir les <link> de index.html). */
+/* ---------- Pied de page ---------- */
+.pied { margin-top: clamp(30px, 5vw, 64px); padding: clamp(36px, 5vw, 60px) 0 26px; background: var(--encre); color: var(--fond); }
+.pied :focus-visible { outline-color: #fff; }
+.pied p { margin: 0; }
+.pied a { color: inherit; text-decoration-color: rgba(242, 244, 240, .4); text-underline-offset: 3px; }
+@media (hover: hover) { .pied a:hover { text-decoration-color: currentColor; } }
+.pied-tete { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 18px 40px; padding-bottom: 26px; border-bottom: 1px solid rgba(242, 244, 240, .16); }
+.pied-devise { margin-top: 10px !important; max-width: 40ch; font-size: 1rem; color: rgba(242, 244, 240, .78); }
+/* état du capteur, recopié de la pastille du bandeau (même forme selon l'état) */
+.pied-statut { display: inline-flex; align-items: center; gap: 10px; padding: 8px 14px; border: 1px solid rgba(242, 244, 240, .3); border-radius: 999px; font: 600 .74rem/1.3 var(--mono); color: rgba(242, 244, 240, .9); }
+.pied-statut .point { position: relative; width: 9px; height: 9px; flex: none; border-radius: 50%; background: #50f0e6; }
+.pied-statut.alerte .point { border-radius: 0; background: #f0e641; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.pied-statut.erreur .point { border-radius: 1px; background: #ff5050; }
+.pied-statut .point .onde { color: #50f0e6; }
+html.mouvement-reduit .pied-statut .point .onde .anneau { display: none; }
+.pied-colonnes { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 30px 40px; padding: 30px 0 32px; }
+.pied-col h2, .pied-chemin h2 { margin: 0 0 12px; font: 600 .7rem/1.4 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: rgba(242, 244, 240, .58); }
+.pied-col, .pied-col p, .pied-col li, .pied-col dd { font-size: .88rem; line-height: 1.5; color: rgba(242, 244, 240, .84); }
+.pied-col b { color: var(--fond); font-weight: 700; }
+@media (min-width: 1000px) { .pied-colonnes { grid-template-columns: 1fr 1.45fr 1fr; } }
+/* Le trajet d'une mesure : 5 étapes numérotées, reliées par un filet. Une par ligne sur téléphone (filet vertical),
+   côte à côte sur grand écran (filet horizontal). En dessous, ce qui tourne à côté (veille, console). */
+.pied-chemin { padding: 30px 0 26px; border-bottom: 1px solid rgba(242, 244, 240, .16); }
+.chemin-tete { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 24px; margin-bottom: 20px; }
+.pied .pied-chemin h2 { margin: 0; }
+.pied .chemin-intro { font-size: .86rem; color: rgba(242, 244, 240, .66); }
+.chemin-etapes { list-style: none; margin: 0; padding: 0; counter-reset: etape; display: grid; }
+.chemin-etapes li { position: relative; padding: 0 0 20px 36px; counter-increment: etape; font-size: .86rem; line-height: 1.5; color: rgba(242, 244, 240, .8); }
+.chemin-etapes li::before {
+  content: counter(etape); position: absolute; z-index: 1; left: 0; top: 0; width: 23px; height: 23px; display: grid; place-items: center;
+  border: 1.5px solid rgba(242, 244, 240, .55); border-radius: 50%; background: var(--encre); font: 600 .68rem/1 var(--mono); color: var(--fond);
+}
+.chemin-etapes li:not(:last-child)::after { content: ""; position: absolute; left: 11px; top: 25px; bottom: 3px; width: 1.5px; background: rgba(242, 244, 240, .25); }
+.chemin-etapes .lieu { display: block; margin-bottom: 1px; font: 600 .63rem/1.5 var(--mono); letter-spacing: .07em; text-transform: uppercase; color: rgba(242, 244, 240, .5); }
+.chemin-etapes b { display: block; margin-bottom: 3px; font-size: 1rem; font-weight: 700; color: var(--fond); }
+.chemin-etapes .hote { font-family: var(--mono); font-size: .84em; color: var(--fond); }
+.chemin-cote { list-style: none; margin: 2px 0 0; padding: 16px 0 0; display: grid; gap: 10px 36px; border-top: 1px dashed rgba(242, 244, 240, .2); }
+.chemin-cote li { font-size: .84rem; line-height: 1.5; color: rgba(242, 244, 240, .74); }
+.chemin-cote b { color: var(--fond); }
+@media (min-width: 900px) {
+  .chemin-etapes { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0 24px; }
+  .chemin-etapes li { padding: 38px 0 22px; }
+  .chemin-etapes li:not(:last-child)::after { left: 31px; right: -16px; top: 11px; bottom: auto; width: auto; height: 1.5px; }
+  .chemin-cote { grid-template-columns: 1fr 1fr; }
+  .chemin-cote li:last-child:nth-child(odd) { grid-column: 1 / -1; }   /* nombre impair d'éléments : le dernier prend toute la largeur */
+}
+.pied .insecable { white-space: nowrap; }
+.pied-donnees { margin: 0; display: grid; gap: 2px; }
+.pied-donnees dt { margin-top: 8px; font: 600 .68rem/1.4 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: rgba(242, 244, 240, .55); }
+.pied-donnees dt:first-child { margin-top: 0; }
+.pied-donnees dd { margin: 0; }
+.pied-liens { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 6px; }
+.pied-avert, .pied-outils, .pied-version { font-size: .78rem !important; color: rgba(242, 244, 240, .6) !important; }
+.pied-col > p + .pied-liens { margin-top: 10px; }
+.pied-equipe { margin-top: 8px !important; }
+.pied sup { line-height: 0; }
+.pied-bas { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 22px; padding-top: 22px; border-top: 1px solid rgba(242, 244, 240, .16); }
+.pied-annee { margin-left: auto !important; font: 500 .72rem/1 var(--mono); color: rgba(242, 244, 240, .55); }
+.pied .pied-marque {   /* .pied : passe devant la règle générale « .pied p » (taille et marge) */
+  margin: 0; font-family: "Cinzel Decorative", "Cinzel", Georgia, serif; font-weight: 700;
+  font-size: clamp(1.9rem, 5vw, 3.2rem); line-height: 1; color: #efe9dc; text-transform: uppercase;
+  display: flex; align-items: center; gap: .32em;
+}
+.pied-logo { flex: none; display: block; width: 1.25em; height: 1.25em; border-radius: 14%; box-shadow: 0 0 0 1px rgba(242, 244, 240, .14); }
+.haut { font-size: .85rem; font-weight: 700; font-stretch: 115%; text-decoration: none; border-bottom: 2px solid currentColor; padding-bottom: 3px; }
+@media (max-width: 560px) { .pied-annee { margin-left: 0 !important; flex-basis: 100%; order: 3; } }

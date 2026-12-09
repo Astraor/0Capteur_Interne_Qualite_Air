@@ -70,11 +70,11 @@ async function lireJson(url, essais = 3) {
   throw derniere;
 }
 
-// Où lire les mesures du capteur : AirCarto (avec la clé du groupe) ou le relais du site (adresse lue dans index.html).
+// Où lire les mesures du capteur : AirCarto (avec la clé du groupe) ou le relais du site (adresse lue dans js/config.js).
 function sourceCapteur() {
   if (process.env.AIRCARTO_CLE) return { url: API_AIRCARTO, cle: process.env.AIRCARTO_CLE.trim() };
-  const m = /const\s+URL_API\s*=\s*"(https:\/\/[^"]+)"/.exec(readFileSync("index.html", "utf8"));
-  if (!m) throw new Error("adresse du relais introuvable dans index.html");
+  const m = /const\s+URL_API\s*=\s*"(https:\/\/[^"]+)"/.exec(readFileSync("js/config.js", "utf8"));
+  if (!m) throw new Error("adresse du relais introuvable dans js/config.js");
   return { url: m[1], cle: "" };
 }
 

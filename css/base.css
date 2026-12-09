@@ -1,0 +1,66 @@
+/* css/base.css : Base : propriétés animées, variables (couleurs, espacements), éléments de base.
+   Extrait de index.html (ordre de chargement = ordre de la cascade : voir les <link> de index.html). */
+/* La couleur du bandeau est animée par le navigateur quand le niveau change */
+@property --ciel { syntax: "<color>"; inherits: true; initial-value: #0e1b24; }
+@property --ciel-texte { syntax: "<color>"; inherits: true; initial-value: #f2f4f0; }
+
+:root {
+  --accent: #b74716;   /* prend la couleur du verdict (voir majBandeau) */
+  --encre: #0e1b24;
+  --fond: #f2f4f0;
+  --fond-2: #e4e8e2;
+  --doux: #52616b;
+  --filet: #cad1cc;
+  --cobalt: #2347a8;
+  --sans: "Archivo", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --titre: "Archivo", "Arial Narrow", "Roboto Condensed", "Helvetica Neue", Arial, sans-serif;
+  --mono: "Chivo Mono", ui-monospace, "SF Mono", Consolas, monospace;
+  --gouttiere: clamp(18px, 4.2vw, 44px);
+  --courbe: cubic-bezier(.2, .75, .15, 1);
+  --ciel: #0e1b24;
+  --ciel-texte: #f2f4f0;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+/* Japonais : les polices du site n'ont pas de caractères japonais. Noto Sans JP (chargée par js/i18n.js) prend le relais,
+   et les titres, pensés pour un texte latin condensé, retrouvent un interligne et un espacement normaux. */
+html[lang="ja"] {
+  --sans: "Archivo", "Noto Sans JP", "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, system-ui, sans-serif;
+  --titre: "Archivo", "Noto Sans JP", "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, sans-serif;
+  --mono: "Chivo Mono", "Noto Sans JP", "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, ui-monospace, monospace;
+}
+html[lang="ja"] body { line-height: 1.75; line-break: strict; }
+html[lang="ja"] .mot, html[lang="ja"] .bloc-tete h2, html[lang="ja"] .bloc.large > h2, html[lang="ja"] .texte-ligne h3,
+html[lang="ja"] .manifeste-texte, html[lang="ja"] .ep-titre, html[lang="ja"] .prefixe { letter-spacing: 0; }
+html[lang="ja"] .mot, html[lang="ja"] .bloc.large > h2 { line-height: 1.12; }
+html[lang="ja"] .bloc-tete h2, html[lang="ja"] .texte-ligne h3, html[lang="ja"] .ep-titre { line-height: 1.2; }
+html[lang="ja"] .manifeste-texte { line-height: 1.3; max-width: 14em; }
+/* text-size-adjust : empêche le téléphone de gonfler le texte en mode paysage.
+   Le préfixe -webkit- reste nécessaire sur iPhone/iPad ; -moz- sur Firefox Android. */
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; -moz-text-size-adjust: 100%; text-size-adjust: 100%; }
+/* Barre de défilement de la page masquée (la navigation passe par les repères 00, 01…).
+   La page reste défilable à la molette, au clavier et au toucher. */
+html { scrollbar-width: none; }
+/* Immersion sur téléphone : ni rebond ni « tirer pour rafraîchir » en haut ou en bas de page, ni zoom au double toucher. */
+html, body { overscroll-behavior: none; }
+body { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+html::-webkit-scrollbar, body::-webkit-scrollbar { display: none; width: 0; height: 0; }
+body {
+  margin: 0;
+  font-family: var(--sans);
+  font-size: 1rem;
+  line-height: 1.6;
+  color: var(--encre);
+  background: var(--fond);
+}
+a { color: inherit; }
+a:focus-visible, button:focus-visible { outline: 3px solid var(--cobalt); outline-offset: 3px; }
+.conteneur { max-width: 1180px; margin: 0 auto; padding: 0 var(--gouttiere); }
+.sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+
+/* Lien d'évitement : caché tant qu'il n'a pas le focus clavier, puis visible en haut à gauche (premier Tab). */
+.lien-evitement { position: fixed; top: 8px; left: 8px; z-index: 10000; padding: 10px 16px; border-radius: 8px;
+  background: #fff; color: #0e1b24; font: 600 14px/1.2 var(--mono, monospace); text-decoration: none;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, .35); transform: translateY(-200%); }
+.lien-evitement:focus, .lien-evitement:focus-visible { transform: none; outline: 3px solid #1d6cd6; outline-offset: 2px; }

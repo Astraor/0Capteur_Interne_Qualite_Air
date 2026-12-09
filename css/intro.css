@@ -1,0 +1,152 @@
+/* css/intro.css : Introduction : ouverture « La Bonne M'air », points forts, introduction déjà vue.
+   Extrait de index.html (ordre de chargement = ordre de la cascade : voir les <link> de index.html). */
+/* ---------- Ouverture « La Bonne M'air » (première scène, épinglée pendant le défilement) ----------
+   Le nom apparaît en grand, puis l'affiche (Notre-Dame de la Garde sous les étoiles) se dévoile en fondu, puis la phrase
+   « Comme la Bonne Mère… ». Le script (initStoryScrolling) écrit opacité / échelle / flou selon l'avancement. */
+.ouverture { position: relative; background: #000; color: #f2f4f0; }
+.js .ouverture { height: 320vh; height: 320svh; }
+.ouv-scene { position: relative; height: 100vh; height: 100svh; overflow: hidden; }
+.js .ouv-scene { position: sticky; top: 0; }
+@supports (height: 100dvh) { .js .ouv-scene { height: 100dvh; } }
+.ouv-etoiles { position: absolute; top: -40px; left: 0; width: 100%; height: calc(100% + 80px); display: block; }
+/* Téléphone : la barre d'adresse qui se replie au premier défilement change la hauteur de la scène (100dvh) sans changer le
+   dessin du ciel, qui était alors étiré et décalait toutes les étoiles. Le ciel prend la plus grande hauteur possible
+   (100lvh, constante) et reste calé en haut : la scène n'en montre que ce qui lui tient, sans déformation. */
+@supports (height: 100lvh) { .ouv-etoiles { height: calc(100lvh + 80px); } }
+/* La basilique est détourée (img/basilique-*.webp, fond transparent, sans le ciel ni le titre de l'affiche) : elle se
+   pose directement sur le ciel étoilé de la page. Elle monte du bas de l'écran, où sa base se fond dans le noir (fondu
+   compris dans l'image), et occupe 92 % de la hauteur. Sur un écran en hauteur, elle déborde un peu de la largeur
+   (118 %) : seuls les bouts des remparts du bas sortent de l'écran, la tour et la statue restent entières.
+   Rapport 1525 / 1774. */
+.ouv-image { position: absolute; inset: 0; display: flex; align-items: flex-end; justify-content: center; }
+/* Écran en hauteur ou presque carré : la phrase est en haut (64 px + ~3 lignes) ; la statue reste en dessous. */
+.ouv-image img {
+  display: block; flex: none; max-width: none; max-height: none; height: auto;
+  width: min(118vw, 92vh * 1525 / 1774, (100vh - 64px - env(safe-area-inset-top, 0px) - 8rem) * 1525 / 1774);
+}
+@supports (height: 100svh) {
+  .ouv-image img { width: min(118vw, 92svh * 1525 / 1774, (100svh - 64px - env(safe-area-inset-top, 0px) - 8rem) * 1525 / 1774); }
+}
+/* Écran large : la phrase est à gauche, la basilique peut monter jusqu'à 92 % de la hauteur */
+@media (min-aspect-ratio: 4/3) {
+  .ouv-image img { width: min(118vw, 92vh * 1525 / 1774); }
+  @supports (height: 100svh) { .ouv-image img { width: min(118vw, 92svh * 1525 / 1774); } }
+}
+.js .ouv-image, .js .ouv-marque, .js .ouv-legende, .js .ouv-etoiles { will-change: transform, opacity; }
+.js .ouv-image { opacity: 0; }   /* sans script, l'affiche reste simplement visible */
+.ouv-marque {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: clamp(10px, 2vw, 22px); padding: 0 var(--gouttiere); text-align: center;
+}
+.ouv-sur { margin: 0; font: 600 clamp(.7rem, 1.4vw, .85rem)/1.3 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: rgba(242, 244, 240, .62); }
+.marque-nom {
+  margin: 0; font-family: "Cinzel Decorative", "Cinzel", "Trajan Pro", Georgia, serif; font-weight: 700;
+  /* taille bornée par la largeur utile : le nom (~9 em avec ses marges) tient toujours sur une ligne, sans déborder */
+  font-size: clamp(1.6rem, min(9.6vw, (100vw - 2 * var(--gouttiere)) / 9.2), 9rem); line-height: 1; letter-spacing: .01em; white-space: nowrap; text-transform: uppercase;   /* en capitales, comme sur l'affiche */
+  /* La jambe du R final (et le A initial) dépassent de la boîte de la lettre : avec background-clip: text, tout ce qui
+     sort de la boîte n'est pas peint (R coupé net). Les marges intérieures agrandissent la zone peinte. */
+  padding: .08em .42em .14em; margin: 0 -.42em;   /* marge négative : même place dans la mise en page, mais zone peinte assez large pour la jambe du R */
+  background: linear-gradient(180deg, #ffffff 0%, #f1ece2 48%, #cbc3b2 100%);   /* ivoire : la pierre claire de la basilique */
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 0 30px rgba(255, 236, 200, .16));
+}
+.ouv-sous { margin: 0; max-width: 30ch; font-size: clamp(1.05rem, 2.2vw, 1.5rem); font-weight: 500; font-stretch: 110%; line-height: 1.3; color: rgba(242, 244, 240, .86); }
+.ouv-legende {
+  position: absolute; left: 0; right: 0; top: max(clamp(18px, 6vh, 70px), calc(64px + env(safe-area-inset-top, 0px))); margin: 0 auto; padding: 0 var(--gouttiere);
+  max-width: 34ch; text-align: center; font-size: clamp(1.1rem, 2.6vw, 1.9rem); font-weight: 600; font-stretch: 105%; line-height: 1.25;
+  text-shadow: 0 2px 18px #000, 0 0 4px #000;
+}
+.ouv-legende em { font-style: normal; color: #e9c46a; }   /* doré : la statue de la Bonne Mère */
+/* Écran large : la basilique occupe le centre, la phrase passe à sa gauche, dans le ciel vide à gauche du dôme
+   (le bâtiment commence ~25 vh à gauche du centre à cette hauteur) : elle ne cache ni le dôme ni la statue. */
+@media (min-aspect-ratio: 4/3) {
+  .ouv-legende {
+    left: var(--gouttiere); right: auto; top: 50%; margin: 0; padding: 0; transform: translateY(-50%);
+    max-width: min(16ch, calc(50vw - 25vh - 2 * var(--gouttiere))); text-align: left; font-size: clamp(1.2rem, 2.2vw, 2.1rem);
+  }
+}
+.js .ouv-legende { opacity: 0; }
+.ouv-defiler {
+  position: absolute; left: 0; right: 0; bottom: calc(22px + env(safe-area-inset-bottom, 0px)); margin: 0;
+  text-align: center; font: 600 .75rem/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: rgba(242, 244, 240, .6);
+}
+.ouv-fleche { display: inline-block; margin-left: 6px; }
+/* pendant l'ouverture et les points forts (scènes noires plein écran), les barres de la page s'effacent */
+.sommaire-story, .progression-lecture, .bascule-plein { transition: opacity .4s ease; }
+html.scene-libre .sommaire-story, html.scene-libre .progression-lecture { opacity: 0; pointer-events: none; }
+/* Le bouton plein écran reste visible en bas à droite pendant l'introduction : style clair sur fond noir */
+html.scene-libre .bascule-plein { border-color: rgba(242, 244, 240, .6); background: rgba(8, 16, 22, .55); color: #f2f4f0; box-shadow: 0 2px 14px rgba(0, 0, 0, .45); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+@media (hover: hover) { html.scene-libre .bascule-plein:hover { background: #f2f4f0; color: var(--encre); } }
+html.scene-libre .bascule-plein:focus-visible { outline: 3px solid #f2f4f0; outline-offset: 3px; }
+/* téléphone : la carte « Introduction » du bas est effacée pendant l'introduction, le bouton descend dans le coin */
+@media (max-width: 899px) { html.scene-intro .bascule-plein { bottom: calc(16px + env(safe-area-inset-bottom, 0px)); } html.scene-intro .bascule-aide { bottom: calc(22px + env(safe-area-inset-bottom, 0px)); } }
+
+/* ---------- Points forts : cartes qui défilent à l'horizontale pendant qu'on fait défiler la page ---------- */
+.reel { position: relative; background: #000; color: #f2f4f0; }
+.reel-scene { display: flex; flex-direction: column; justify-content: center; gap: clamp(22px, 4vh, 44px); padding: 12vh 0; overflow: hidden; }
+.js .reel-scene { position: sticky; top: 0; height: 100vh; height: 100svh; padding: 0; }
+@supports (height: 100dvh) { .js .reel-scene { height: 100dvh; } }
+.reel-sur { margin: 0 0 8px; font: 600 .78rem/1.3 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: #8cc8f5; }
+/* Titre : une phrase par ligne (chaque phrase est un <span> insécable), taille calée sur la largeur de l'écran pour
+   que la plus longue (« Grandes attentions. ») tienne toujours sur une ligne. */
+.reel-tete h2 {
+  margin: 0; font-family: var(--titre); font-weight: 800; font-stretch: 72%;
+  font-size: clamp(1.75rem, 8.2vw, 4.6rem); line-height: 1; letter-spacing: -.01em;
+}
+.reel-tete h2 span { display: inline-block; white-space: nowrap; }
+.reel-tete h2 span + span { color: #8cc8f5; }
+@media (max-width: 899px) { .reel-tete h2 span { display: block; } }
+.reel-fenetre { overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.reel-fenetre::-webkit-scrollbar { display: none; }
+.js .reel-fenetre { overflow: visible; }
+.reel-piste {
+  list-style: none; margin: 0; display: flex; gap: clamp(14px, 2vw, 24px); width: max-content;
+  padding: 0 var(--gouttiere); padding-left: max(var(--gouttiere), calc((100vw - 1180px) / 2 + var(--gouttiere)));
+}
+.js .reel-piste { will-change: transform; }
+.atout {
+  position: relative; display: flex; flex-direction: column; justify-content: flex-end; gap: 10px;
+  width: min(78vw, 360px); min-height: clamp(300px, 52vh, 460px); padding: clamp(22px, 3vw, 32px);
+  container-type: inline-size;   /* le grand chiffre est dimensionné sur la largeur de la carte : jamais coupé */
+  border: 1px solid rgba(242, 244, 240, .1); border-radius: 26px; overflow: hidden;
+  background: radial-gradient(120% 80% at 100% 0%, rgba(90, 169, 230, .2), transparent 60%), linear-gradient(165deg, #141f28, #0a1015);
+}
+.atout-chiffre {
+  margin: 0 0 auto; display: flex; align-items: baseline; gap: 8px; white-space: nowrap; font-variant-numeric: tabular-nums;
+  font-family: var(--titre); font-weight: 900; font-stretch: 62%; font-size: var(--taille-chiffre, clamp(3.4rem, 22cqi, 6.6rem)); line-height: .9; letter-spacing: -.02em;
+  background: linear-gradient(180deg, #f2f4f0 10%, #8cc8f5 100%); -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.atout-chiffre small { font-family: var(--sans); font-size: 1.1rem; font-weight: 700; font-stretch: 110%; letter-spacing: 0; color: #8cc8f5; -webkit-text-fill-color: #8cc8f5; }
+.atout h3 {
+  margin: 0; padding-top: 14px; border-top: 1px solid rgba(140, 200, 245, .22);
+  font-size: clamp(1.12rem, 1.8vw, 1.35rem); font-weight: 700; font-stretch: 105%; line-height: 1.22; text-wrap: balance;
+}
+.atout p:last-child { margin: 0; font-size: .92rem; line-height: 1.5; color: rgba(242, 244, 240, .72); text-wrap: pretty; hyphens: none; }
+@media (max-width: 899px) { .atout { min-height: clamp(280px, 46vh, 420px); } }
+.reel-avance { display: none; }
+.js .reel-avance {
+  display: block; position: relative; height: 3px; margin: 0 var(--gouttiere); max-width: 1180px; border-radius: 2px;
+  background: rgba(242, 244, 240, .14); overflow: hidden;
+}
+@media (min-width: 1228px) { .js .reel-avance { margin: 0 auto; width: calc(1180px - 2 * var(--gouttiere)); } }
+.reel-avance span { position: absolute; inset: 0; background: #8cc8f5; transform: scaleX(0); transform-origin: 0 50%; }
+
+@media print {
+  .js .ouverture, .js .reel { height: auto !important; }
+  .js .ouv-scene, .js .reel-scene { position: relative; }
+  .js .reel-scene { height: auto; padding: 12vh 0; }
+  .js .reel-fenetre { overflow-x: auto; }
+  .js .reel-piste { transform: none !important; }
+  .js .reel-avance, .ouv-defiler { display: none; }
+}
+html.js.mouvement-reduit .ouverture, html.js.mouvement-reduit .reel { height: auto !important; }
+html.js.mouvement-reduit .ouv-scene, html.js.mouvement-reduit .reel-scene { position: relative; }
+html.js.mouvement-reduit .reel-scene { height: auto; padding: 12vh 0; }
+html.js.mouvement-reduit .reel-fenetre { overflow-x: auto; }
+html.js.mouvement-reduit .reel-piste { transform: none !important; }
+html.js.mouvement-reduit .reel-avance, html.mouvement-reduit .ouv-defiler { display: none; }
+
+/* ---------- Introduction masquée (déjà vue) : ouverture, bandeau, manifeste et points forts ---------- */
+/* L'accueil (01, verdict « L'air est… ») reste affiché : la page s'ouvre dessus. */
+html.intro-masquee #ouverture, html.intro-masquee #manifeste, html.intro-masquee #atouts,
+html.intro-masquee .aller-mesures { display: none !important; }

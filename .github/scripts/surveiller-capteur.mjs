@@ -15,7 +15,7 @@
 //
 // Variables d'environnement (fournies par le workflow) :
 //   AIRCARTO_CLE   clé du groupe (secret du dépôt, facultatif) : interroge AirCarto directement ;
-//                  vide -> passe par le relais Cloudflare du site (const URL_API = "..." dans index.html), sans clé
+//                  vide -> passe par le relais Cloudflare du site (const URL_API = "..." dans js/config.js), sans clé
 //   DEVICE_ID      adresse MAC d'une carte (facultatif, "" = toutes les cartes du groupe)
 //   SEUIL_MIN      minutes sans mesure avant l'alerte (défaut 10)
 //   SEUIL_CO2_MIN  minutes sans CO2 valable (alors que les autres mesures arrivent) avant l'alerte CO2 (défaut 60)
@@ -39,9 +39,9 @@ const TOKEN = process.env.GITHUB_TOKEN;
 function source() {
   if (process.env.AIRCARTO_CLE) return { url: URL_API, cle: process.env.AIRCARTO_CLE.trim() };
   try {
-    const m = /const\s+URL_API\s*=\s*"(https:\/\/[^"]+)"/.exec(readFileSync("index.html", "utf8"));
+    const m = /const\s+URL_API\s*=\s*"(https:\/\/[^"]+)"/.exec(readFileSync("js/config.js", "utf8"));
     if (m && !m[1].includes("A-REMPLACER")) return { url: m[1], cle: "" };
-  } catch (e) { /* pas d'index.html */ }
+  } catch (e) { /* pas de js/config.js */ }
   return null;
 }
 
@@ -165,7 +165,7 @@ function etatCO2(points, maintenant) {
 
 async function main() {
   const src = source();
-  if (!src) throw new Error("ni secret AIRCARTO_CLE, ni adresse du relais (const URL_API dans index.html)");
+  if (!src) throw new Error("ni secret AIRCARTO_CLE, ni adresse du relais (const URL_API dans js/config.js)");
 
   let points;
   try {

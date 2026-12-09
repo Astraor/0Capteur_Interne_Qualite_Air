@@ -1,0 +1,173 @@
+/* css/adaptatif.css : Petits écrans, mouvements liés au défilement, animations réduites, boutons Récap'air.
+   Extrait de index.html (ordre de chargement = ordre de la cascade : voir les <link> de index.html). */
+/* ---------- Petits écrans ---------- */
+@media (max-width: 640px) {
+  .rangee { grid-template-columns: 1fr; }
+  .chapitre .zone-graphe { height: 270px; }
+  .lecture > div { grid-template-columns: 1fr; gap: 2px; }
+}
+@media (max-width: 560px) {
+  /* la barre reste collée en haut : périodes sur la 1re ligne, pas et seuils sur la 2e */
+  .barre-int { gap: 8px 10px; padding-top: 8px; padding-bottom: 8px; }
+  .periodes { display: flex; flex: 1 1 calc(100% - 84px); min-width: 0; }
+  .periode { flex: 1 1 auto; padding: 8px 10px; }
+  .barre-int > .bouton-export { order: -1; flex: 0 0 74px; padding: 8px 6px; }
+  .barre-int > .periodes { order: -2; }
+  .long, .option-long { display: none; }
+  .option-court, .court { display: inline; }
+  .option { gap: 8px; font-size: .85rem; }
+  .pas { font-size: .85rem; }
+  th, td { padding: 12px 8px; }
+  .hero-bas { gap: 24px; }
+  .chapitre { scroll-margin-top: 128px; }
+}
+@media (pointer: coarse) { .periode { min-height: 44px; } }
+@media (max-width: 380px) { .periode { padding: 8px 6px; } }
+
+/* ---------- Story scrolling : mouvements liés au défilement ---------- */
+/* Le bandeau reste épinglé pendant ~130 % d'écran de défilement. --sortie (0 → 1) orchestre la scène :
+   le disque enfle, le bas du bandeau s'envole, le verdict zoome et se dissout, puis le bandeau se range en carte. */
+.js .piste { height: 230vh; height: 230svh; }   /* longueur de défilement : reste fixe (svh), la page ne saute donc jamais */
+.js .hero { position: sticky; top: 0; height: 100vh; height: 100svh; min-height: 0; }
+/* Sur téléphone, la barre d'adresse se masque en défilant : avec svh, une bande de la page apparaissait sous le bandeau
+   épinglé. dvh suit la hauteur réellement visible, la scène remplit toujours l'écran. */
+@supports (height: 100dvh) {
+  .js .hero { height: 100dvh; }
+  .js .manifeste-scene { height: 100dvh; }
+}
+/* Chaque élément de la scène a sa propre couche : le défilement ne fait que les déplacer / les fondre
+   (aucun recalcul de mise en page, aucun repeint). Les valeurs sont écrites par le script (initStoryScrolling). */
+.js .hero, .js .hero-disque, .js .hero-haut, .js .hero-bas, .js .hero .titre, .js .hero > canvas { will-change: transform, opacity; }
+.hero .titre { transform-origin: 0 55%; }
+/* Coins arrondis du bandeau (voir initStoryScrolling, « coins ») : un quart de disque de la couleur de la page dans
+   chaque coin, agrandi de 0 à 1 (rayon 0 → 40 px) par scale autour du coin du bandeau. Rien n'est repeint pendant le
+   passage vers les mesures. Chaque pièce déborde de 2 px vers l'extérieur (coupés avec le bandeau) : elle couvre
+   jusqu'au bord. */
+.hero-coin { position: absolute; z-index: 60; width: 42px; height: 42px; pointer-events: none; scale: 0; will-change: transform, scale; }
+.hero-coin.hg { top: -2px; left: -2px; transform-origin: 2px 2px; background: radial-gradient(circle at 100% 100%, transparent 39.5px, var(--fond) 40px); }
+.hero-coin.hd { top: -2px; right: -2px; transform-origin: 40px 2px; background: radial-gradient(circle at 0 100%, transparent 39.5px, var(--fond) 40px); }
+.hero-coin.bg { bottom: -2px; left: -2px; transform-origin: 2px 40px; background: radial-gradient(circle at 100% 0, transparent 39.5px, var(--fond) 40px); }
+.hero-coin.bd { bottom: -2px; right: -2px; transform-origin: 40px 40px; background: radial-gradient(circle at 0 0, transparent 39.5px, var(--fond) 40px); }
+.js .hero.jeu .hero-coin { display: none; }   /* jeu : bandeau plein écran, sans arrondi */
+@supports not (scale: 1) { .hero-coin { display: none; } }   /* navigateur sans « scale » : pièces jamais réduites */
+
+/* Manifeste : la phrase s'allume mot à mot pendant qu'on défile (épinglée à l'écran) */
+.js .manifeste { height: 260vh; height: 260svh; }
+.manifeste-scene { display: flex; align-items: center; padding-top: 12vh; padding-bottom: 12vh; }
+.js .manifeste-scene { position: sticky; top: 0; height: 100vh; height: 100svh; padding-top: 0; padding-bottom: 0; }
+.manifeste-texte {
+  margin: 0; max-width: 24ch;
+  font-family: var(--titre); font-weight: 800; font-stretch: 78%;
+  font-size: clamp(2.1rem, 7.2vw, 5.6rem); line-height: 1.02; letter-spacing: -.01em; text-wrap: balance;
+}
+/* Mot éteint : l'encre à 17 % d'opacité sur le fond de la page donne la couleur --filet (#cad1cc), à une unité près.
+   Une transition d'opacité est jouée par la carte graphique ; celle de la couleur faisait repeindre le texte à chaque
+   image pendant que les mots s'allumaient (Firefox surtout). */
+.js .mot-m { color: var(--encre); opacity: .17; transition: opacity .35s ease; }
+.js .mot-m.allume { opacity: 1; }
+
+/* Les chapitres se déploient en suivant le défilement : --e va de 0 (hors écran) à 1 (en place) */
+.js .chapitre .numero-chapitre .n { display: inline-block; transform-origin: 0 100%; }
+.js .chapitre .bloc-corps { transform-origin: 50% 0; }
+@media print {
+  .js .piste, .js .manifeste { height: auto; }
+  .js .hero { position: relative; height: auto; min-height: min(88svh, 820px); }
+  .js .manifeste-scene { position: static; height: auto; padding-top: 12vh; padding-bottom: 12vh; }
+  .js .mot-m { color: var(--encre); opacity: 1; }
+  .js .hero, .js .hero-disque, .js .hero-haut, .js .hero-bas, .js .hero .titre, .js .hero > canvas,
+  .js .chapitre .numero-chapitre .n, .js .chapitre .bloc-corps { scale: none !important; translate: none !important; filter: none !important; will-change: auto; }
+  .hero-coin { display: none; }
+  .js .hero-haut, .js .hero-bas, .js .hero .titre, .js .hero > canvas { opacity: 1 !important; }
+}
+/* Animations réduites (choix fait sur le site) : mêmes règles que pour l'impression */
+html.js.mouvement-reduit .piste, html.js.mouvement-reduit .manifeste { height: auto; }
+html.js.mouvement-reduit .hero { position: relative; height: auto; min-height: min(88svh, 820px); }
+html.js.mouvement-reduit .manifeste-scene { position: static; height: auto; padding-top: 12vh; padding-bottom: 12vh; }
+html.js.mouvement-reduit .mot-m { color: var(--encre); opacity: 1; }
+html.mouvement-reduit .hero-coin { display: none; }
+/* les valeurs écrites par le script sont neutralisées (!important l'emporte sur le style en ligne) */
+html.js.mouvement-reduit .hero, html.js.mouvement-reduit .hero-disque, html.js.mouvement-reduit .hero-haut,
+html.js.mouvement-reduit .hero-bas, html.js.mouvement-reduit .hero .titre, html.js.mouvement-reduit .hero > canvas,
+html.js.mouvement-reduit .chapitre .numero-chapitre .n, html.js.mouvement-reduit .chapitre .bloc-corps { scale: none !important; translate: none !important; filter: none !important; will-change: auto; }
+html.js.mouvement-reduit .hero-haut, html.js.mouvement-reduit .hero-bas, html.js.mouvement-reduit .hero .titre, html.js.mouvement-reduit .hero > canvas { opacity: 1 !important; }
+/* trait de progression sous le numéro de chapitre : se remplit pendant la lecture du chapitre */
+.chapitre .numero-chapitre::after {
+  content: ""; flex: 0 0 100%; height: 3px; margin-top: 10px;
+  background: linear-gradient(90deg, var(--accent) calc(var(--p, 0) * 100%), var(--filet) 0);
+}
+@media (min-width: 900px) {
+  /* anneau de progression autour du point actif du sommaire */
+  .point-story.actif::after {
+    content: ""; position: absolute; inset: -4px; border-radius: 50%; pointer-events: none;
+    background: conic-gradient(var(--accent) calc(var(--p, 0) * 360deg), var(--filet) 0);
+    mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));
+  }
+}
+@media (max-width: 899px) {
+  .point-story.actif::before { background: linear-gradient(90deg, var(--accent) calc(var(--p, 0) * 100%), var(--encre) 0); }
+}
+
+/* Animations en boucle : mises en pause quand leur zone est hors écran (le script pose la classe .en-pause) */
+.en-pause, .en-pause *, .en-pause *::before, .en-pause *::after { animation-play-state: paused !important; }
+
+/* ---------- Animations réduites (bouton du pied de page) : plus de boucles, de rotations ni de glissements,
+   mais les fondus restent. Le réglage du système n'est volontairement pas suivi (voir le <head>). ---------- */
+html.mouvement-reduit { scroll-behavior: auto; }
+html.mouvement-reduit :is(.hero-disque, .tampon svg, .tampon-point, .descendre span,
+  .squelette-texte, .chargement-texte, .mot.attente #verdict-lettres) { animation: none; }
+html.mouvement-reduit .statut .point .onde .anneau { display: none; }
+html.mouvement-reduit .statut .point::after, html.mouvement-reduit .pied-statut .point::after { display: none; }
+html.mouvement-reduit .fleche-css { animation: none; }
+html.mouvement-reduit .tampon-point { transform: scale(.6667); }   /* point dessiné à 21 px : taille de repos (14 px) sans animation */
+html.mouvement-reduit .lettre { animation: fondu .6s ease both; animation-delay: calc(var(--i, 0) * 30ms + 100ms); }
+html.mouvement-reduit .apparait { animation: fondu .7s ease both; animation-delay: calc(var(--d, 0) * 90ms + 100ms); }
+html.mouvement-reduit .souligne.dessine path { animation: none; stroke-dashoffset: 0; }
+html.js.mouvement-reduit .revele { transform: none; transition: opacity .7s ease; transition-delay: calc(var(--d, 0) * 60ms); }
+html.js.mouvement-reduit .bloc::before { transform: none; transition: none; }
+html.js.mouvement-reduit .bloc:not(.vu) .zone-graphe { clip-path: none; opacity: 0; }
+html.mouvement-reduit .zone-graphe { transition: opacity .7s ease; }
+html.mouvement-reduit :is(.plage, .plage-texte, .repere, .incert-bande, .repere-v, .repere-ref, .ref-pin) { transition: none; }
+html.mouvement-reduit :is(.point-story, .p-titre) { transition: none; }
+html.mouvement-reduit .point-story::before { transition: none; }
+
+/* ---------- Récap'air : boutons d'ouverture (la story elle-même : js/recap.css, chargé au premier clic) ---------- */
+.hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 22px; margin-top: 16px; }
+.hero-actions .descendre { margin-top: 0; }
+.recap-lancer {
+  position: relative; overflow: hidden; isolation: isolate;
+  display: inline-flex; align-items: center; gap: 9px; min-height: 44px; padding: 10px 18px 10px 14px;
+  border: 0; border-radius: 999px; background: var(--ciel-texte); color: var(--ciel); cursor: pointer;
+  font: 700 .85rem/1.1 var(--sans); font-stretch: 112%; letter-spacing: .01em;
+  box-shadow: 0 10px 30px -14px rgba(0, 0, 0, .55); transition: transform .2s var(--courbe), box-shadow .2s;
+}
+.recap-lancer::after {   /* reflet qui passe de temps en temps */
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: linear-gradient(105deg, transparent 35%, rgba(80, 240, 230, .45) 50%, transparent 65%);
+  transform: translateX(-120%); animation: recap-reflet 4.5s ease-in-out 2s infinite;
+}
+.recap-etoile { display: inline-block; font-size: 1.1em; line-height: 1; animation: recap-etoile 6s linear infinite; }
+.recap-lancer:focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
+@media (hover: hover) { .recap-lancer:hover { transform: translateY(-2px) scale(1.03); box-shadow: 0 16px 34px -14px rgba(0, 0, 0, .6); } }
+.recap-lancer:active { transform: scale(.97); }
+@keyframes recap-reflet { 0%, 55% { transform: translateX(-120%); } 85%, 100% { transform: translateX(120%); } }
+@keyframes recap-etoile { to { transform: rotate(360deg); } }
+.recap-lancer[aria-busy="true"] { cursor: progress; opacity: .85; }
+.recap-lancer[aria-busy="true"] .recap-etoile { animation: recap-etoile .7s linear infinite; }
+html.mouvement-reduit .recap-lancer::after, html.mouvement-reduit .recap-etoile { animation: none; }
+@media print { .recap-lancer { display: none; } }
+
+/* Bouton « Animations » du pied de page */
+.bouton-anim {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 6px 12px;
+  border: 2px solid currentColor; border-radius: 2px; background: transparent; color: inherit; cursor: pointer;
+  font: 600 .72rem/1 var(--mono); letter-spacing: .04em;
+}
+.bouton-anim::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #8cc8f5; }
+.bouton-anim[aria-pressed="true"]::before { background: transparent; box-shadow: inset 0 0 0 2px currentColor; }
+@media (pointer: coarse) { .bouton-anim { min-height: 44px; } }
+@media print { .bouton-anim { display: none; } }
+@media print {
+  .js .revele { opacity: 1; transform: none; }
+  .barre { position: static; box-shadow: none; }
+  .sommaire-story, .progression-lecture { display: none; }
+}

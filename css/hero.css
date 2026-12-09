@@ -1,0 +1,373 @@
+/* css/hero.css : Bandeau (hero) : couleur selon le niveau, langues, titre, verdict, animations du bandeau.
+   Extrait de index.html (ordre de chargement = ordre de la cascade : voir les <link> de index.html). */
+/* ---------- Bandeau : la couleur suit le niveau de qualité de l'air ---------- */
+.hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-height: 560px;
+  min-height: min(88svh, 820px);
+  padding: clamp(18px, 2.6vw, 28px) 0 clamp(30px, 5vw, 56px);
+  background: var(--ciel);
+  color: var(--ciel-texte);
+  transition: --ciel 1.6s var(--courbe), --ciel-texte 1.1s ease;
+}
+.hero :focus-visible { outline-color: currentColor; }
+/* Un clic ou un geste sur les particules ne sélectionne plus le titre ni les textes du bandeau. */
+.hero { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+/* Pages d'introduction (écran d'entrée, ouverture, manifeste, points forts) et raccourci : aucun texte sélectionnable. */
+.entree-plein, .ouverture, .manifeste, .reel, .aller-mesures, .bascule-plein, .sommaire-story {
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+}
+.hero-disque {
+  position: absolute; z-index: 0;
+  right: -14vmin; top: -20vmin;
+  width: 82vmin; height: 82vmin;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: .07;
+  animation: respire 10s ease-in-out infinite;
+}
+/* Mode jeu : le bouton (tous les appareils) passe l'écran d'accueil en plein écran, efface les textes et fige le défilement.
+   Le doigt (ou la souris) ne fait plus que déplacer les particules. */
+.jeu-poussiere {
+  position: relative; display: inline-flex; align-items: center; gap: 8px;
+  min-height: 44px; padding: 10px 16px;
+  border: 2px solid currentColor; border-radius: 999px;
+  background: transparent; color: inherit; cursor: pointer;
+  font: 600 .8rem/1.1 var(--mono); letter-spacing: .02em;
+  -webkit-user-select: none; user-select: none;
+}
+.jeu-poussiere[aria-pressed="true"] { background: currentColor; }
+.jeu-poussiere[aria-pressed="true"] span { color: var(--ciel); }
+.hero.jeu { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+/* tout le texte disparaît : ne reste que les particules et un petit bouton pour reprendre le défilement */
+.hero.jeu .marque, .hero.jeu .statut, .hero.jeu .langues, .hero.jeu .titre, .hero.jeu .hero-bas, .hero.jeu .tampon {
+  opacity: 0 !important; visibility: hidden; pointer-events: none;
+  transition: opacity .35s ease, visibility 0s linear .35s !important;
+}
+.hero.jeu .jeu-poussiere {
+  position: absolute; z-index: 5; top: 0; right: 0;
+  min-height: 32px; padding: 5px 11px; gap: 6px; font-size: .68rem; border-width: 1.5px;
+}
+.hero.jeu .jeu-poussiere::after { content: ""; position: absolute; inset: -8px; }   /* zone tactile plus grande que le bouton */
+/* Réglages du mode jeu (nombre de particules et stress test) : n'existent qu'en mode jeu, en haut à gauche
+   (le bouton de sortie est en haut à droite). Chaque réglage : [ − ] valeur [ + ]. */
+.jeu-outils { display: none; }
+.hero.jeu .jeu-outils {
+  position: absolute; z-index: 5; top: 0; left: 0; right: 190px;
+  display: flex; flex-wrap: wrap; gap: 8px 10px;
+}
+.jeu-reglage {
+  display: inline-flex; align-items: center;
+  border: 1.5px solid currentColor; border-radius: 999px;
+  font: 600 .68rem/1.1 var(--mono); letter-spacing: .02em; white-space: nowrap;
+  -webkit-user-select: none; user-select: none;
+}
+.jeu-valeur { padding: 0 4px; min-width: 9.5ch; text-align: center; font-variant-numeric: tabular-nums; }
+.jeu-reglage button {
+  position: relative; display: grid; place-items: center; width: 32px; height: 30px; padding: 0;
+  border: 0; border-radius: 999px; background: transparent; color: inherit; cursor: pointer;
+  font: 600 1.05rem/1 var(--mono);
+}
+.jeu-reglage button::after { content: ""; position: absolute; inset: -6px -2px; }   /* zone tactile plus grande */
+.jeu-reglage button:disabled { opacity: .35; cursor: default; }
+/* CHAOS : interrupteur en forme de pastille, plein quand il est actif */
+.jeu-chaos {
+  position: relative; display: inline-flex; align-items: center; min-height: 32px; padding: 0 14px;
+  border: 1.5px solid currentColor; border-radius: 999px; background: transparent; color: inherit; cursor: pointer;
+  font: 700 .68rem/1.1 var(--mono); letter-spacing: .16em; text-transform: uppercase;
+  -webkit-user-select: none; user-select: none;
+}
+.jeu-chaos::after { content: ""; position: absolute; inset: -6px -2px; }
+.jeu-chaos[aria-pressed="true"] { background: currentColor; }
+.jeu-chaos[aria-pressed="true"] span { color: var(--ciel); }
+@media (hover: hover) { .jeu-chaos[aria-pressed="false"]:hover { background: rgba(127, 127, 127, .2); } }
+@media (pointer: coarse) { .jeu-chaos { min-height: 38px; } }
+/* STRESS TEST (PC seulement) : trois états — repos, confirmation (risque de blocage), en cours */
+.jeu-stress {
+  position: relative; display: inline-flex; align-items: center; min-height: 32px; padding: 0 14px;
+  border: 1.5px solid currentColor; border-radius: 999px; background: transparent; color: inherit; cursor: pointer;
+  font: 700 .68rem/1.1 var(--mono); letter-spacing: .04em; text-transform: uppercase;
+  -webkit-user-select: none; user-select: none;
+}
+.jeu-stress::after { content: ""; position: absolute; inset: -6px -2px; }   /* zone tactile plus grande */
+.jeu-stress[data-etat="arme"], .jeu-stress[data-etat="marche"] { background: currentColor; }
+.jeu-stress[data-etat="arme"] span, .jeu-stress[data-etat="marche"] span { color: var(--ciel); }
+.jeu-stress span { font-variant-numeric: tabular-nums; }
+.jeu-stress-info { flex-basis: 100%; margin: 0; font: 500 .64rem/1.4 var(--mono); letter-spacing: .02em; font-variant-numeric: tabular-nums; opacity: .85; }
+@media (hover: hover) { .jeu-stress[data-etat="repos"]:hover, .jeu-stress[data-etat="fini"]:hover { background: rgba(127, 127, 127, .2); } }
+@media (pointer: coarse) { .jeu-stress { display: none; } }   /* téléphone et tablette : pas de stress test */
+@media (hover: hover) { .jeu-reglage button:not(:disabled):hover { background: rgba(127, 127, 127, .2); } }
+@media (pointer: coarse) { .jeu-reglage button { width: 40px; height: 38px; } }
+/* Le bandeau sort du flux pendant le jeu : il couvre tout l'écran quel que soit l'endroit où l'on était dans la page
+   (avant, il restait à moitié plus bas si l'on lançait le jeu alors que le bandeau n'était pas encore en haut). */
+.js .hero.jeu {
+  position: fixed !important; z-index: 90; inset: 0; width: auto; height: 100vh; height: 100dvh;
+  scale: none !important; border-radius: 0 !important;
+}
+/* Plein écran « de secours » (iPhone, anciens navigateurs) : la barre de chapitres et la barre de progression s'effacent aussi. */
+html.jeu-actif, html.jeu-actif body { overflow: hidden; }
+html.jeu-actif .sommaire-story, html.jeu-actif .progression-lecture { opacity: 0; pointer-events: none; transition: opacity .3s; }
+/* Plein écran : écran d'entrée à l'arrivée + bouton fixe pour en sortir (ou y revenir). */
+.entree-plein {
+  position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; padding: 24px;
+  background: var(--encre); color: var(--fond); text-align: center; cursor: pointer;
+}
+.ep-int { max-width: 36ch; display: grid; justify-items: center; gap: 16px; }
+.ep-logo { display: block; width: clamp(64px, 11vh, 96px); height: auto; aspect-ratio: 1; border-radius: 14%; box-shadow: 0 10px 30px rgba(0, 0, 0, .35), 0 0 0 1px rgba(242, 244, 240, .12); }
+.ep-sur { margin: 0; font: 600 .78rem/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; opacity: .7; }
+.ep-titre { margin: 0; font-family: var(--titre); font-weight: 800; font-stretch: 78%; font-size: clamp(2.2rem, 9vw, 4rem); line-height: 1.02; text-transform: uppercase; text-wrap: balance; }
+.ep-texte { margin: 0; font-size: 1rem; line-height: 1.5; opacity: .85; }
+.ep-texte kbd { padding: 1px 6px; border: 1px solid currentColor; border-radius: 3px; font: 600 .85em var(--mono); }
+.ep-go, .ep-passer { font: inherit; cursor: pointer; }
+.ep-go {
+  min-height: 48px; margin-top: 8px; padding: 12px 24px;
+  border: 2px solid var(--fond); border-radius: 999px; background: var(--fond); color: var(--encre);
+  font: 700 .95rem/1 var(--sans); font-stretch: 112%;
+}
+.ep-passer { padding: 10px; border: 0; background: none; color: inherit; opacity: .65; font-size: .85rem; text-decoration: underline; text-underline-offset: 3px; }
+.ep-go:focus-visible, .ep-passer:focus-visible { outline: 3px solid var(--fond); outline-offset: 3px; }
+.bascule-plein {
+  position: fixed; z-index: 70; right: 16px; bottom: 16px; width: 44px; height: 44px;
+  display: none; place-items: center; padding: 0;
+  border: 2px solid var(--encre); border-radius: 50%; background: var(--fond); color: var(--encre);
+  box-shadow: 0 2px 10px rgba(14, 27, 36, .18); cursor: pointer;
+}
+.bascule-plein svg { width: 20px; height: 20px; }
+/* Plein écran lancé à la main (F11, menu du navigateur) : la page ne peut pas le quitter, le bouton l'explique */
+.bascule-aide {
+  position: fixed; z-index: 71; right: 70px; bottom: 22px; max-width: min(340px, calc(100vw - 96px));
+  padding: 9px 13px; border-radius: 6px; background: var(--encre); color: var(--fond);
+  font-size: .82rem; font-weight: 600; line-height: 1.35;
+  opacity: 0; transform: translateX(6px); pointer-events: none; transition: opacity .25s, transform .3s var(--courbe);
+}
+.bascule-aide.visible { opacity: 1; transform: none; }
+@media (max-width: 899px) { .bascule-aide { right: 64px; bottom: calc(98px + env(safe-area-inset-bottom, 0px)); } }
+@media print { .bascule-aide { display: none !important; } }
+.bascule-plein .ic-sortir { display: none; }
+html.plein .bascule-plein .ic-entrer { display: none; }
+html.plein .bascule-plein .ic-sortir { display: block; }
+html.plein-dispo .bascule-plein { display: grid; }
+html.jeu-actif .bascule-plein, html.gate-ouvert .bascule-plein { display: none !important; }
+html.gate-ouvert { overflow: hidden; }
+@media (hover: hover) { .bascule-plein:hover { background: var(--encre); color: var(--fond); } }
+@media (max-width: 899px) {
+  .bascule-plein { right: 10px; bottom: calc(92px + env(safe-area-inset-bottom, 0px)); }
+  html.plein-dispo .hero { padding-bottom: calc(146px + env(safe-area-inset-bottom, 0px)); }   /* laisse la place à la barre de chapitres et au bouton */
+}
+@media print { .entree-plein, .bascule-plein { display: none !important; } }
+/* Logo LED de la carte (js/logo-led.js) : un panneau de LED dans son boîtier, comme l'écran de la carte. Il s'allume
+   comme la carte au démarrage (basilique, « LA BONNE M'AIR », barre des niveaux), puis la statue scintille. */
+.module-led {
+  padding: clamp(7px, 1.4vw, 16px); border-radius: clamp(14px, 2.6vw, 28px); background: #10262e;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .1), 0 0 0 1px rgba(255, 255, 255, .05), 0 30px 70px -30px rgba(0, 0, 0, .8);
+}
+.panneau-led { padding: clamp(4px, 1vw, 10px); border-radius: clamp(8px, 1.5vw, 15px); background: #050b0d; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .05); }
+.panneau-led canvas { display: block; width: 100%; height: auto; aspect-ratio: 2 / 1; }
+/* Introduction : le panneau au-dessus du nom ; il s'allume quand l'introduction se découvre (après l'écran d'entrée)
+   et se rallume quand on y revient. */
+.ouv-led { width: min(78vw, 540px, 58vh); margin-bottom: clamp(4px, 1.5vh, 14px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .1), 0 0 0 1px rgba(255, 255, 255, .05), 0 0 90px -20px rgba(0, 255, 230, .18); }
+@supports (height: 100dvh) { .ouv-led { width: min(78vw, 540px, 58dvh); } }
+/* Chargement (visites suivantes, la page s'ouvre sur les mesures) : le logo s'allume le temps que les mesures
+   arrivent, puis tout s'efface sur la page. Un clic ou une touche le passe. */
+.chargement-led {
+  position: fixed; inset: 0; z-index: 210; display: none; place-items: center; align-content: center; gap: 22px; padding: 24px;
+  background: radial-gradient(120% 90% at 50% 45%, #14313b 0%, var(--encre) 55%, #070f13 100%);
+  cursor: pointer; transition: opacity .6s ease;
+}
+html.charge-led .chargement-led { display: grid; }
+html.charge-fin .chargement-led { opacity: 0; pointer-events: none; }
+html.charge-led:not(.charge-fin) { overflow: hidden; }
+html.charge-led:not(.charge-fin) .bascule-plein { visibility: hidden; }
+.chargement-led .module-led { width: min(86vw, 640px, calc((100vh - 120px) * 2)); width: min(86vw, 640px, calc((100dvh - 120px) * 2)); animation: led-entree .55s cubic-bezier(.2, .8, .2, 1) both; transition: transform .6s ease; }
+html.charge-fin .chargement-led .module-led { transform: scale(1.04); }
+.chargement-texte { margin: 0; font: 600 .78rem/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: rgba(242, 244, 240, .6); animation: attente 1.4s ease-in-out infinite; }
+.chargement-barre { width: min(60vw, 320px); height: 3px; border-radius: 2px; background: rgba(242, 244, 240, .14); overflow: hidden; margin-top: -8px; }
+.chargement-barre i { display: block; height: 100%; width: 0; background: var(--cyan, #2ee6d3); transition: width .35s ease; }
+.chargement-n { margin: -10px 0 0; font: 500 .68rem/1 var(--mono); letter-spacing: .12em; color: rgba(242, 244, 240, .4); min-height: .7rem; }
+@keyframes led-entree { from { opacity: 0; transform: scale(.94); } }
+@media print { .chargement-led { display: none !important; } }
+/* Dès que le bandeau commence à se ranger (défilement), le bouton disparaît et le doigt redevient libre. */
+.hero.hors-jeu { touch-action: auto !important; }
+.hero.hors-jeu .jeu-poussiere { visibility: hidden; pointer-events: none; }
+html.mouvement-reduit .jeu-poussiere { display: none !important; }
+.hero > canvas { position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+.hero-grain {
+  position: absolute; inset: 0; z-index: 1; pointer-events: none; opacity: .16;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .9 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+.hero-contenu {
+  position: relative; z-index: 2;
+  flex: 1; min-height: 0; width: 100%;   /* min-height: 0 : le script détecte un contenu trop haut (voir ajusterHero) */
+  display: flex; flex-direction: column; justify-content: space-between;
+  gap: clamp(28px, 6vw, 64px);
+}
+.hero-haut { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; }
+.marque { margin: 0; font-size: .92rem; font-weight: 600; font-stretch: 112%; }
+
+/* Pastille d'état : la forme change avec l'état, pas seulement la couleur */
+.statut {
+  display: inline-flex; align-items: center; gap: 10px; max-width: 100%;   /* le texte passe à la ligne sur téléphone */
+  margin: 0; padding: 7px 14px 7px 12px;
+  border: 2px solid currentColor; border-radius: 2px;
+  font: 600 .78rem/1.25 var(--mono);
+}
+.statut .point { position: relative; width: 10px; height: 10px; flex: none; border-radius: 50%; background: currentColor; }
+/* Onde autour du point : un cercle SVG dont on anime le rayon et l'épaisseur du trait (et non un rond agrandi par
+   transform: scale). Firefox redessinait le rond agrandi à des échelles successives : il grossissait par à-coups et
+   son trait clignotait. Un cercle vectoriel est retracé exactement à chaque image, au dixième de pixel près.
+   La zone de dessin fait 3,2 × le point (taille finale de l'onde) ; une unité = 1/10 du point.
+   En état « en ligne », le point lui-même est dessiné dans le même SVG (cercle .coeur) : point et onde partagent
+   le même repère, donc restent parfaitement concentriques (Firefox arrondit au pixel séparément deux éléments distincts :
+   un point et une zone d'onde non solidaires se décaleraient d'un demi-pixel à un pixel). */
+.point .onde { position: absolute; left: -110%; top: -110%; width: 320%; height: 320%; overflow: visible; pointer-events: none; display: none; }
+.point .onde .coeur { fill: currentColor; }
+.statut.ok .point .onde, .pied-statut.ok .point .onde { display: block; }
+/* Animer le rayon d'un cercle SVG oblige le fil principal à recalculer la mise en page et repeindre à chaque image,
+   en permanence (y compris pour le pied de page, hors écran). L'onde est donc un anneau agrandi par transform +
+   opacity, joué par la carte graphique, sur tous les appareils. Même géométrie : r 4 → 12,8 et trait 2 → 6,4 unités =
+   agrandissement × 3,2 d'un anneau de 32 unités de diamètre extérieur (la zone .onde, même boîte que le point SVG :
+   les deux restent concentriques), trait 6,4 (intérieur à 60 % du rayon). */
+.point .onde .anneau { display: none; }
+.statut.ok .point::after, .pied-statut.ok .point::after {
+  content: ""; position: absolute; left: -110%; top: -110%; width: 320%; height: 320%; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(closest-side, transparent 59%, currentColor 61%, currentColor 98%, transparent 100%);
+  opacity: 0; transform: scale(.3125); animation: onde-tactile 2.2s ease-out infinite; will-change: transform, opacity;
+}
+@keyframes onde-tactile { 0% { transform: scale(.3125); opacity: .7; } 100% { transform: scale(1); opacity: 0; } }
+.statut.ok .point, .pied-statut.ok .point { background: transparent; }
+.statut.alerte .point { border-radius: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.statut.erreur .point { border-radius: 1px; }
+
+/* ---------- Sélecteur de langue (4 exemplaires : écran d'entrée, première page de l'introduction, bandeau, pied de page) ---------- */
+.langues { --fg: var(--encre); --inv: var(--fond); display: inline-flex; border: 2px solid currentColor; border-radius: 2px; }
+.hero .langues { --fg: var(--ciel-texte); --inv: var(--ciel); }
+.entree-plein .langues, .pied .langues { --fg: var(--fond); --inv: var(--encre); }
+.langues button {
+  min-width: 40px; min-height: 32px; padding: 4px 10px;
+  border: 0; border-radius: 0; background: transparent; color: inherit; cursor: pointer;
+  font: 600 .72rem/1 var(--mono); letter-spacing: .04em;
+}
+.langues button + button { border-left: 2px solid currentColor; }
+.langues button[aria-pressed="true"] { background: var(--fg); color: var(--inv); }
+.langues button:focus-visible { outline: 3px solid currentColor; outline-offset: -5px; }
+@media (pointer: coarse) { .langues button { min-width: 44px; min-height: 44px; } }
+.ep-int .langues { margin-top: 10px; }
+/* première page de l'introduction : en haut à gauche (« Sauter l'introduction » est à droite), sur le fond noir ; il s'efface avec le nom quand on défile */
+.ouv-langues {
+  position: absolute; z-index: 2; top: calc(12px + env(safe-area-inset-top, 0px)); left: var(--gouttiere);
+  --fg: #f2f4f0; --inv: #000; color: rgba(242, 244, 240, .78);
+}
+@media print { .langues { display: none !important; } }
+
+/* ---------- Titre et verdict ---------- */
+.titre { margin: 0; display: flex; flex-direction: column; gap: clamp(8px, 1.6vw, 18px); }
+.question {
+  display: block; max-width: 30ch;
+  font-size: clamp(1.05rem, 2.3vw, 1.45rem);
+  font-weight: 500; font-stretch: 115%; line-height: 1.22;
+  text-wrap: balance;
+}
+.question em {
+  font-style: normal;
+  background: var(--ciel-texte); color: var(--ciel);
+  padding: .02em .36em .06em; border-radius: 2px;
+}
+.reponse { display: block; }
+.prefixe {
+  display: block; margin-bottom: clamp(4px, 1vw, 12px);
+  font-size: clamp(1.5rem, 4.2vw, 2.8rem);
+  font-weight: 600; font-stretch: 110%; line-height: 1.1; letter-spacing: -.01em;
+}
+.mot {
+  position: relative; display: inline-block; max-width: 100%;
+  padding: .05em 0;
+  font-family: var(--titre); font-weight: 900; font-stretch: 62%;
+  font-size: min(23vw, 15rem);
+  line-height: 1.04; letter-spacing: -.02em; text-transform: uppercase;   /* assez haut pour que l'accent d'une ligne ne touche pas la ligne du dessus */
+}
+.mot.s1 { font-size: min(36vw, 22rem); }
+.mot.s2 { font-size: min(29vw, 19rem); }
+.mot.s3 { font-size: min(23vw, 15rem); }
+.mot.s4 { font-size: min(12vw, 9rem); }
+.mot-un { display: inline-block; white-space: nowrap; }
+.lettre { display: inline-block; animation: lettre .9s var(--courbe) both; animation-delay: calc(var(--i, 0) * 55ms + 150ms); }
+.mot.attente #verdict-lettres { display: inline-block; animation: attente 1.4s ease-in-out infinite; }
+
+/* Trait souligné « à la main » qui se redessine à chaque nouveau verdict */
+.souligne { position: absolute; left: -.5%; bottom: -.04em; width: 101%; height: .17em; overflow: visible; pointer-events: none; }
+.souligne path { fill: none; stroke: currentColor; stroke-width: 9; stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 1; }
+.souligne.dessine path { animation: trace 1.1s .55s var(--courbe) forwards; }
+
+/* ---------- Bas du bandeau ---------- */
+.hero-bas { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 28px 56px; }
+.hero-gauche { max-width: 46ch; }
+.intro { margin: 0; font-size: 1.02rem; }
+.descendre {
+  display: inline-flex; align-items: center; gap: 10px;
+  margin-top: 16px; padding-bottom: 3px;
+  border-bottom: 2px solid currentColor;
+  font-size: .85rem; font-weight: 700; font-stretch: 115%; text-decoration: none;
+}
+.descendre span { display: inline-block; }
+.lecture { flex: 0 1 430px; margin: 0; display: grid; gap: 12px; }
+.lecture > div { display: grid; grid-template-columns: 96px 1fr; gap: 14px; align-items: baseline; padding-top: 10px; border-top: 2px solid currentColor; }
+.lecture dt { font-size: .72rem; font-weight: 700; font-stretch: 125%; text-transform: uppercase; letter-spacing: .05em; }
+.lecture dd { margin: 0; line-height: 1.4; }
+.apparait { animation: monte 1s var(--courbe) both; animation-delay: calc(var(--d, 0) * 110ms + 120ms); }
+
+/* Bandeau trop haut pour l'écran (téléphone) : le script resserre la mise en page par étapes (data-serre = 1, 2, 3)
+   jusqu'à ce que tout tienne, lien « Voir les mesures » compris. */
+.hero:is([data-serre="1"], [data-serre="2"], [data-serre="3"]) .hero-contenu { gap: 14px; }
+.hero:is([data-serre="1"], [data-serre="2"], [data-serre="3"]) .hero-haut { gap: 8px 12px; }
+.hero:is([data-serre="1"], [data-serre="2"], [data-serre="3"]) .question { font-size: 1rem; }
+.hero:is([data-serre="1"], [data-serre="2"], [data-serre="3"]) .prefixe { font-size: 1.3rem; margin-bottom: 2px; }
+.hero:is([data-serre="1"], [data-serre="2"], [data-serre="3"]) .hero-bas { gap: 14px; }
+.hero:is([data-serre="1"], [data-serre="2"], [data-serre="3"]) .intro { font-size: .92rem; line-height: 1.45; }
+.hero:is([data-serre="1"], [data-serre="2"], [data-serre="3"]) .descendre { margin-top: 10px; }
+.hero:is([data-serre="1"], [data-serre="2"], [data-serre="3"]) .lecture { gap: 6px; }
+.hero:is([data-serre="1"], [data-serre="2"], [data-serre="3"]) .lecture > div { padding-top: 5px; }
+.hero:is([data-serre="2"], [data-serre="3"]) .lecture, .hero:is([data-serre="2"], [data-serre="3"]) .marque { display: none; }
+.hero[data-serre="3"] .intro { display: none; }
+.hero[data-serre="3"] .descendre { margin-top: 0; }
+
+/* Tampon rotatif : le script écrit le texte le long du cercle */
+.tampon { display: none; position: absolute; z-index: 2; right: var(--gouttiere); top: clamp(84px, 11vw, 124px); width: 118px; height: 118px; }
+.tampon svg { display: block; width: 100%; height: 100%; animation: tourne 26s linear infinite; will-change: transform; }
+.tampon text { fill: currentColor; font: 600 9px var(--mono); }
+/* point dessiné à sa taille maximale (21 px = 14 px × 1,5) et réduit au repos : voir @keyframes bat */
+.tampon-point { position: absolute; left: 50%; top: 50%; width: 21px; height: 21px; margin: -10.5px 0 0 -10.5px; border-radius: 50%; background: currentColor; animation: bat 1s cubic-bezier(.37, 0, .63, 1) infinite alternate; will-change: transform; }
+@media (min-width: 720px) { .tampon { display: block; } }
+
+/* ---------- Animations ---------- */
+/* Boucles fluides dans Firefox (disque, point du tampon). Firefox (et Safari) arrondit au pixel entier la position et la taille d'un élément
+   dont la transformation n'est qu'un déplacement ou un agrandissement : une flèche qui descend de 5 px en 0,9 s ne
+   bouge alors qu'une fois tous les ~11 images (marches d'escalier), un rond qui grossit de quelques pixels saute de
+   taille en taille. Une rotation infime (0,02°, invisible) lui fait abandonner cet arrondi : il dessine les positions
+   intermédiaires, comme Chrome. Le point du tampon est en plus dessiné à sa taille maximale et seulement réduit (scale ≤ 1),
+   jamais agrandis : l'image n'est jamais étirée, donc nette d'un bout à l'autre. */
+@keyframes respire { 0%, 100% { transform: scale(1) rotate(.02deg); } 50% { transform: scale(1.06) rotate(.02deg); } }
+/* onde : de la taille du point (rayon 4 + trait 2 = bord du point) à 3,2 × sa taille, en s'effaçant */
+@keyframes lettre { from { opacity: 0; transform: translateY(.28em) rotate(5deg); } to { opacity: 1; transform: none; } }
+@keyframes trace { to { stroke-dashoffset: 0; } }
+@keyframes attente { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+/* Flèches « ↓ » animées : voir dessinerFleches() */
+.fleche-svg { display: inline-block; width: .75em; height: 1em; vertical-align: -.14em; overflow: visible; }
+.fleche-svg path { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+/* La flèche monte et descend par transform (jouée par la carte graphique, voir dessinerFleches), courbe sinusoïdale,
+   aller-retour : 0 → 6 unités de la boîte en 0,9 s (16 unités = 1em) ; bouton flottant : −2,4 → 3,6 unités en 1,6 s.
+   Valeurs fixes, sans var() : une animation dont les images clés dépendent d'une variable était recalculée par le fil
+   principal à chaque image au lieu d'être confiée à la carte graphique. rotate(.02deg) : sans lui, Firefox cale la
+   flèche au pixel près et elle avance par à-coups (même astuce que pour « respire » et « bat »). */
+.fleche-css { animation: fleche-va .9s cubic-bezier(.37, 0, .63, 1) infinite alternate; will-change: transform; }
+.fleche-css.flottante { animation-name: fleche-flottante; animation-duration: 1.6s; }
+@keyframes fleche-va { from { transform: translateY(0) rotate(.02deg); } to { transform: translateY(.375em) rotate(.02deg); } }
+@keyframes fleche-flottante { from { transform: translateY(-.15em) rotate(.02deg); } to { transform: translateY(.225em) rotate(.02deg); } }
+@keyframes monte { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
+@keyframes tourne { to { transform: rotate(360deg); } }
+@keyframes bat { from { transform: scale(.6667) rotate(.02deg); } to { transform: scale(1) rotate(.02deg); } }
+@keyframes brillance { to { background-position: -200% 0; } }
+@keyframes fondu { from { opacity: 0; } to { opacity: 1; } }
