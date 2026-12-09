@@ -4178,6 +4178,7 @@ volatile bool syncDemandee = false;      // envoyer tout de suite (commande reç
 volatile uint8_t demandeMaj = 0;         // 1 = vérifier | 2 = vérifier et installer (commande « maj »)
 unsigned long tDernierSyncOK = 0;        // dernier échange réussi avec le relais (0 = jamais)
 int dernierCodeRelais = 0;
+volatile uint32_t dureeEchangeMs = 0;    // durée du dernier échange réussi avec le relais, connexion comprise (en-tête X-Rtt)
 uint32_t nbSyncOK = 0, nbSyncEchecs = 0;
 uint32_t nbSyncRattrapes = 0;   // échecs de connexion rattrapés par le 2e essai (2 s plus tard), sans message
 Preferences prefsOta;                    // espace « ota » : suivi d'une mise à jour en cours d'essai
@@ -4366,18 +4367,25 @@ static bool synchroniserRelais() {
   static char paquet[PAQUET_MAX_OCTETS];
   uint32_t base = 0;
   size_t n = journalExtraire(paquet, sizeof(paquet), &base);
+  const unsigned long tDebutEchange = millis();
   HTTPClient http;
   if (!ouvrirRequete(http, "/carte/sync")) { dernierCodeRelais = HTTPC_ERROR_CONNECTION_REFUSED; return false; }
   http.addHeader("Content-Type", "text/plain; charset=utf-8");
   // X-Cal : version du calibrage de l'écran (le relais ne renvoie les coefficients que s'ils ont changé)
   // X-Proto : ce que cette carte sait faire (le relais en déduit le rythme qu'elle suit, affiché par la console)
-  static const char* const EN_TETES[] = {"X-Millis", "X-Version", "X-Boot", "X-Perdues", "X-Cal", "X-Proto"};
+  // X-Rtt : durée du PRÉCÉDENT échange (ms) ; X-Rssi : force du Wi-Fi (dBm) : page « Réseau » de la console
+  static const char* const EN_TETES[] = {"X-Millis", "X-Version", "X-Boot", "X-Perdues", "X-Cal", "X-Proto", "X-Rtt"};
   const unsigned long valeurs[] = {millis(), (unsigned long)FW_VERSION, (unsigned long)bootId, (unsigned long)journalPerdues,
-                                   (unsigned long)calVersionVue, (unsigned long)PROTO_RELAIS};
-  for (uint8_t i = 0; i < 6; i++) {
+                                   (unsigned long)calVersionVue, (unsigned long)PROTO_RELAIS, (unsigned long)dureeEchangeMs};
+  for (uint8_t i = 0; i < 7; i++) {
     char v[24];
     snprintf(v, sizeof(v), "%lu", valeurs[i]);
     http.addHeader(EN_TETES[i], v);
+  }
+  {
+    char v[12];
+    snprintf(v, sizeof(v), "%d", (int)WiFi.RSSI());
+    http.addHeader("X-Rssi", v);
   }
   int code = http.POST((uint8_t*)paquet, n);
   dernierCodeRelais = code;
@@ -4388,6 +4396,7 @@ static bool synchroniserRelais() {
   }
   String rep = lireReponse(http, 8192);   // état de la console + commandes en attente : quelques centaines d'octets
   http.end();
+  dureeEchangeMs = (uint32_t)(millis() - tDebutEchange);
   journalRetirer(base, n);
   journalPerdues = 0;
   JsonDocument doc;
@@ -4611,6 +4620,28 @@ void retourAncienneVersion(const char* raison, bool marquer) {
   }
   if (marquer) prefsOta.putULong("refusee", (uint32_t)FW_VERSION);   // pas de réinstallation à distance de cette version
   Console.printf("Nouvelle version en échec (%s) : retour à l'ancienne (%s), redémarrage.\n", raison, otaAncienne.c_str());
+  delay(300);
+  ESP.restart();
+}
+
+// Commande « maj retour » : reprend le programme de l'AUTRE emplacement (celui d'avant la dernière mise à jour), s'il est
+// là et intact, puis redémarre. La version quittée n'est plus réinstallée à distance (« maj oublier », au câble USB,
+// pour l'autoriser) : sans cela, le prochain « maj installer » la remettrait aussitôt. Une version plus récente, elle,
+// s'installe normalement.
+void retourManuelAncienneVersion() {
+  if (otaEnEssai) { Console.println("Retour impossible : une nouvelle version est en essai (réessayez dans 1 min)."); return; }
+  const esp_partition_t* actuelle = esp_ota_get_running_partition();
+  const esp_partition_t* autre = esp_ota_get_next_update_partition(NULL);
+  if (actuelle == NULL || autre == NULL || autre == actuelle) { Console.println("Retour impossible : pas d'autre emplacement."); return; }
+  esp_app_desc_t desc;
+  esp_ota_img_states_t etat;
+  bool valable = esp_ota_get_partition_description(autre, &desc) == ESP_OK;
+  if (valable && esp_ota_get_state_partition(autre, &etat) == ESP_OK && (etat == ESP_OTA_IMG_INVALID || etat == ESP_OTA_IMG_ABORTED)) valable = false;
+  if (!valable) { Console.println("Retour impossible : l'autre emplacement ne contient pas de programme valable."); return; }
+  if (esp_ota_set_boot_partition(autre) != ESP_OK) { Console.println("Retour impossible : emplacement refusé."); return; }
+  oublierEssaiOta();
+  prefsOta.putULong("refusee", (uint32_t)FW_VERSION);
+  Console.printf("Retour à la version précédente (emplacement %s, programme du %s %s) : redémarrage.\n", autre->label, desc.date, desc.time);
   delay(300);
   ESP.restart();
 }
@@ -6765,6 +6796,7 @@ void aideWifi(uint8_t source) {
 // Aide de la mise à jour : « aide maj », et toute commande maj mal tapée.
 void aideMaj(uint8_t source) {
   Console.println("Mise à jour : maj (cherche la dernière version publiée) | maj installer (la télécharge et l'installe)");
+  Console.println("  maj retour : reprend le programme de l'autre emplacement (la version d'avant), puis redémarre");
   Console.println(source == SOURCE_USB ? "  maj oublier : réautorise une version qui a échoué sur la carte"
                                        : "  maj oublier : câble USB seulement");
 }
@@ -6907,6 +6939,8 @@ void afficherStatus() {
   historiquePlantagesAfficher(3);
   Console.printf("uptime / mémoire : %lu s | %u octets libres (plus grand bloc : %u)\n", millis() / 1000UL,
                 (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+  Console.printf("mémoire libre la plus basse depuis le démarrage : %u octets | processeur %u MHz\n",
+                 (unsigned)ESP.getMinFreeHeap(), (unsigned)getCpuFrequencyMhz());
   Console.printf("réserve HTTPS : %u tampon(s) de %u octets, %u libre(s) | grands tampons hors réserve : %lu\n",
                  (unsigned)nbTamponsTls, (unsigned)TAMPON_TLS_OCTETS, (unsigned)tamponsTlsLibres(),
                  (unsigned long)nbGrandsHorsReserve);
@@ -7009,6 +7043,17 @@ void afficherStatus() {
   const esp_partition_t* part = esp_ota_get_running_partition();
   Console.printf(" (emplacement %s)%s\n", part ? part->label : "?", otaEnEssai ? " | EN ESSAI : se valide après 1 min + un échange avec le relais" : "");
   Console.printf("mise à jour à distance : %s\n", OTA_POSSIBLE ? "possible (clé publique présente)" : "impossible (pas de cle_ota.h)");
+  {
+    const esp_partition_t* autre = esp_ota_get_next_update_partition(NULL);
+    esp_app_desc_t descAutre;
+    if (autre != NULL && esp_ota_get_partition_description(autre, &descAutre) == ESP_OK)
+      Console.printf("emplacement précédent : %s | programme du %s %s ('maj retour' pour y revenir)\n", autre->label, descAutre.date, descAutre.time);
+    else Console.println("emplacement précédent : aucun programme (retour impossible)");
+    unsigned long refusee = prefsOta.getULong("refusee", 0);
+    if (refusee) Console.printf("version refusée à distance : %lu ('maj oublier' au câble USB pour l'autoriser)\n", refusee);
+    Console.printf("mémoire flash : %u Ko | programme %u Ko sur %u Ko possibles par emplacement\n", (unsigned)(ESP.getFlashChipSize() / 1024),
+                   (unsigned)(ESP.getSketchSize() / 1024), (unsigned)((ESP.getSketchSize() + ESP.getFreeSketchSpace()) / 1024));
+  }
   if (!relaisConfigure) {
     Console.printf("console à distance : inactive (%s)\n", cfgRelais.length() == 0 ? "set relais <url>" : "set jeton <jeton>");
   } else {
@@ -7017,6 +7062,7 @@ void afficherStatus() {
     else Console.printf("dernier échange il y a %lu s%s", (millis() - tDernierSyncOK) / 1000UL, consoleLive ? " | console ouverte" : consoleVeille ? " | console en veille" : "");
     Console.printf(" | %u ok / %u échecs (+ %u rattrapés au 2e essai)\n", (unsigned)nbSyncOK, (unsigned)nbSyncEchecs,
                    (unsigned)nbSyncRattrapes);
+    Console.printf("dernier échange avec le relais : %lu ms, connexion comprise (voir la page Réseau de la console)\n", (unsigned long)dureeEchangeMs);
     static const char* const ETATS[] = {"démarrage", "attend le Wi-Fi", "attend l'échange suivant", "attend le verrou HTTPS",
                                         "attend de la mémoire", "échange en cours", "mise à jour en cours"};
     unsigned long depuis = (millis() - tEtatRelais) / 1000UL;
@@ -7373,6 +7419,12 @@ void executerCommande(const String &cmd) {
     afficherCorrection();
   } else if (bas.startsWith("correction")) {
     Console.println("Usage : correction | correction on | correction off");
+  } else if (bas == "maj retour") {
+#if CONSOLE_DISTANTE
+    retourManuelAncienneVersion();
+#else
+    Console.println("Mise à jour à distance désactivée (CONSOLE_DISTANTE 0).");
+#endif
   } else if (bas == "maj" || bas == "maj installer") {
 #if CONSOLE_DISTANTE
     if (!relaisConfigure) { Console.println("Mise à jour : relais non configuré (set relais / set jeton, câble USB)."); return; }
@@ -7557,7 +7609,7 @@ void diagnosticTls() {
 bool commandeAutoriseeADistance(const String &bas) {
   static const char* const AUTORISEES[] = {
     "aide", "help", "status", "verbose on", "verbose off", "calib", "reboot",
-    "wifi scan", "wifi connect", "maj", "maj installer", "diag tls", "plantages",
+    "wifi scan", "wifi connect", "maj", "maj installer", "maj retour", "diag tls", "plantages",
     "correction", "correction on", "correction off",  // calibrage de l'ÉCRAN : sans effet sur les mesures envoyées
     "bt off", "bt on"   // Bluetooth coupé / rallumé au prochain démarrage (mémoire) ; il revient seul si le relais se tait
   };

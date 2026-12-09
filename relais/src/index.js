@@ -18,6 +18,7 @@
 // peut pas lui faire installer un programme qui n'est pas signé par la clé privée du projet.
 // Le relais refuse aussi les commandes sensibles (Wi-Fi, clé...) ; la carte les refuse de toute façon.
 import PAGE_CONSOLE from "./console.html";
+import { reponsePwa } from "./pwa.js";
 
 // Commandes acceptées à distance : même liste que sur la carte (commandeAutoriseeADistance dans main.cpp).
 // « calib oui » n'y est plus : il fausserait les mesures de CO2 jusqu'au prochain calibrage (câble USB seulement).
@@ -27,7 +28,7 @@ export const NOMS_PAGES = ["co2", "aerer", "aérer", "pm1", "pm2.5", "pm25", "pm
 export const SUJETS_AIDE = ["page", "pages", "ecran", "écran", "lum", "nuit", "wifi", "maj", "bt", "bluetooth"];
 export const COMMANDES_AUTORISEES = [
   "aide", "help", "status", "verbose on", "verbose off", "calib", "reboot",
-  "wifi scan", "wifi connect", "maj", "maj installer", "diag tls", "plantages",   // plantages : historique en lecture seule
+  "wifi scan", "wifi connect", "maj", "maj installer", "maj retour", "diag tls", "plantages",   // plantages : historique en lecture seule
   "correction", "correction on", "correction off",   // calibrage de l'écran (station de référence) : sans effet sur les envois
   "bt off", "bt on",   // Bluetooth coupé / rallumé au prochain démarrage (mémoire) ; revient seul si le relais se tait 30 min
   "page", ...["suivante", "+", "precedente", "précédente", "-", "fixe", "auto", ...NOMS_PAGES].map((m) => "page " + m),
@@ -59,6 +60,42 @@ export function rythmeAnnonce({ live, vite, veille, recente }) {
 }
 export function normaliser(cmd) {
   return String(cmd).toLowerCase().trim().replace(/\s+/g, " ");
+}
+// Une commande de la console (envoyée tout de suite ou planifiée) : la même vérification partout.
+// Rend null si elle peut partir, sinon { erreur, statut }.
+export function refusCommande(texte) {
+  if (!texte || texte.length > 100) return { erreur: "commande vide ou trop longue", statut: 400 };
+  if (COMMANDES_AUTORISEES.includes(texte)) return null;
+  const mot = texte.split(" ")[0];
+  if (MOTS_USB.includes(mot)) {
+    return { erreur: `« ${mot} … » : réservée au câble USB (Wi-Fi, clé, relais, jeton, Bluetooth, effacements). ` +
+                     "À distance : wifi scan et wifi connect. Touche « Aide » : la liste des commandes possibles.", statut: 403 };
+  }
+  // Liste blanche stricte : seules les formes de COMMANDES_AUTORISEES partent à la carte (défense en profondeur,
+  // la carte les vérifie aussi de son côté).
+  return { erreur: `Commande inconnue : « ${texte.slice(0, 30)} ». Touche « Aide » : la liste des commandes possibles d'ici.`, statut: 403 };
+}
+
+// Prochaine fois qu'il est HH:MM dans ce fuseau (« Europe/Paris »), strictement après « apres » (millisecondes UNIX).
+// Tient compte des changements d'heure ; rend null si l'heure ou le fuseau ne sont pas valables.
+export function prochaineHeure(heure, fuseau, apres) {
+  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(heure));
+  if (!m || !/^[A-Za-z]+(?:\/[A-Za-z_+\-0-9]+){0,2}$/.test(String(fuseau))) return null;
+  let f;
+  try {
+    f = new Intl.DateTimeFormat("en-CA", { timeZone: fuseau, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit",
+                                           hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  } catch { return null; }
+  const parts = (t) => { const o = {}; for (const x of f.formatToParts(t)) if (x.type !== "literal") o[x.type] = Number(x.value); return o; };
+  const decalage = (t) => { const o = parts(t); return Date.UTC(o.year, o.month - 1, o.day, o.hour, o.minute, o.second) - Math.floor(t / 1000) * 1000; };
+  const local = parts(apres);
+  for (let j = 0; j <= 2; j++) {
+    const mural = Date.UTC(local.year, local.month - 1, local.day + j, Number(m[1]), Number(m[2]), 0);   // l'heure affichée, lue comme UTC
+    let t = mural - decalage(mural);
+    t = mural - decalage(t);   // 2e passage : le décalage peut changer entre les deux (changement d'heure)
+    if (t > apres) return t;
+  }
+  return null;
 }
 
 // Calibrage de la carte contre la station de référence : calculé chaque nuit par le site (calibration.json, bloc
@@ -102,6 +139,14 @@ const CONSOLE_VEILLE_MS = 180000;          // console vue il y a moins de 3 min 
 // Une carte qui envoie « X-Proto: 2 » connaît la veille et le repos à 20 s ; une plus ancienne : 30 s, pas de veille.
 export const RYTHMES_CARTE = { vite: 1000, live: 2000, veille: 5000, repos: 20000, reposAncien: 30000 };
 const ECHANGES_GARDES = 40;                // derniers échanges de la carte, en mémoire, pour la frise de la console
+const RESEAU_GARDE = 360;                  // derniers échanges (heure, durée, Wi-Fi) gardés pour la page « Réseau » de la console
+const RESEAU_SAUVE = 120;                  // ... dont autant gardés avec le reste quand le Durable Object s'endort
+const HISTO_CMD_GARDE = 20;                // dernières commandes de la console (historique)
+const HISTO_MAJ_GARDE = 12;                // dernières mises à jour (historique)
+const PLANIF_MAX = 10;                     // commandes planifiées en même temps
+const PLANIF_RETARD_MAX_MS = 60 * 60000;   // une commande planifiée trouvée en retard de plus d'1 h (relais indisponible) est abandonnée
+const DIFFUSION_MIN_MS = 400;              // au plus une poussée vers la console toutes les 0,4 s
+const WEBSOCKETS_MAX = 8;                  // consoles ouvertes en même temps
 const MAJ_VISIBLE_MS = 15 * 60000;         // une mise à jour reste affichée dans la console 15 min après sa dernière étape
 const PURGE_MS = 3600000;                  // nettoyage du journal (lignes en trop, plus de 7 jours) : une fois par heure
 const SAUVEGARDE_MS = 5 * 60000;           // compteurs du quota et état de la carte : gardés au plus toutes les 5 min tant que
@@ -335,20 +380,23 @@ async function donnees(request, env, url) {
 // Les empreintes du <script> et du <style> de console.html sont calculées une fois au démarrage du Worker :
 // elles suivent donc automatiquement toute modification de console.html. Ne pas ajouter d'attribut style="..." ni de
 // onclick="..." dans la page : ils seraient bloqués.
-let cspConsole = null;
+let cspConsole = {};
 async function empreinteBloc(motif) {
   const m = motif.exec(PAGE_CONSOLE);
   if (!m) return "'none'";
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(m[1]));
   return "'sha256-" + btoa(String.fromCharCode(...new Uint8Array(d))) + "'";
 }
-async function csp() {
-  if (!cspConsole) {
+async function csp(hote) {
+  if (!cspConsole.base) {
     const [script, style] = await Promise.all([empreinteBloc(/<script>([\s\S]*?)<\/script>/), empreinteBloc(/<style>([\s\S]*?)<\/style>/)]);
-    cspConsole = `default-src 'none'; script-src ${script}; style-src ${style}; connect-src 'self'; img-src 'self' data:; ` +
-      "base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+    cspConsole.base = `default-src 'none'; script-src ${script}; style-src ${style}; img-src 'self' data:; ` +
+      "manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
   }
-  return cspConsole;
+  // connect-src : la même origine pour les requêtes, et son adresse en wss:// pour le temps réel (certains navigateurs
+  // n'étendent pas 'self' aux WebSocket)
+  const local = /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(hote);
+  return `${cspConsole.base}; connect-src 'self' wss://${hote}` + (local ? ` ws://${hote}` : "");
 }
 
 // Requêtes que ce Worker traite SANS réveiller le Durable Object (page console, /donnees = visiteurs du site, refus 401 /
@@ -369,13 +417,18 @@ export default {
         headers: {
           "Content-Type": "text/html; charset=utf-8",
           "Cache-Control": "no-cache",
-          "Content-Security-Policy": await csp(),
+          "Content-Security-Policy": await csp(url.host),
           "X-Content-Type-Options": "nosniff",
           "Referrer-Policy": "no-referrer",
           "X-Robots-Tag": "noindex",
           "Strict-Transport-Security": HSTS,
         },
       });
+    }
+
+    if (request.method === "GET") {
+      const pwa = reponsePwa(p);   // manifeste, icônes, service worker : publics, sans réveiller le Durable Object
+      if (pwa) { horsRelais++; return pwa; }
     }
 
     if (p === "/donnees" && (request.method === "GET" || request.method === "OPTIONS")) {
@@ -390,7 +443,12 @@ export default {
       // Console sans jeton de session bien formé (robot, page d'une très vieille version) : refusée ici, sans réveiller
       // le Durable Object (chaque requête qui l'atteint compte dans son quota quotidien). Un tel jeton ne peut de
       // toute façon jamais être valide.
-      if (p.startsWith("/api/") && p !== "/api/connexion" && !/^[0-9a-f]{64}$/.test(porteur(request))) {
+      // (WebSocket : le navigateur ne peut pas ajouter d'en-tête Authorization, le jeton voyage dans le sous-protocole
+      // « jeton.<64 hexa> » ; il est remis ici en en-tête, comme pour toute autre requête de la console)
+      const sousProtocoles = (request.headers.get("Sec-WebSocket-Protocol") || "").split(",").map((x) => x.trim());
+      const jetonWs = p === "/api/ws" && request.headers.get("Upgrade") === "websocket"
+        ? (sousProtocoles.find((x) => x.startsWith("jeton.")) || "").slice(6) : "";
+      if (p.startsWith("/api/") && p !== "/api/connexion" && !/^[0-9a-f]{64}$/.test(jetonWs || porteur(request))) {
         horsRelais++;
         return json({ erreur: "session expirée : reconnectez-vous" }, 401);
       }
@@ -411,6 +469,7 @@ export default {
       try {
         const entetes = new Headers(request.headers);
         entetes.set("X-Hors-Relais", String(aRemettre));   // set : écrase toute valeur envoyée par le client
+        if (jetonWs) entetes.set("Authorization", "Bearer " + jetonWs);
         return await env.RELAIS.get(env.RELAIS.idFromName("carte")).fetch(new Request(request, { headers: entetes }));
       } catch {
         horsRelais += aRemettre + 1;   // + cette requête : le Worker l'a traitée, le Durable Object ne l'a pas comptée
@@ -433,12 +492,18 @@ export default {
 export class Relais {
   constructor(state, env) {
     this.env = env;
+    this.ctx = state;
     this.sql = state.storage.sql;
+    // « ping » du navigateur : la réponse est donnée sans réveiller le Durable Object (gratuit), elle garde le WebSocket ouvert
+    state.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
     this.conso = { requetes: 0, lectures: 0, ecritures: 0, horsRelais: 0 };
     // (par q() : les lignes lues par ces vérifications, refaites à chaque réveil, sont comptées elles aussi)
     this.q(`CREATE TABLE IF NOT EXISTS lignes (id INTEGER PRIMARY KEY AUTOINCREMENT, t INTEGER, txt TEXT)`);
     this.q(`CREATE TABLE IF NOT EXISTS commandes (id INTEGER PRIMARY KEY AUTOINCREMENT, texte TEXT, cree INTEGER)`);
     this.q(`CREATE TABLE IF NOT EXISTS etat (cle TEXT PRIMARY KEY, valeur TEXT)`);
+    // commandes planifiées depuis la console : « dans N min », « à HH:MM » une fois, « chaque jour à HH:MM »
+    this.q(`CREATE TABLE IF NOT EXISTS planif (id INTEGER PRIMARY KEY AUTOINCREMENT, c TEXT, mode TEXT, heure TEXT,
+                   fuseau TEXT, prochaine INTEGER, cree INTEGER)`);
     this.q(`CREATE TABLE IF NOT EXISTS echecs (ip TEXT PRIMARY KEY, n INTEGER, depuis INTEGER)`);
     // on ne garde que l'EMPREINTE du jeton de session : une fuite de la base ne donne accès à rien
     this.q(`CREATE TABLE IF NOT EXISTS sessions (empreinte TEXT PRIMARY KEY, cree INTEGER, expire INTEGER,
@@ -461,6 +526,14 @@ export class Relais {
     this.echanges = Array.isArray(m.ech) ? m.ech.filter(Number.isFinite).slice(-ECHANGES_GARDES) : [];
     this.rythmeCarte = Number(m.ry) || 0;
     this.maj = m.maj && typeof m.maj === "object" ? m.maj : null;
+    // Historiques gardés avec le reste (aucune écriture de plus) : commandes de la console, mises à jour, et les
+    // derniers échanges avec leur durée et la force du Wi-Fi (page « Réseau »)
+    this.histoCmd = Array.isArray(m.hc) ? m.hc.filter((x) => x && typeof x === "object").slice(-HISTO_CMD_GARDE) : [];
+    this.histoMaj = Array.isArray(m.hm) ? m.hm.filter((x) => x && typeof x === "object").slice(-HISTO_MAJ_GARDE) : [];
+    this.reseau = Array.isArray(m.res) ? m.res.filter((x) => Array.isArray(x) && x.length >= 3 && x.every(Number.isFinite)).slice(-RESEAU_GARDE) : [];
+    this.planifiees = this.q("SELECT id, c, mode, heure, fuseau, prochaine FROM planif ORDER BY prochaine");
+    this.dernierePoussee = 0;
+    this.messagesWs = 0;
     this.consoleVue = Number(m.cv) || 0;   // dernière requête de la page console (gardée avec le reste : la « veille »
                                            // de la carte en dépend même si le Durable Object s'est endormi entre-temps)
     this.derniereCommande = 0;   // dernière commande envoyée depuis la console
@@ -531,7 +604,8 @@ export class Relais {
     this.ecrire("memoire", JSON.stringify({ jour: this.jour, ...this.conso, vue: this.vue, uptime: this.uptime,
                                             purge: this.purge, sautees: this.lignesSautees,
                                             ech: this.echanges.slice(-12), ry: this.rythmeCarte, maj: this.maj,
-                                            cv: this.consoleVue }));
+                                            cv: this.consoleVue, hc: this.histoCmd, hm: this.histoMaj,
+                                            res: this.reseau.slice(-RESEAU_SAUVE) }));
   }
 
   // ---- nettoyage du journal, une fois par heure. Les deux requêtes suivent l'ordre des lignes (clé primaire) : elles
@@ -571,7 +645,8 @@ export class Relais {
 
   // ---- sessions de la console
   async empreinteMdp() {
-    return (await empreinteHex("console:" + this.env.MOT_DE_PASSE_CONSOLE)).slice(0, 32);
+    this.empMdp ||= (await empreinteHex("console:" + this.env.MOT_DE_PASSE_CONSOLE)).slice(0, 32);   // (le mot de passe ne change qu'avec un déploiement)
+    return this.empMdp;
   }
   async session(jeton, maintenant) {
     const mdp = this.env.MOT_DE_PASSE_CONSOLE;
@@ -694,8 +769,10 @@ export class Relais {
         if (corps.partout === true) {
           this.q("DELETE FROM sessions");
           this.ajouterLigne(maintenant, `» tous les appareils déconnectés de la console (${qui})`);
+          this.fermerWebSockets(null);
         } else {
           this.q("DELETE FROM sessions WHERE empreinte = ?", s.empreinte);
+          this.fermerWebSockets(s.empreinte);
         }
         return json({ ok: true });
       }
@@ -706,29 +783,22 @@ export class Relais {
         return m ? json({ version: m.version, tag: m.tag, taille: m.taille }) : json({ erreur: "aucune release avec firmware.json" }, 404);
       }
 
-      // ---- la page console lit le journal (et signale qu'elle est ouverte)
+      // ---- temps réel : la console ouvre un WebSocket, le relais lui pousse chaque changement (voir diffuser)
+      if (p === "/api/ws" && request.headers.get("Upgrade") === "websocket") {
+        if (this.ctx.getWebSockets().length >= WEBSOCKETS_MAX) return json({ erreur: "trop de consoles ouvertes" }, 429);
+        await this.empreinteMdp();   // (en cache pour les vérifications de session des poussées suivantes)
+        const [client, serveur] = Object.values(new WebSocketPair());
+        this.ctx.acceptWebSocket(serveur);
+        serveur.serializeAttachment({ e: s.empreinte, a: Number(url.searchParams.get("apres")) || 0, v: maintenant, r: 0 });
+        this.consoleVue = maintenant;
+        this.pousser(serveur, maintenant);
+        return new Response(null, { status: 101, webSocket: client, headers: { "Sec-WebSocket-Protocol": "mair" } });
+      }
+
+      // ---- la page console lit le journal (et signale qu'elle est ouverte) : secours quand le WebSocket ne s'ouvre pas
       if (p === "/api/journal" && request.method === "GET") {
         this.consoleVue = maintenant;
-        const apres = Number(url.searchParams.get("apres")) || 0;
-        let lignes;
-        if (apres > 0) lignes = this.q("SELECT id, t, txt FROM lignes WHERE id > ? ORDER BY id LIMIT 1000", apres);
-        else lignes = this.q("SELECT id, t, txt FROM lignes ORDER BY id DESC LIMIT 400").reverse();
-        const attente = this.q("SELECT COUNT(*) AS n FROM commandes")[0].n;
-        const parts = this.parts(), niveau = this.niveau();
-        return json({
-          lignes,
-          carte: { vue: this.vue || null, version: this.etat.version || null, uptime: this.uptime,
-                   liaison: Number(this.etat.liaison) || null,
-                   // délai annoncé à la carte avant son prochain échange, et ses derniers échanges (frise de la console)
-                   rythme: this.rythmeCarte || null, echanges: this.echanges },
-          maj: this.majVisible(maintenant),
-          commandesEnAttente: attente,
-          maintenant,
-          // la page règle son rythme sur celui-ci, et affiche le quota du jour (en %)
-          rythme: RYTHME_CONSOLE_MS[niveau],
-          quota: { niveau, requetes: Math.round(parts.requetes * 100), lectures: Math.round(parts.lectures * 100),
-                   ecritures: Math.round(parts.ecritures * 100), worker: Math.round(parts.worker * 100) },
-        });
+        return json(this.etatConsole(Number(url.searchParams.get("apres")) || 0, maintenant, url.searchParams.get("reseau") === "1"));
       }
 
       // ---- une commande tapée dans la console
@@ -736,22 +806,53 @@ export class Relais {
         let corps;
         try { corps = await request.json(); } catch { return json({ erreur: "requête illisible" }, 400); }
         const texte = normaliser((corps && corps.texte) || "");
-        if (!texte || texte.length > 100) return json({ erreur: "commande vide ou trop longue" }, 400);
-        if (!COMMANDES_AUTORISEES.includes(texte)) {
-          const mot = texte.split(" ")[0];
-          if (MOTS_USB.includes(mot)) {
-            return json({ erreur: `« ${mot} … » : réservée au câble USB (Wi-Fi, clé, relais, jeton, Bluetooth, effacements). ` +
-                                  "À distance : wifi scan et wifi connect. Touche « Aide » : la liste des commandes possibles." }, 403);
-          }
-          // Liste blanche stricte : seules les formes de COMMANDES_AUTORISEES partent à la carte (défense en profondeur,
-          // la carte les vérifie aussi de son côté).
-          return json({ erreur: `Commande inconnue : « ${texte.slice(0, 30)} ». Touche « Aide » : la liste des commandes possibles d'ici.` }, 403);
-        }
+        const refus = refusCommande(texte);
+        if (refus) return json({ erreur: refus.erreur }, refus.statut);
         const n = this.q("SELECT COUNT(*) AS n FROM commandes")[0].n;
         if (n >= MAX_COMMANDES_ATTENTE) return json({ erreur: "déjà trop de commandes en attente" }, 429);
-        this.q("INSERT INTO commandes (texte, cree) VALUES (?, ?)", texte, maintenant);
+        const idCmd = this.q("INSERT INTO commandes (texte, cree) VALUES (?, ?) RETURNING id", texte, maintenant)[0].id;
         this.ajouterLigne(maintenant, `» ${texte}   (console : ${qui})`);
+        this.noterCommande(idCmd, texte, maintenant, appareil(request.headers.get("User-Agent") || ""), false);
         this.consoleVue = this.derniereCommande = maintenant;
+        this.diffuser(maintenant, true);
+        return json({ ok: true });
+      }
+
+      // ---- commandes planifiées
+      if (p === "/api/planifier" && request.method === "POST") {
+        let corps;
+        try { corps = await request.json(); } catch { return json({ erreur: "requête illisible" }, 400); }
+        const texte = normaliser((corps && corps.texte) || "");
+        const refus = refusCommande(texte);
+        if (refus) return json({ erreur: refus.erreur }, refus.statut);
+        if (this.planifiees.length >= PLANIF_MAX) return json({ erreur: `déjà ${PLANIF_MAX} commandes planifiées` }, 429);
+        const mode = corps.mode;
+        let prochaine = null, heure = "", fuseau = "";
+        if (mode === "dans") {
+          const min = Math.floor(Number(corps.dans));
+          if (!(min >= 1 && min <= 1440)) return json({ erreur: "délai de 1 à 1440 minutes" }, 400);
+          prochaine = maintenant + min * 60000;
+        } else if (mode === "une" || mode === "jour") {
+          heure = String(corps.heure || ""); fuseau = String(corps.fuseau || "Europe/Paris");
+          prochaine = prochaineHeure(heure, fuseau, maintenant);
+          if (prochaine === null) return json({ erreur: "heure (HH:MM) ou fuseau horaire non valable" }, 400);
+        } else return json({ erreur: "mode inconnu" }, 400);
+        this.q("INSERT INTO planif (c, mode, heure, fuseau, prochaine, cree) VALUES (?, ?, ?, ?, ?, ?)", texte, mode, heure, fuseau, prochaine, maintenant);
+        this.ajouterLigne(maintenant, `» planification : « ${texte} » ${this.texteQuand(mode, heure, fuseau, prochaine)}   (console : ${qui})`);
+        await this.relirePlanif();
+        this.diffuser(maintenant, true);
+        return json({ ok: true });
+      }
+      if (p === "/api/planifier/supprimer" && request.method === "POST") {
+        let corps = {};
+        try { corps = await request.json(); } catch {}
+        const id = Number(corps.id);
+        const ligne = Number.isInteger(id) ? this.q("SELECT c FROM planif WHERE id = ?", id)[0] : null;
+        if (!ligne) return json({ erreur: "planification introuvable" }, 404);
+        this.q("DELETE FROM planif WHERE id = ?", id);
+        this.ajouterLigne(maintenant, `» planification annulée : « ${ligne.c} »   (console : ${qui})`);
+        await this.relirePlanif();
+        this.diffuser(maintenant, true);
         return json({ ok: true });
       }
 
@@ -759,6 +860,7 @@ export class Relais {
       if (p === "/api/effacer" && request.method === "POST") {
         this.q("DELETE FROM lignes");
         this.ajouterLigne(maintenant, `── journal vidé depuis la console (${qui}) ──`);
+        this.diffuser(maintenant, true);
         return json({ ok: true });
       }
       return json({ erreur: "inconnu" }, 404);
@@ -773,6 +875,10 @@ export class Relais {
     const boot = (request.headers.get("X-Boot") || "").slice(0, 32);
     const version = (request.headers.get("X-Version") || "").slice(0, 32);
     const perdues = Number(request.headers.get("X-Perdues")) || 0;
+    // durée du PRÉCÉDENT échange (ms, mesurée par la carte) et force du Wi-Fi (dBm) : page « Réseau » de la console
+    const rtt = Math.min(Math.max(Math.round(Number(request.headers.get("X-Rtt")) || 0), 0), 60000);
+    const rssiBrut = Math.round(Number(request.headers.get("X-Rssi")) || 0);
+    const rssi = rssiBrut >= -120 && rssiBrut < 0 ? rssiBrut : 0;
     const texte = (await request.text()).slice(-MAX_OCTETS_PAR_ENVOI);
     const aGarder = [];
     if (boot && boot !== this.etat.boot) {
@@ -812,6 +918,7 @@ export class Relais {
     }
     // Nouvelle version validée ou abandonnée par la carte (lignes de surveillerOta / retourAncienneVersion) : lues même
     // quand le journal n'est pas gardé (quota), pour que la console termine le suivi de la mise à jour.
+    this.suivreJournalMaj(lignes, maintenant);
     const m = this.maj;
     if (m && m.etape === "redemarree") {
       for (const l of lignes) {
@@ -824,11 +931,18 @@ export class Relais {
     this.vue = maintenant;
     this.echanges.push(maintenant);
     if (this.echanges.length > ECHANGES_GARDES) this.echanges.splice(0, this.echanges.length - ECHANGES_GARDES);
+
     this.uptime = Math.round(millis / 1000);
     if (version) this.ecrire("version", version);
     // commandes en attente : remises UNE seule fois (si la réponse se perd, la commande est perdue, jamais doublée)
     const cmds = this.q("SELECT id, texte FROM commandes ORDER BY id");
-    if (cmds.length) this.q("DELETE FROM commandes WHERE id <= ?", cmds[cmds.length - 1].id);
+    if (cmds.length) {
+      this.q("DELETE FROM commandes WHERE id <= ?", cmds[cmds.length - 1].id);
+      // historique : « prise par la carte » à cet instant ; sa réponse sera la 1re ligne du journal après la ligne l
+      const l = this.q("SELECT MAX(id) AS m FROM lignes")[0].m || 0;
+      for (const h of this.histoCmd) if (!h.p && h.i <= cmds[cmds.length - 1].id) { h.p = maintenant; h.l = l; }
+    }
+    this.noterFinMaj();
     // « presque direct » (un échange toutes les 2 s, 1 s juste après une commande) seulement hors mode économie ;
     // « veille » (5 s) : console vue dans les 3 dernières minutes (onglet caché un moment, page rechargée)
     const normal = this.niveau() === 0;
@@ -837,6 +951,9 @@ export class Relais {
     const veille = normal && !live && maintenant - this.consoleVue < CONSOLE_VEILLE_MS;
     const recente = Number(request.headers.get("X-Proto")) >= 2;
     this.rythmeCarte = rythmeAnnonce({ live, vite, veille, recente });
+    // page « Réseau » : heure de l'échange, durée du précédent (ms), Wi-Fi (dBm), délai annoncé avant le suivant (ms)
+    this.reseau.push([maintenant, rtt, rssi, this.rythmeCarte]);
+    if (this.reseau.length > RESEAU_GARDE) this.reseau.splice(0, this.reseau.length - RESEAU_GARDE);
     // now : heure du relais (secondes UNIX), pour que la carte puisse régler son horloge quand AirCarto ne répond pas
     const reponse = { live, vite, veille, cmds: cmds.map((c) => c.texte), now: Math.floor(maintenant / 1000) };
     // calibrage : seulement pour une carte qui le connaît (en-tête X-Cal), et seulement s'il a changé pour elle
@@ -848,7 +965,150 @@ export class Relais {
         if (versionCarte !== String(cal.v)) reponse.cal = cal;
       }
     }
+    this.diffuser(maintenant);
     return json(reponse);
+  }
+
+  // ---- état complet de la console : ce que /api/journal rend, et ce que le relais pousse par WebSocket
+  etatConsole(apres, maintenant, avecReseau) {
+    let lignes;
+    if (apres > 0) lignes = this.q("SELECT id, t, txt FROM lignes WHERE id > ? ORDER BY id LIMIT 1000", apres);
+    else lignes = this.q("SELECT id, t, txt FROM lignes ORDER BY id DESC LIMIT 400").reverse();
+    const attente = this.q("SELECT COUNT(*) AS n FROM commandes")[0].n;
+    const parts = this.parts(), niveau = this.niveau();
+    const maj = this.majVisible(maintenant);
+    const rep = {
+      lignes,
+      carte: { vue: this.vue || null, version: this.etat.version || null, uptime: this.uptime,
+               liaison: Number(this.etat.liaison) || null,
+               // délai annoncé à la carte avant son prochain échange, et ses derniers échanges (frise de la console)
+               rythme: this.rythmeCarte || null, echanges: this.echanges },
+      maj,
+      commandesEnAttente: attente,
+      maintenant,
+      // la page règle son rythme sur celui-ci, et affiche le quota du jour (en %)
+      rythme: RYTHME_CONSOLE_MS[niveau],
+      quota: { niveau, requetes: Math.round(parts.requetes * 100), lectures: Math.round(parts.lectures * 100),
+               ecritures: Math.round(parts.ecritures * 100), worker: Math.round(parts.worker * 100) },
+      historique: { commandes: this.histoCmd, majs: this.histoMaj },
+      planifiees: this.planifiees,
+    };
+    if (avecReseau) rep.reseau = this.reseau;
+    return rep;
+  }
+
+  // ---- historique des commandes de la console
+  noterCommande(id, texte, maintenant, app, planifiee) {
+    this.histoCmd.push({ i: id, c: texte, t: maintenant, p: 0, l: 0, a: app, pl: planifiee });
+    if (this.histoCmd.length > HISTO_CMD_GARDE) this.histoCmd.splice(0, this.histoCmd.length - HISTO_CMD_GARDE);
+  }
+
+  // ---- historique des mises à jour : une entrée quand une mise à jour se termine (validée ou échouée), une seule fois
+  noterFinMaj() {
+    const m = this.maj;
+    if (!m || m.archive || !["validee", "echec"].includes(m.etape)) return;
+    m.archive = true;
+    this.histoMaj.push({ v: m.version || 0, va: Number(m.versionAvant) || 0, tag: m.tag || "", ok: m.etape === "validee",
+                         raison: m.raison || "", t0: m.tVerif || m.debut || 0, td: m.debut || 0, tf: m.tFin || 0,
+                         tr: m.tRedemarrage || 0, tc: m.tReconnexion || 0, fin: m.t || 0, taille: m.total || 0, recu: m.recu || 0, tp: m.tPrep || 0 });
+    if (this.histoMaj.length > HISTO_MAJ_GARDE) this.histoMaj.splice(0, this.histoMaj.length - HISTO_MAJ_GARDE);
+  }
+
+  // ---- temps réel : WebSocket « hibernation » (le Durable Object peut s'endormir sans les fermer)
+  // Pousse l'état à toutes les consoles ouvertes, au plus toutes les DIFFUSION_MIN_MS (la dernière poussée retardée part
+  // quand même, par un petit minuteur) ; force = tout de suite (commande envoyée, planification...).
+  diffuser(maintenant, force = false) {
+    const prises = this.ctx.getWebSockets();
+    if (!prises.length) return;
+    if (!force && maintenant - this.dernierePoussee < DIFFUSION_MIN_MS) {
+      if (!this.minuteurPoussee) {
+        this.minuteurPoussee = setTimeout(() => { this.minuteurPoussee = 0; this.diffuser(Date.now(), true); }, DIFFUSION_MIN_MS);
+      }
+      return;
+    }
+    this.dernierePoussee = maintenant;
+    for (const ws of prises) this.pousser(ws, maintenant);
+  }
+  pousser(ws, maintenant) {
+    let att;
+    try { att = ws.deserializeAttachment() || {}; } catch { att = {}; }
+    // la session peut avoir été fermée ailleurs (déconnexion, mot de passe changé, expiration) : contrôlée 1 fois par minute
+    if (maintenant - (att.v || 0) >= 60000 || !att.e) {
+      const r = att.e ? this.q("SELECT expire, mdp FROM sessions WHERE empreinte = ?", att.e) : [];
+      if (!r.length || r[0].expire < maintenant || r[0].mdp !== this.empMdp) { try { ws.close(4401, "session expirée"); } catch {} return; }
+      att.v = maintenant;
+    }
+    const rep = this.etatConsole(att.a || 0, maintenant, !!att.r);
+    if (rep.lignes.length) att.a = rep.lignes[rep.lignes.length - 1].id;
+    try { ws.serializeAttachment(att); ws.send(JSON.stringify(rep)); } catch {}
+  }
+  fermerWebSockets(empreinte) {
+    for (const ws of this.ctx.getWebSockets()) {
+      let att = {};
+      try { att = ws.deserializeAttachment() || {}; } catch {}
+      if (!empreinte || att.e === empreinte) { try { ws.close(4401, "déconnecté"); } catch {} }
+    }
+  }
+  // Messages de la console (courts) : « vu » (la page est ouverte et active : la carte reste en direct), « res1 » / « res0 »
+  // (la page Réseau est ouverte ou fermée). 20 messages reçus comptent pour une requête chez Cloudflare.
+  async webSocketMessage(ws, message) {
+    const maintenant = Date.now();
+    this.jourCourant(maintenant);
+    if (++this.messagesWs >= 20) { this.messagesWs = 0; this.conso.requetes++; }
+    if (typeof message !== "string" || message.length > 20) return;
+    if (message === "vu") {
+      this.consoleVue = maintenant;
+      this.diffuser(maintenant);
+    } else if (message === "res1" || message === "res0") {
+      let att = {};
+      try { att = ws.deserializeAttachment() || {}; } catch {}
+      att.r = message === "res1" ? 1 : 0;
+      try { ws.serializeAttachment(att); } catch {}
+      if (att.r) this.pousser(ws, maintenant);
+    }
+    this.sauver(maintenant);
+  }
+  async webSocketClose(ws) { try { ws.close(); } catch {} }
+  async webSocketError(ws) { try { ws.close(); } catch {} }
+
+  // ---- commandes planifiées
+  texteQuand(mode, heure, fuseau, prochaine) {
+    if (mode === "jour") return `chaque jour à ${heure} (${fuseau})`;
+    if (mode === "une") return `à ${heure} (${fuseau})`;
+    return `dans ${Math.round((prochaine - Date.now()) / 60000)} min`;
+  }
+  async relirePlanif() {
+    this.planifiees = this.q("SELECT id, c, mode, heure, fuseau, prochaine FROM planif ORDER BY prochaine");
+    const prochaine = this.planifiees.length ? this.planifiees[0].prochaine : 0;
+    if (prochaine) await this.ctx.storage.setAlarm(prochaine);
+    else await this.ctx.storage.deleteAlarm();
+  }
+  async alarm() {
+    const maintenant = Date.now();
+    this.jourCourant(maintenant);
+    this.conso.requetes++;
+    for (const t of this.q("SELECT id, c, mode, heure, fuseau, prochaine FROM planif WHERE prochaine <= ? ORDER BY prochaine", maintenant)) {
+      const retard = maintenant - t.prochaine;
+      if (retard > PLANIF_RETARD_MAX_MS) {
+        this.ajouterLigne(maintenant, `» planification « ${t.c} » ignorée : le relais n'a pas pu l'envoyer à l'heure (retard de ${Math.round(retard / 60000)} min)`);
+      } else if (this.q("SELECT COUNT(*) AS n FROM commandes")[0].n >= MAX_COMMANDES_ATTENTE) {
+        this.ajouterLigne(maintenant, `» planification « ${t.c} » ignorée : trop de commandes déjà en attente`);
+      } else {
+        const id = this.q("INSERT INTO commandes (texte, cree) VALUES (?, ?) RETURNING id", t.c, maintenant)[0].id;
+        this.ajouterLigne(maintenant, `» ${t.c}   (planifiée)`);
+        this.noterCommande(id, t.c, maintenant, "planification", true);
+      }
+      if (t.mode === "jour") {
+        const suivante = prochaineHeure(t.heure, t.fuseau, maintenant);
+        if (suivante) this.q("UPDATE planif SET prochaine = ? WHERE id = ?", suivante, t.id);
+        else this.q("DELETE FROM planif WHERE id = ?", t.id);
+      } else {
+        this.q("DELETE FROM planif WHERE id = ?", t.id);
+      }
+    }
+    await this.relirePlanif();
+    this.diffuser(maintenant, true);
+    this.sauver(maintenant, true);
   }
 
   // ---- suivi d'une mise à jour (mémoire seulement : perdu si le Durable Object s'endort, ce qui n'arrive pas tant que
@@ -858,8 +1118,13 @@ export class Relais {
     // Taille : celle annoncée par GitHub, sinon celle du manifeste que la carte vient de lire (sans taille, la console
     // montre une barre « en cours » et les octets reçus, jamais un pourcentage inventé).
     const attendue = this.tailleAttendue && this.tailleAttendue.tag === tag ? this.tailleAttendue.taille : 0;
+    const avant = this.maj;
+    const enAmont = avant && ["verification", "preparation"].includes(avant.etape) && maintenant - avant.t < 120000;
+    const tVerif = enAmont ? avant.debut : maintenant;
     const m = this.maj = { etape: "telechargement", tag, version, versionAvant: this.etat.version || null,
-                           debut: maintenant, recu: 0, total: total || attendue, t: maintenant };
+                           debut: maintenant, recu: 0, total: total || attendue, t: maintenant, tVerif,
+                           tPrep: enAmont ? avant.tPrep || 0 : 0 };
+    const relais = this;
     // Les octets sont comptés au moment où la carte les demande (flux tiré à la demande, sans file d'attente) et par
     // morceaux de 8 Ko : le compteur suit ce que la carte a vraiment reçu, pas ce que le relais a déjà lu chez GitHub.
     const lecteur = corps.getReader();
@@ -873,6 +1138,7 @@ export class Relais {
             if (done) {
               sortie.close();
               if (m.etape === "telechargement") { m.etape = "installation"; m.tFin = m.t = Date.now(); }
+              relais.diffuser(m.t, true);
               return;
             }
             reste = value;
@@ -881,6 +1147,7 @@ export class Relais {
           reste = reste.subarray(part.byteLength);
           m.recu += part.byteLength; m.t = Date.now();
           sortie.enqueue(part);
+          relais.diffuser(m.t);   // la barre de la console avance au rythme de la carte
         } catch (e) {
           echec("téléchargement interrompu chez GitHub");
           sortie.error(e);
@@ -894,15 +1161,50 @@ export class Relais {
   noterVerification(m, maintenant) {
     // la carte a demandé le manifeste (« maj » ou « maj installer ») ; le téléchargement, s'il vient, prend la suite
     if (m && Number.isInteger(m.taille)) this.tailleAttendue = { tag: m.tag, taille: m.taille };
-    if (this.maj && ["telechargement", "installation"].includes(this.maj.etape) && maintenant - this.maj.t < 120000) return;
+    if (this.maj && ["preparation", "telechargement", "installation"].includes(this.maj.etape) && maintenant - this.maj.t < 120000) return;
     this.maj = { etape: "verification", tag: m ? m.tag : null, version: m ? m.version : null,
-                 versionAvant: this.etat.version || null, debut: maintenant, t: maintenant };
+                 versionAvant: this.etat.version || null, debut: maintenant, t: maintenant,
+                 total: m && Number.isInteger(m.taille) ? m.taille : 0 };   // (taille connue d'avance : la console dimensionne ses barres)
+    this.diffuser(maintenant, true);
+  }
+  // Ce que la carte écrit dans son journal pendant la mise à jour fait avancer le suivi sans attendre un délai :
+  //  - « signature OK » / « préparation de l'emplacement » : la signature est bonne, la carte efface sa mémoire
+  //    (étape « preparation », avant le téléchargement) ;
+  //  - « à jour » / « Pour l'installer » : simple recherche terminée, plus rien à suivre ;
+  //  - refus, annulation, relais injoignable... : la mise à jour est arrêtée, avec la raison.
+  // Lues même quand le journal n'est pas gardé (quota).
+  suivreJournalMaj(lignes, maintenant) {
+    for (const brute of lignes) {
+      const tab = brute.indexOf("\t");
+      const l = tab > 0 ? brute.slice(tab + 1) : brute;
+      const m = this.maj;
+      if (!m) return;
+      const amont = m.etape === "verification" || m.etape === "preparation";
+      if (m.etape === "verification" && /signature OK\)|préparation de l'emplacement/.test(l)) {
+        m.etape = "preparation"; m.tPrep = m.t = maintenant;
+        this.diffuser(maintenant, true);
+      } else if (amont && /La carte est à jour|Pour l'installer : maj installer/.test(l)) {
+        this.maj = null;
+        this.diffuser(maintenant, true);
+        return;
+      } else if ((amont || m.etape === "telechargement" || m.etape === "installation") &&
+                 /REFUSÉE|ANNULÉE|Mise à jour impossible|préparation impossible|téléchargement refusé|manifeste illisible|pas de manifeste|relais injoignable/.test(l)) {
+        m.etape = "echec"; m.raison = l.replace(/^Mise à jour\s*(REFUSÉE|ANNULÉE)?\s*:?\s*/, "").slice(0, 140) || "refusée par la carte";
+        m.t = maintenant;
+        this.diffuser(maintenant, true);
+        return;
+      }
+    }
   }
   majVisible(maintenant) {
     const m = this.maj;
     if (!m) return null;
-    // vérification sans téléchargement derrière (simple « maj », ou carte déjà à jour) : plus rien à suivre après 45 s
+    // vérification sans téléchargement derrière (journal muet, ou ancienne version de la carte) : plus rien à suivre après 45 s
     if (m.etape === "verification" && maintenant - m.t > 45000) return null;
+    // signature bonne mais le téléchargement ne démarre pas (effacement : 2 à 5 s d'habitude)
+    if (m.etape === "preparation" && maintenant - m.t > 90000) {
+      m.etape = "echec"; m.raison = "le téléchargement n'a pas démarré après la vérification"; m.t = maintenant;
+    }
     // téléchargement coupé par la carte et jamais repris, ou plus aucun octet depuis 2 min : arrêté
     if (m.etape === "telechargement" && m.coupe && maintenant - m.coupe > 30000) {
       m.etape = "echec"; m.raison = "la carte a coupé la connexion"; m.t = maintenant;
@@ -911,6 +1213,7 @@ export class Relais {
     }
     // installation sans redémarrage au bout de 3 min : la carte a sans doute refusé l'image (empreinte, signature)
     if (m.etape === "installation" && maintenant - m.t > 180000) { m.etape = "echec"; m.raison = "aucun redémarrage après le téléchargement"; m.t = maintenant; }
+    this.noterFinMaj();
     if (maintenant - m.t > MAJ_VISIBLE_MS) { this.maj = null; return null; }
     return m;
   }

@@ -4,7 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
-<meta name="theme-color" content="#0f1c2b">
+<meta name="theme-color" content="#0f1c2b" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#e9eff0" media="(prefers-color-scheme: light)">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icone-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="M'Air">
 <title>Console · La Bonne M'Air</title>
 <!-- Icône d'onglet : le logo LED de la carte (fabriquée par outils/icones.html). Écrite dans la page (data:) :
      la politique de sécurité n'autorise aucun fichier extérieur. -->
@@ -188,6 +194,13 @@
   .barre.indet b { width: 35% !important; position: absolute; transition: none; animation: va-et-vient 1.4s ease-in-out infinite alternate; }
   @keyframes va-et-vient { from { left: 0; } to { left: 65%; } }
   @media (prefers-reduced-motion: reduce) { .barre.indet b { animation: none; left: 32%; } .barre b { transition: none; } }
+  /* « pas encore commencé, mais ça va commencer » : un simple point au début de la barre */
+  .barre.point b { width: 8px !important; border-radius: 50%; transition: none; animation: clignote 1.2s ease-in-out infinite; }
+  .barre.fine { height: 4px; }
+  .barre.fine b { background: var(--atmo-moyen); }
+  .barre.fine.fige b { background: var(--danger); }
+  .maj-total { display: grid; gap: 6px; }
+  .maj-total-haut { display: flex; justify-content: space-between; color: var(--brume); font-size: 12.5px; }
   .maj-pied { display: flex; justify-content: space-between; gap: 12px; color: var(--brume); font-size: 12.5px; }
   .maj-pied button { border: 0; background: none; color: var(--brume); text-decoration: underline; padding: 0; font-size: 12.5px; }
 
@@ -259,8 +272,96 @@
   }
   @media (max-width: 380px) { .touches.compact { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   /* au doigt : cibles d'au moins 44 px */
+  /* ---------------- boutons du bandeau, fenêtres « Outils » et « Palette de commandes » */
+  .bouton-haut { padding: 8px 14px; border-radius: 9px; border: 1px solid var(--touche-bord); background: transparent;
+    color: var(--brume); font-size: 13.5px; white-space: nowrap; }
+  .bouton-haut:hover { color: var(--texte); }
+  .bouton-haut kbd { font: 11.5px var(--mono); padding: 1px 5px; margin-left: 6px; border-radius: 5px; border: 1px solid var(--touche-bord); }
+  .bouton-haut .court { display: none; font-size: 19px; line-height: 1; }
+  dialog { color: var(--texte); background: var(--plaque); border: 1px solid var(--touche-bord); border-radius: 16px; padding: 0;
+    box-shadow: 0 40px 80px -30px #000; }
+  dialog::backdrop { background: #02080ccc; }
+  #outils { width: min(940px, calc(100vw - 24px)); height: min(720px, calc(100dvh - 32px)); }
+  #outils[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+  .outils-tete { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; padding: 14px 18px; border-bottom: 1px solid var(--trait); }
+  .outils-tete h2 { font-size: 21px; }
+  #outilsOnglets { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; }
+  #outilsOnglets button { padding: 7px 14px; border-radius: 9px; border: 1px solid transparent; background: transparent; color: var(--brume); font-size: 14px; }
+  #outilsOnglets button[aria-selected="true"] { color: var(--texte); background: var(--touche); border-color: var(--touche-bord); font-weight: 600; }
+  .outils-corps { min-height: 0; overflow-y: auto; padding: 18px; }
+  .outils-corps section { display: grid; gap: 14px; align-content: start; }
+  .outils-corps h3 { font-size: 16px; }
+  .outils-corps p { margin: 0; }
+  .vide-liste { color: var(--brume); font-size: 14px; }
+  .liste { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .liste li { display: grid; gap: 4px; padding: 10px 12px; border-radius: 10px; background: var(--touche); border: 1px solid var(--trait); }
+  .ligne-haut { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+  .ligne-haut code { font: 13px var(--mono); color: var(--led); }
+  .ligne-bas { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; color: var(--brume); font-size: 13px; }
+  .badge { font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--touche-bord); color: var(--brume); }
+  .badge.ok { color: var(--atmo-moyen); border-color: color-mix(in srgb, var(--atmo-moyen) 50%, transparent); }
+  .badge.ko { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
+  .petit-bouton { padding: 5px 11px; border-radius: 8px; border: 1px solid var(--touche-bord); background: transparent; font-size: 13px; color: var(--texte); }
+  .petit-bouton:hover { border-color: var(--brume); }
+  .petit-bouton.danger { color: var(--danger); }
+  .petit-bouton.attente { background: var(--danger-fond); border-color: var(--danger); color: var(--danger); }
+  .l.vise { background: color-mix(in srgb, var(--led) 22%, transparent); box-shadow: inset 3px 0 0 var(--led); }
+  /* historique des mises à jour : une barre par phase */
+  .phases { display: flex; height: 10px; border-radius: 5px; overflow: hidden; gap: 2px; background: var(--trait); }
+  .phases i { display: block; height: 100%; min-width: 3px; }
+  .phases .p1, .legende .p1 { background: #6f8fa3; } .phases .p2, .legende .p2 { background: var(--led); }
+  .phases .p3, .legende .p3 { background: var(--atmo-degrade); } .phases .p4, .legende .p4 { background: var(--atmo-moyen); }
+  .phases .p5, .legende .p5 { background: #9d7dff; }
+  .legende i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
+  .legende { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 12.5px; color: var(--brume); }
+  .legende b { font-weight: 500; color: var(--texte); }
+  .bloc-retour { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 12px 14px;
+    border-radius: 10px; border: 1px solid var(--trait); }
+  /* page Réseau */
+  .graphique { display: grid; gap: 4px; }
+  .graphique canvas { display: block; width: 100%; height: 96px; border-radius: 8px; background: var(--ecran); }
+  .graphique h3 { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; font-weight: 500; color: var(--brume); }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px; margin: 0; }
+  .stats div { padding: 10px 12px; border-radius: 10px; background: var(--touche); border: 1px solid var(--trait); }
+  .stats dt { color: var(--brume); font-size: 12.5px; }
+  .stats dd { margin: 2px 0 0; font: 600 17px var(--titre); }
+  .stats dd small { font: 400 12.5px var(--texte-police); color: var(--brume); }
+  /* planification */
+  #formPlanif { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; align-items: end; padding: 14px; border-radius: 10px; border: 1px solid var(--trait); }
+  #formPlanif label { display: grid; gap: 4px; font-size: 13px; color: var(--brume); }
+  #formPlanif select, #formPlanif input { padding: 9px 10px; border-radius: 8px; border: 1px solid var(--touche-bord); background: var(--touche); font-size: 15px; min-width: 0; }
+  #planRetour { min-height: 1.4em; font-size: 13.5px; color: var(--brume); }
+  #planRetour.err { color: var(--danger); } #planRetour.ok { color: var(--atmo-moyen); }
+  /* palette de commandes (Ctrl+K) */
+  #palette { width: min(580px, calc(100vw - 24px)); margin: 12vh auto auto; }
+  #palette[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); max-height: min(520px, 76dvh); }
+  #paletteRecherche { width: 100%; padding: 15px 18px; border: 0; border-bottom: 1px solid var(--trait); background: transparent; font-size: 17px; border-radius: 16px 16px 0 0; }
+  #paletteRecherche:focus-visible { outline: none; }
+  #paletteListe { list-style: none; margin: 0; padding: 6px; overflow-y: auto; }
+  #paletteListe li { display: grid; gap: 1px; padding: 9px 12px; border-radius: 9px; cursor: pointer; }
+  #paletteListe li[aria-selected="true"] { background: var(--touche); box-shadow: inset 3px 0 0 var(--led); }
+  #paletteListe li.grise { opacity: .5; }
+  #paletteListe small { color: var(--brume); font-size: 12.5px; }
+  #paletteListe li.confirme small { color: var(--danger); }
+  #paletteListe code { font: 12px var(--mono); color: var(--led); margin-left: 8px; }
+  #paletteVide { padding: 16px 18px; color: var(--brume); }
+  @media (max-width: 860px) {
+    #outils { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; border-radius: 0; border: 0; }
+    #outilsOnglets { order: 3; flex-basis: 100%; flex-wrap: nowrap; overflow-x: auto; }
+    #outilsOnglets button { flex: none; }
+    #palette { margin-top: 6vh; }
+    .bouton-haut .long, .menu > summary .long { display: none; }
+    .bouton-haut .court { display: inline; }
+    .bouton-haut, .menu > summary { padding: 8px 11px; }
+    .session { gap: 6px; }
+  }
+  /* application installée : le bandeau passe sous l'encoche et la barre d'état */
+  @media (display-mode: standalone) {
+    .bandeau { padding-top: max(14px, env(safe-area-inset-top)); }
+  }
+
   @media (pointer: coarse) {
-    .outil, .menu > summary, .lien-bouton { min-height: 44px; }
+    .outil, .menu > summary, .lien-bouton, .bouton-haut, .petit-bouton { min-height: 44px; }
     .case { min-height: 44px; }
     .touches.compact .touche { min-height: 52px; }
     .alerte button { min-height: 44px; }
@@ -312,12 +413,15 @@
       </div>
     </div>
     <div class="session">
+      <button type="button" class="bouton-haut" id="ouvrirPalette" title="Chercher une commande ou un outil (Ctrl+K)" aria-label="Rechercher une commande ou un outil"><span class="long">Rechercher<kbd>Ctrl K</kbd></span><span class="court" aria-hidden="true">⌕</span></button>
+      <button type="button" class="bouton-haut" id="ouvrirOutils" title="Commandes envoyées, mises à jour, réseau, planification">Outils</button>
       <details class="menu" id="menuSession">
-        <summary>Session et quota</summary>
+        <summary>Session<span class="long"> et quota</span></summary>
         <div class="menu-corps">
           <div class="quota" id="quota"><p>Quota Cloudflare du jour : pas encore lu.</p></div>
           <p id="quotaNote"></p>
           <button type="button" class="lien-bouton" id="deconnexion">Se déconnecter de cet appareil</button>
+          <button type="button" class="lien-bouton" id="installer" hidden>Installer l'application</button>
           <button type="button" class="lien-bouton danger" id="partout">Déconnecter tous les appareils</button>
         </div>
       </details>
@@ -337,8 +441,12 @@
         <ol class="etapes" id="majEtapes">
           <li>Vérification</li><li>Téléchargement</li><li>Installation</li><li>Redémarrage</li><li>Validation</li>
         </ol>
-        <div class="barre" id="majBarre" role="progressbar" aria-label="Téléchargement du programme" aria-valuemin="0" aria-valuemax="100" hidden><b id="majBarreRemplie"></b></div>
+        <div class="barre" id="majBarre" role="progressbar" aria-label="Étape en cours" aria-valuemin="0" aria-valuemax="100" hidden><b id="majBarreRemplie"></b></div>
         <p id="majTexte"></p>
+        <div class="maj-total" id="majTotal" hidden>
+          <div class="maj-total-haut"><span>Progression totale</span><span id="majTotalPct"></span></div>
+          <div class="barre fine" id="majTotale" role="progressbar" aria-label="Progression totale de la mise à jour" aria-valuemin="0" aria-valuemax="100"><b id="majTotaleRemplie"></b></div>
+        </div>
         <div class="maj-pied"><span id="majPied"></span><button type="button" id="majFermer">Masquer</button></div>
       </section>
 
@@ -365,6 +473,73 @@
     <button type="button" role="tab" id="ongletJournal" data-vue="journal" aria-selected="false">Journal <span class="nb" id="nonLues" hidden></span></button>
   </nav>
 </main>
+<dialog id="outils" aria-labelledby="outilsTitre">
+  <div class="outils-tete">
+    <h2 id="outilsTitre">Outils</h2>
+    <div id="outilsOnglets" role="tablist" aria-label="Outils">
+      <button type="button" role="tab" data-p="commandes" aria-selected="true">Commandes envoyées</button>
+      <button type="button" role="tab" data-p="majs" aria-selected="false">Mises à jour</button>
+      <button type="button" role="tab" data-p="reseau" aria-selected="false">Réseau</button>
+      <button type="button" role="tab" data-p="planif" aria-selected="false">Planifier</button>
+    </div>
+    <button type="button" class="petit-bouton" id="outilsFermer">Fermer</button>
+  </div>
+  <div class="outils-corps">
+    <section id="p-commandes">
+      <p class="discret">Les 20 dernières commandes envoyées depuis la console, et le moment où la carte les a prises.</p>
+      <p class="vide-liste" id="videCommandes">Aucune commande envoyée depuis le dernier démarrage du relais.</p>
+      <ul class="liste" id="listeCommandes"></ul>
+    </section>
+    <section id="p-majs" hidden>
+      <div class="bloc-retour">
+        <p id="majsVersion"></p>
+        <button type="button" class="petit-bouton" id="retourVersion">Revenir à la version précédente</button>
+      </div>
+      <p class="discret">Chaque mise à jour, avec le temps passé à chaque étape : vérification, téléchargement, installation et redémarrage, reconnexion, validation.</p>
+      <p class="vide-liste" id="videMajs">Aucune mise à jour suivie depuis le dernier démarrage du relais.</p>
+      <ul class="liste" id="listeMajs"></ul>
+    </section>
+    <section id="p-reseau" hidden>
+      <p class="discret" id="reseauNote"></p>
+      <dl class="stats" id="reseauStats"></dl>
+      <div class="graphique"><h3><span>Temps entre deux échanges</span><span id="legIntervalles"></span></h3><canvas id="gIntervalles" role="img" aria-label="Temps entre deux échanges de la carte"></canvas></div>
+      <div class="graphique"><h3><span>Durée d'un échange</span><span id="legDuree"></span></h3><canvas id="gDuree" role="img" aria-label="Durée d'un échange avec le relais"></canvas></div>
+      <div class="graphique"><h3><span>Force du Wi-Fi</span><span id="legWifi"></span></h3><canvas id="gWifi" role="img" aria-label="Force du signal Wi-Fi de la carte"></canvas></div>
+    </section>
+    <section id="p-planif" hidden>
+      <p class="discret">La commande part du relais à l'heure choisie ; la carte la prend à son échange suivant (20 s au plus). Elle est vérifiée comme une commande envoyée à la main.</p>
+      <form id="formPlanif">
+        <label>Commande
+          <select id="planCommande"></select>
+        </label>
+        <label>Quand
+          <select id="planMode">
+            <option value="dans">Dans un délai</option>
+            <option value="une">Une fois, à une heure</option>
+            <option value="jour">Chaque jour, à une heure</option>
+          </select>
+        </label>
+        <label id="planDansChamp">Minutes
+          <input id="planDans" type="number" min="1" max="1440" value="10" inputmode="numeric">
+        </label>
+        <label id="planHeureChamp" hidden>Heure
+          <input id="planHeure" type="time" value="03:00">
+        </label>
+        <button type="submit" class="principal" id="planEnvoyer">Planifier</button>
+      </form>
+      <p id="planRetour" role="status"></p>
+      <h3>Planifiées</h3>
+      <p class="vide-liste" id="videPlanif">Aucune commande planifiée.</p>
+      <ul class="liste" id="listePlanif"></ul>
+    </section>
+  </div>
+</dialog>
+
+<dialog id="palette" aria-label="Palette de commandes">
+  <input id="paletteRecherche" type="search" role="combobox" aria-expanded="true" aria-controls="paletteListe" aria-autocomplete="list"
+         placeholder="Chercher une commande ou un outil" autocomplete="off" spellcheck="false">
+  <ul id="paletteListe" role="listbox" aria-label="Résultats"></ul>
+</dialog>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
@@ -420,6 +595,8 @@ const GROUPES = [
     { c: "maj", nom: "Chercher une mise à jour", aide: "Compare avec la dernière version publiée", attente: 30 },
     { c: "maj installer", nom: "Installer la mise à jour", aide: "Vérification de la version publiée…", attente: 30, prudente: true,
       question: "Appuie encore pour installer : la carte redémarre" },
+    { c: "maj retour", nom: "Revenir à la version précédente", aide: "Reprend l'autre emplacement de la carte", attente: 60, prudente: true,
+      question: "Appuie encore pour revenir en arrière : la carte redémarre" },
     { c: "reboot", nom: "Redémarrer la carte", aide: "Mesures gardées en mémoire", attente: 300, prudente: true, large: true,
       question: "Appuie encore pour redémarrer" },
   ] },
@@ -455,7 +632,11 @@ const poster = (chemin, corps) => api(chemin, { method: "POST", headers: { "Cont
 function oublierJeton() { localStorage.removeItem("jeton"); sessionStorage.removeItem("jeton"); jeton = ""; }
 function deconnecter(msg) {
   oublierJeton();
-  clearTimeout(minuterie);
+  clearTimeout(minuterie); clearTimeout(wsMinuterie); clearInterval(wsBattement);
+  if (ws) { const vieux = ws; ws = null; try { vieux.close(); } catch {} }
+  tempsReel = false; historique = { commandes: [], majs: [] }; planifiees = []; reseau = [];
+  if ($("outils").open) $("outils").close();
+  if ($("palette").open) $("palette").close();
   const revient = $("connexion").hidden;   // on quitte la console (pas un mot de passe faux)
   $("console").hidden = true; $("connexion").hidden = false;
   $("erreurConnexion").textContent = msg || "";
@@ -585,7 +766,7 @@ function majTouches() {
       else if (installee && publiee.version <= installee) { aide = "La carte est à jour (" + installee + ")"; inactive = true; }
       else aide = "Version " + publiee.version + " publiée";
       // « maj » (simple recherche) passe aussi par l'étape « verification » : elle ne doit pas bloquer l'installation
-      if (majCourante && ["commande", "telechargement", "installation", "redemarree"].includes(majCourante.etape)) { aide = "Mise à jour en cours"; inactive = true; }
+      if (majCourante && ["commande", "preparation", "telechargement", "installation", "redemarree"].includes(majCourante.etape)) { aide = "Mise à jour en cours"; inactive = true; }
     }
     if (reste > 0) aide = "Possible dans " + (reste >= 60 ? Math.floor(reste / 60) + " min " + String(reste % 60).padStart(2, "0") : reste + " s");
     t.bouton.disabled = inactive;
@@ -756,6 +937,7 @@ function ajouterLignes(lignes) {
     const d = document.createElement("div");
     d.className = "l " + classeLigne(l.txt);
     d.dataset.t = l.t;
+    d.dataset.id = l.id;
     const t = document.createElement("time");
     t.textContent = heure(l.t);
     t.dateTime = new Date(l.t).toISOString();
@@ -813,36 +995,43 @@ function nomRythme(ms) {
   if (ms <= 5000) return "Veille, un échange toutes les 5 s";
   return "Repos, un échange toutes les " + Math.round(ms / 1000) + " s";
 }
-function afficherEtat(rep) {
-  carte = rep.carte || {};
+// Voyant, mot d'état et détail du bandeau : recalculés 4 fois par seconde avec l'horloge (pas seulement à la réception
+// d'un état), sinon une carte qui se tait resterait « En ligne » jusqu'à la prochaine poussée du relais.
+function ecrire(el, texte) { if (el.textContent !== texte) el.textContent = texte; }
+function peindreVoyant() {
   const voyant = $("voyant");
-  voyant.className = "";
+  const mot = (classe, texte) => { if (voyant.className !== classe) voyant.className = classe; ecrire($("etatMot"), texte); };
   if (!carte.vue) {
-    voyant.className = "absente"; $("etatMot").textContent = "Jamais vue";
-    $("etatDetail").textContent = "La carte n'a encore jamais joint le relais : set relais et set jeton au câble USB.";
+    mot("absente", "Jamais vue");
+    ecrire($("etatDetail"), "La carte n'a encore jamais joint le relais : set relais et set jeton au câble USB.");
   } else {
     const age = Math.max(0, (maintenantRelais() - carte.vue) / 1000);
     const enRetard = carte.rythme && age * 1000 > carte.rythme + 15000 && !carteOccupee();
-    if (age < AGE_HORS_LIGNE_S && !enRetard) { voyant.className = "en-ligne"; $("etatMot").textContent = "En ligne"; }
-    else if (age < AGE_HORS_LIGNE_S) { voyant.className = "lente"; $("etatMot").textContent = "Silencieuse"; }
-    else { voyant.className = "absente"; $("etatMot").textContent = "Hors ligne"; }
+    if (age < AGE_HORS_LIGNE_S && !enRetard) mot("en-ligne", "En ligne");
+    else if (age < AGE_HORS_LIGNE_S) mot("lente", "Silencieuse");
+    else mot("absente", "Hors ligne");
     const morceaux = [];
     if (carte.version) morceaux.push("Version " + carte.version);
     // Carte hors ligne : l'uptime reçu n'est plus à jour (elle a pu être coupée ou redémarrer), on ne l'affiche pas.
     if (age < AGE_HORS_LIGNE_S && carte.uptime) morceaux.push("démarrée " + quand(carte.vue - carte.uptime * 1000));
-    if (rep.commandesEnAttente) morceaux.push(rep.commandesEnAttente + " commande" + (rep.commandesEnAttente > 1 ? "s" : "") + " en attente");
-    $("etatDetail").textContent = morceaux.join(", ");
-    $("etatDetail").title = carte.liaison ? "Reliée au relais depuis " + quand(carte.liaison) : "";
+    if (enAttente) morceaux.push(enAttente + " commande" + (enAttente > 1 ? "s" : "") + " en attente");
+    ecrire($("etatDetail"), morceaux.join(", "));
   }
+}
+function afficherEtat(rep) {
+  carte = rep.carte || {};
+  const attenteAvant = enAttente;
+  enAttente = rep.commandesEnAttente || 0;
+  peindreVoyant();
+  $("etatDetail").title = carte.liaison ? "Reliée au relais depuis " + quand(carte.liaison) : "";
   // la carte a pris les commandes en attente : la touche envoyée passe au vert
-  if (toucheEnvoyee && enAttente > 0 && rep.commandesEnAttente === 0) {
+  if (toucheEnvoyee && attenteAvant > 0 && rep.commandesEnAttente === 0) {
     toucheEnvoyee.bouton.classList.remove("envoyee");
     toucheEnvoyee.bouton.classList.add("recue");
     retour("« " + toucheEnvoyee.nom + " » reçue par la carte : la réponse arrive dans le journal.", "ok");
     toucheEnvoyee = null;
     if (surTelephone() && vueActuelle() === "commandes" && !majEnCours()) montrerVue("journal");
   }
-  enAttente = rep.commandesEnAttente || 0;
   afficherQuota(rep.quota);
   majPouls();
   majTouches();
@@ -854,9 +1043,12 @@ function afficherEtat(rep) {
 const FRISE_LED_PX = 9;
 function majPouls() {
   const t = maintenantRelais();
+  peindreVoyant();
   if (!carte.vue) { $("dernier").textContent = "Aucun échange vu pour l'instant"; $("prochain").textContent = ""; $("mode").textContent = ""; }
   else {
-    $("dernier").textContent = "Dernier échange il y a " + duree((t - carte.vue) / 1000);
+    const dl = majCourante && majCourante.etape === "telechargement" && majCourante.recu;
+    $("dernier").textContent = dl ? "Téléchargement en cours : dernier octet il y a " + duree((t - majCourante.t) / 1000)
+                                  : "Dernier échange il y a " + duree((t - carte.vue) / 1000);
     const attendu = carte.rythme ? carte.vue + carte.rythme + 1500 : 0;
     const p = $("prochain");
     if (!attendu) p.textContent = "";
@@ -951,11 +1143,61 @@ $("alerteBouton").addEventListener("click", reprendre);
 // installation, redemarree, validee, echec. Juste après « Installer », avant que la carte ne la prenne : étape locale.
 let majLocale = null, majCourante = null, majDerniereEtape = "", majMasquee = 0;
 let dernierPct = 0;   // dernier pourcentage affiché par la barre de téléchargement
+let etapeBarre = "";  // étape montrée par la barre de l'étape en cours
 let majDebut = 0;   // début de toute la mise à jour (appui sur « Installer »), pour un seul chronomètre
-const ORDRE_MAJ = { commande: 0, verification: 0, telechargement: 1, installation: 2, redemarree: 4, validee: 5 };
+const ORDRE_MAJ = { commande: 0, verification: 0, preparation: 1, telechargement: 1, installation: 2, redemarree: 4, validee: 5 };
 function majEnCours() { return !!majCourante && !["validee", "echec"].includes(majCourante.etape); }
 // la carte est occupée par la mise à jour (téléchargement, redémarrage) : pas d'échange à attendre
-function carteOccupee() { return !!majCourante && ["telechargement", "installation"].includes(majCourante.etape); }
+function carteOccupee() { return !!majCourante && ["preparation", "telechargement", "installation"].includes(majCourante.etape); }
+
+// ---- progression : une barre pour l'étape en cours, une pour le total. Chaque étape pèse son temps habituel (médiane
+// des mises à jour déjà faites, sinon valeurs par défaut) : le total avance en proportion du travail, sans sauts.
+// Téléchargement : octets reçus. Autres étapes : le temps écoulé rapproche la barre de sa fin sans jamais l'atteindre
+// avant que la carte ne le confirme (95 % au plus).
+const ETAPES_BARRE = ["commande", "verification", "preparation", "telechargement", "installation", "redemarree"];
+const DUREES_DEFAUT = { commande: 3, verification: 8, preparation: 5, telechargement: 25, installation: 25, redemarree: 65 };
+function medianeOu(a, defaut) { a = a.filter((x) => x > 0).sort((x, y) => x - y); return a.length ? a[a.length >> 1] : defaut; }
+const DEBIT_DEFAUT = 60000;   // octets/s : estimation du téléchargement tant qu'aucune mise à jour n'a été chronométrée
+function dureesPrevues(total) {
+  const d = { ...DUREES_DEFAUT };
+  if (total) d.telechargement = Math.max(5, total / DEBIT_DEFAUT);
+  const ok = (historique.majs || []).filter((h) => h.ok && h.t0 && h.td && h.tf && h.tc && h.fin);
+  if (!ok.length) return d;
+  d.verification = medianeOu(ok.map((h) => ((h.tp || h.td) - h.t0) / 1000), d.verification);
+  d.preparation = medianeOu(ok.map((h) => (h.tp ? h.td - h.tp : 0) / 1000), d.preparation);
+  // le téléchargement dépend de la taille du programme : débit habituel, appliqué à la taille de celui-ci
+  const debit = medianeOu(ok.map((h) => (h.recu || h.taille) / Math.max(1, (h.tf - h.td) / 1000)), 0);
+  d.telechargement = total && debit ? Math.max(3, total / debit) : medianeOu(ok.map((h) => (h.tf - h.td) / 1000), d.telechargement);
+  d.installation = medianeOu(ok.map((h) => (h.tc - h.tf) / 1000), d.installation);
+  d.redemarree = medianeOu(ok.map((h) => (h.fin - h.tc) / 1000), d.redemarree);
+  return d;
+}
+function lisse(ecoule, prevu) { return 0.95 * (1 - Math.exp(-Math.max(0, ecoule) / Math.max(1, prevu / 2))); }
+function debutEtape(m) {
+  switch (m.etape) {
+    case "preparation": return m.tPrep || m.t;
+    case "installation": return m.tFin || m.t;
+    case "redemarree": return m.tReconnexion || m.t;
+    default: return m.debut;
+  }
+}
+let totalMax = 0, totalPour = 0;   // le total ne recule jamais pendant une même mise à jour
+function progression(m, etape, t) {
+  const d = dureesPrevues(m.total);   // durées fixées d'avance, jamais ajustées en cours de route : pas de saut du total
+  const i = Math.max(0, ETAPES_BARRE.indexOf(etape));
+  const ecoule = Math.max(0, (t - debutEtape(m)) / 1000);
+  let frac;
+  if (etape === "telechargement" && m.total) {
+    frac = Math.min(1, m.recu / m.total);
+  } else frac = lisse(ecoule, d[etape] || 10);
+  let fait = 0, somme = 0;
+  ETAPES_BARRE.forEach((e, k) => { somme += d[e]; if (k < i) fait += d[e]; else if (k === i) fait += d[e] * frac; });
+  let total = m.etape === "validee" ? 100 : Math.min(99, (fait / somme) * 100);
+  const cle = majDebut || m.debut;
+  if (cle !== totalPour) { totalPour = cle; totalMax = 0; }
+  total = Math.max(total, totalMax); totalMax = total;
+  return { frac, total };
+}
 function suivreMaj(m) {
   if (m && majLocale && m.debut < majLocale.debut - 5000) m = null;   // suivi d'une mise à jour précédente : on attend la nouvelle
   // un seul chronomètre de l'appui sur « Installer » à la validation (le relais, lui, repart à chaque étape suivie)
@@ -984,9 +1226,30 @@ function afficherMaj() {
   $("majTitre").textContent = m.version ? "Mise à jour vers la version " + m.version : "Mise à jour";
   const fin = ["validee", "echec"].includes(m.etape) ? m.t : t, debut = majDebut || m.debut;
   $("majChrono").textContent = debut ? duree((fin - debut) / 1000) : "";
-  const barre = $("majBarre");
-  // la barre reste affichée, pleine, pendant l'installation : elle ne disparaît pas dès que le dernier octet est parti
-  barre.hidden = !["telechargement", "installation"].includes(m.etape);
+  const barre = $("majBarre"), totale = $("majTotale");
+  const enCours = ETAPES_BARRE.includes(m.etape), ech = m.etape === "echec";
+  const prog = progression(m, enCours ? m.etape : etape, t);
+  // la barre de l'étape change d'étape : elle repart de zéro sans glisser en arrière
+  barre.hidden = !enCours;
+  if (enCours) {
+    const attenteDebut = m.etape === "preparation" || m.etape === "commande" || (m.etape === "telechargement" && m.total && !m.recu);
+    barre.classList.toggle("point", attenteDebut);
+    const changee = etapeBarre !== m.etape;
+    if (changee) { etapeBarre = m.etape; dernierPct = 0; }
+    barre.classList.toggle("net", changee);
+    barre.classList.toggle("fige", m.etape === "telechargement" && (t - m.t) / 1000 > 5);
+    barre.classList.toggle("indet", m.etape === "telechargement" && !m.total && m.recu > 0);
+    const pctEtape = m.etape === "telechargement" && m.total ? Math.min(100, (m.recu / m.total) * 100) : prog.frac * 100;
+    if (m.etape === "telechargement") { if (pctEtape < dernierPct) barre.classList.add("net"); dernierPct = pctEtape; }
+    $("majBarreRemplie").style.width = attenteDebut ? "0%" : pctEtape.toFixed(1) + "%";
+    barre.setAttribute("aria-valuenow", String(Math.floor(pctEtape)));
+  } else etapeBarre = "";
+  $("majTotal").hidden = false;
+  totale.classList.toggle("fige", ech);
+  const pctTotal = m.etape === "validee" ? 100 : prog.total;
+  $("majTotaleRemplie").style.width = pctTotal.toFixed(1) + "%";
+  totale.setAttribute("aria-valuenow", String(Math.floor(pctTotal)));
+  $("majTotalPct").textContent = Math.floor(pctTotal) + " %";
   let txt = "", pied = "";
   switch (m.etape) {
     case "commande":
@@ -995,16 +1258,13 @@ function afficherMaj() {
     case "verification":
       txt = "La carte lit la version publiée et vérifie sa signature avant de préparer sa mémoire.";
       break;
+    case "preparation":
+      txt = "Signature vérifiée. La carte efface son emplacement mémoire (écran éteint 2 à 5 s) : le téléchargement va commencer.";
+      pied = "Pas encore de téléchargement : c'est normal pendant l'effacement.";
+      break;
     case "telechargement": {
       const pct = m.total ? Math.min(100, (m.recu / m.total) * 100) : 0;
       const arret = (t - m.t) / 1000;   // secondes sans nouvel octet
-      barre.classList.toggle("indet", !m.total);
-      barre.classList.toggle("fige", arret > 5);
-      // un nouveau téléchargement (la carte a réessayé) repart de zéro : la barre saute sans glisser en arrière
-      barre.classList.toggle("net", pct < dernierPct);
-      dernierPct = pct;
-      $("majBarreRemplie").style.width = pct.toFixed(1) + "%";
-      barre.setAttribute("aria-valuenow", m.total ? String(Math.floor(pct)) : "");
       const ecoule = Math.max(1, (m.t - m.debut) / 1000), debit = m.recu / ecoule;
       txt = "Téléchargement : " + ko(m.recu) + (m.total ? " sur " + ko(m.total) + " (" + Math.floor(pct) + " %)" : "") + ".";
       pied = debit > 0 && m.total ? "Débit " + ko(debit) + "/s, encore ~" + duree((m.total - m.recu) / debit) : "";
@@ -1013,8 +1273,6 @@ function afficherMaj() {
       break;
     }
     case "installation":
-      barre.classList.remove("indet", "fige"); barre.classList.add("net");
-      $("majBarreRemplie").style.width = "100%"; barre.setAttribute("aria-valuenow", "100"); dernierPct = 100;
       txt = "Programme reçu en entier il y a " + duree((t - (m.tFin || m.t)) / 1000) + ". La carte vérifie l'empreinte, redémarre, " +
             "se reconnecte au Wi-Fi puis au relais : en général 20 à 40 s.";
       pied = "Pendant ce temps, la carte ne répond pas : c'est normal.";
@@ -1040,18 +1298,11 @@ $("majFermer").addEventListener("click", () => { if (majCourante) majMasquee = m
 // ---------------- relevés
 async function rafraichir() {
   clearTimeout(minuterie);
-  if (!jeton) return;
+  if (!jeton || tempsReel) return;   // le WebSocket pousse tout : plus de relevé régulier
   try {
-    const rep = await api("/api/journal?apres=" + dernierId);
-    if (rep.maintenant) decalage = rep.maintenant - Date.now();
-    ajouterLignes(rep.lignes || []);
-    rythme = Math.max(2000, Number(rep.rythme) || 2000);
-    alerteRelais = "";
-    afficherEtat(rep);
-    suivreMaj(rep.maj);
-    // pendant une mise à jour (hors mode économie), un relevé par seconde : on suit le téléchargement de près
-    if (majEnCours() && !quotaNiveau) rythme = 1000;
-    echecs = 0;
+    const rep = await api("/api/journal?apres=" + dernierId + (reseauOuvert ? "&reseau=1" : ""));
+    recevoir(rep);
+    ouvrirTempsReel();
   } catch (e) {
     if (e.message === "401") return;
     echecs++;
@@ -1064,6 +1315,25 @@ async function rafraichir() {
   if (document.hidden || enPause) return;
   if (Date.now() - derniereActivite >= PAUSE_INACTIF_MS && !majEnCours()) { mettreEnPause(); return; }
   minuterie = setTimeout(rafraichir, Math.max(rythme, Math.min(2000 * Math.pow(2, echecs), 60000)));
+}
+
+// Un état reçu du relais (relevé régulier ou WebSocket) : mêmes champs dans les deux cas.
+function recevoir(rep) {
+  if (rep.maintenant) decalage = rep.maintenant - Date.now();
+  ajouterLignes(rep.lignes || []);
+  rythme = Math.max(2000, Number(rep.rythme) || 2000);
+  alerteRelais = "";
+  suivreMaj(rep.maj);   // d'abord : « carte occupée » dépend de l'étape en cours
+  afficherEtat(rep);
+  signalerFinMaj(rep.maj);
+  if (rep.historique) historique = rep.historique;
+  if (rep.planifiees) planifiees = rep.planifiees;
+  if (rep.reseau) reseau = rep.reseau;
+  // pendant une mise à jour (hors mode économie), un relevé par seconde : on suit le téléchargement de près
+  if (majEnCours() && !quotaNiveau) rythme = 1000;
+  echecs = 0;
+  majAlerte();
+  afficherOutils();
 }
 
 // Horloge de la page : frise, durées, touches, minuit passé. 4 fois par seconde, page visible seulement.
@@ -1083,6 +1353,7 @@ function reprendre() {
   if (!enPause) return;
   enPause = false;
   majAlerte();
+  envoyerWs("vu");
   if (jeton && !document.hidden) rafraichir();
 }
 for (const ev of ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"])
@@ -1091,7 +1362,7 @@ for (const ev of ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"
 // en revenant sur l'onglet, le direct reprend en 5 s au plus.
 document.addEventListener("visibilitychange", () => {
   if (document.hidden || !jeton) return;
-  if (enPause) reprendre(); else { derniereActivite = Date.now(); rafraichir(); }
+  if (enPause) reprendre(); else { derniereActivite = Date.now(); envoyerWs("vu"); rafraichir(); }
 });
 
 // Version publiée (firmware.json de la dernière release GitHub, lue par le relais) : relue toutes les 10 min (page
@@ -1102,6 +1373,418 @@ async function verifierPubliee() {
   if (jeton) majTouches();
 }
 setInterval(() => { if (jeton && !document.hidden && !enPause) verifierPubliee(); }, 600000);
+
+// ---------------- temps réel : un WebSocket, le relais pousse chaque changement (ligne de journal, commande prise,
+// avancement d'une mise à jour). Tant qu'il est ouvert, plus aucun relevé régulier ; s'il se ferme ou ne peut pas
+// s'ouvrir, le relevé régulier (rafraichir) reprend tout seul, et le WebSocket est rouvert plus tard.
+let ws = null, wsEssais = 0, wsMinuterie = 0, wsBattement = 0, tempsReel = false;
+let historique = { commandes: [], majs: [] }, planifiees = [], reseau = [], reseauOuvert = false;
+function envoyerWs(msg) {
+  if (!ws || ws.readyState !== 1) return false;
+  try { ws.send(msg); return true; } catch { return false; }
+}
+function ouvrirTempsReel() {
+  if (!jeton || ws || !("WebSocket" in window)) return;
+  clearTimeout(wsMinuterie);
+  let prise;
+  try {
+    // le jeton voyage dans le sous-protocole (un WebSocket de navigateur ne peut pas envoyer d'en-tête) et non dans l'adresse
+    prise = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/api/ws?apres=" + dernierId, ["mair", "jeton." + jeton]);
+  } catch { return; }
+  ws = prise;
+  prise.onopen = () => {
+    wsEssais = 0; tempsReel = true;
+    clearTimeout(minuterie);
+    clearInterval(wsBattement);
+    // « vu » toutes les 10 s : la page est ouverte et active (la carte reste en direct) ; « ping » si elle est cachée ou
+    // en pause (réponse automatique du relais, sans coût)
+    wsBattement = setInterval(() => envoyerWs(!document.hidden && !enPause ? "vu" : "ping"), 10000);
+    envoyerWs("vu");
+    if (reseauOuvert) envoyerWs("res1");
+    majAlerte();
+  };
+  prise.onmessage = (e) => {
+    if (typeof e.data !== "string" || e.data === "pong") return;
+    let rep;
+    try { rep = JSON.parse(e.data); } catch { return; }
+    recevoir(rep);
+  };
+  prise.onclose = () => {
+    clearInterval(wsBattement);
+    if (ws === prise) { ws = null; tempsReel = false; }
+    if (!jeton) return;
+    wsEssais++;
+    wsMinuterie = setTimeout(ouvrirTempsReel, Math.min(2000 * Math.pow(2, wsEssais), 30000));
+    // retour au relevé régulier (c'est aussi lui qui découvre une session expirée : 401)
+    if (!document.hidden && !enPause) rafraichir();
+    majAlerte();
+  };
+  prise.onerror = () => {};
+}
+
+// ---------------- signal de fin de mise à jour : un bip court et le titre de l'onglet, seulement si la page est cachée
+const TITRE_PAGE = document.title;
+let finSignalee = null, audioCtx = null;
+function bip(ok) {
+  try {
+    audioCtx ||= new (window.AudioContext || window.webkitAudioContext)();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type = "sine"; o.frequency.value = ok ? 880 : 330; g.gain.value = 0.06;
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start(); o.stop(audioCtx.currentTime + (ok ? 0.18 : 0.45));
+  } catch { /* son refusé ou absent : le titre suffit */ }
+}
+function signalerFinMaj(m) {
+  const cle = m && ["validee", "echec"].includes(m.etape) ? m.debut + ":" + m.etape : "";
+  const premiere = finSignalee === null;   // le tout premier relevé ne signale rien (une mise à jour finie reste affichée 15 min)
+  if (cle === finSignalee) return;
+  finSignalee = cle;
+  if (premiere || !cle || !document.hidden) return;
+  const ok = m.etape === "validee";
+  document.title = (ok ? "✔ Mise à jour installée · " : "✖ Mise à jour arrêtée · ") + TITRE_PAGE;
+  bip(ok);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) document.title = TITRE_PAGE; });
+
+// ---------------- fenêtre « Outils » : commandes envoyées, mises à jour, réseau, planification
+const PANNEAUX = ["commandes", "majs", "reseau", "planif"];
+let panneau = "commandes";
+function ouvrirOutils(p) {
+  const d = $("outils");
+  remplirPlanCommandes();
+  if (!d.open) d.showModal();
+  choisirPanneau(p || panneau);
+}
+function choisirPanneau(p) {
+  panneau = p;
+  for (const b of document.querySelectorAll("#outilsOnglets button")) b.setAttribute("aria-selected", String(b.dataset.p === p));
+  for (const n of PANNEAUX) $("p-" + n).hidden = n !== p;
+  const veut = p === "reseau";
+  if (veut !== reseauOuvert) {
+    reseauOuvert = veut;
+    envoyerWs(veut ? "res1" : "res0");
+    if (veut && !tempsReel) rafraichir();   // sans WebSocket : le relevé régulier ajoute les mesures réseau
+  }
+  afficherOutils();
+}
+function fermerOutils() { $("outils").close(); }
+$("ouvrirOutils").addEventListener("click", () => ouvrirOutils());
+$("outilsFermer").addEventListener("click", fermerOutils);
+$("outils").addEventListener("close", () => { if (reseauOuvert) { reseauOuvert = false; envoyerWs("res0"); } });
+$("outils").addEventListener("click", (e) => { if (e.target === $("outils")) fermerOutils(); });   // clic sur le fond
+for (const b of document.querySelectorAll("#outilsOnglets button")) b.addEventListener("click", () => choisirPanneau(b.dataset.p));
+function afficherOutils() {
+  if (!$("outils").open) return;
+  if (panneau === "commandes") dessinerCommandes();
+  else if (panneau === "majs") dessinerMajs();
+  else if (panneau === "reseau") dessinerReseau();
+  else dessinerPlanif();
+}
+const el = (tag, classe, texte) => { const e = document.createElement(tag); if (classe) e.className = classe; if (texte !== undefined) e.textContent = texte; return e; };
+
+// Deux appuis pour une action lourde : le bouton change de texte pendant 4 s, le second appui confirme.
+function deuxAppuis(bouton, texteConfirmation, action) {
+  const normal = bouton.textContent;
+  if (bouton.classList.contains("attente")) {
+    clearTimeout(bouton.minuterie);
+    bouton.classList.remove("attente"); bouton.textContent = normal === texteConfirmation ? bouton.dataset.normal : normal;
+    action();
+    return;
+  }
+  bouton.dataset.normal = normal;
+  bouton.classList.add("attente"); bouton.textContent = texteConfirmation;
+  bouton.minuterie = setTimeout(() => { bouton.classList.remove("attente"); bouton.textContent = bouton.dataset.normal; }, 4000);
+}
+
+// --- commandes envoyées
+function voirReponse(h) {
+  fermerOutils();
+  if (surTelephone()) montrerVue("journal");
+  $("filtre").value = ""; $("erreursSeules").checked = false; appliquerFiltres();
+  const cible = [...$("journal").querySelectorAll(".l")].find((d) => Number(d.dataset.id) > h.l);
+  if (!cible) { retour("La réponse n'est plus dans le journal affiché (rechargez la page pour relire les 400 dernières lignes).", "err"); return; }
+  $("suivre").checked = false; lecteurEnBas = false;
+  cible.scrollIntoView({ block: "center" });
+  cible.classList.add("vise");
+  setTimeout(() => cible.classList.remove("vise"), 3500);
+}
+function dessinerCommandes() {
+  const liste = [...(historique.commandes || [])].reverse();
+  $("videCommandes").hidden = liste.length > 0;
+  $("listeCommandes").replaceChildren(...liste.map((h) => {
+    const li = el("li");
+    const haut = el("div", "ligne-haut");
+    haut.append(el("code", "", h.c), el("span", "", toucheDe[h.c] ? toucheDe[h.c].nom : ""));
+    if (h.pl) haut.append(el("span", "badge", "planifiée"));
+    const bas = el("div", "ligne-bas");
+    const t = maintenantRelais();
+    const etat = h.p ? "prise par la carte après " + duree((h.p - h.t) / 1000)
+      : t - h.t > 120000 ? "pas encore prise : la carte est peut-être hors ligne" : "en attente de la carte…";
+    const quand = el("span", "", heure(h.t) + " (" + jourCourt(h.t) + "), " + etat);
+    bas.append(quand);
+    if (h.p) { const b = el("button", "petit-bouton", "Voir la réponse"); b.type = "button"; b.addEventListener("click", () => voirReponse(h)); bas.append(b); }
+    li.append(haut, bas);
+    return li;
+  }));
+}
+
+// --- mises à jour
+function dessinerMajs() {
+  const lis = [...(historique.majs || [])].reverse();
+  $("videMajs").hidden = lis.length > 0;
+  const derniere = lis[0];
+  $("majsVersion").textContent = "Version installée : " + (carte.version || "?") + (publiee ? " · dernière publiée : " + publiee.version : "") +
+    (derniere && derniere.ok && derniere.va ? " · précédente : " + derniere.va : "");
+  $("listeMajs").replaceChildren(...lis.map((m) => {
+    const li = el("li");
+    const haut = el("div", "ligne-haut");
+    haut.append(el("b", "", "Version " + m.v), el("span", "badge " + (m.ok ? "ok" : "ko"), m.ok ? "installée et validée" : "arrêtée"));
+    if (m.va) haut.append(el("span", "discret", "depuis la version " + m.va));
+    const phases = [
+      ["Vérification", m.td && m.t0 ? (m.td - m.t0) / 1000 : 0],
+      ["Téléchargement", m.tf && m.td ? (m.tf - m.td) / 1000 : 0],
+      ["Installation et redémarrage", m.tr && m.tf ? Math.max(0, (m.tr - m.tf) / 1000) : 0],
+      ["Reconnexion", m.tc && m.tr ? Math.max(0, (m.tc - m.tr) / 1000) : 0],
+      ["Validation", m.ok && m.tc && m.fin ? Math.max(0, (m.fin - m.tc) / 1000) : 0],
+    ];
+    const total = Math.max(1, (m.fin - (m.t0 || m.td)) / 1000);
+    const barre = el("div", "phases");
+    phases.forEach(([nom, s], i) => { if (s >= 1) { const seg = el("i", "p" + (i + 1)); seg.style.flex = String(s); seg.title = nom + " : " + duree(s); barre.append(seg); } });
+    const legende = el("div", "legende");
+    phases.forEach(([nom, s], i) => {
+      if (s < 1) return;
+      const x = el("span"); x.append(el("i", "p" + (i + 1)), nom + " ", el("b", "", duree(s)));
+      if (i === 1 && m.recu && s > 0) x.append(" (" + ko(m.recu / s) + "/s)");
+      legende.append(x);
+    });
+    const bas = el("div", "ligne-bas");
+    bas.append(el("span", "", FMT_DATE.format(m.t0 || m.td) + " à " + heure(m.t0 || m.td) + " · durée totale " + duree(total)));
+    li.append(haut, barre, legende, bas);
+    if (!m.ok && m.raison) li.append(el("p", "discret", "Raison : " + m.raison + "."));
+    return li;
+  }));
+}
+$("retourVersion").addEventListener("click", () => {
+  const t = toucheDe["maj retour"];
+  if (!t) return;
+  deuxAppuis($("retourVersion"), "Appuie encore : la carte redémarre", () => { fermerOutils(); envoyer(t); });
+});
+
+// --- réseau : temps entre deux échanges, durée d'un échange, Wi-Fi
+function prepareCanvas(cv) {
+  const r = Math.min(window.devicePixelRatio || 1, 3), w = Math.round(cv.clientWidth * r), h = Math.round(cv.clientHeight * r);
+  if (!w || !h) return null;
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  const c = cv.getContext("2d");
+  c.clearRect(0, 0, w, h);
+  return { c, w, h, r };
+}
+const couleur = (nom) => getComputedStyle(document.documentElement).getPropertyValue(nom).trim() || "#888";
+const mediane = (a) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : 0; };
+const centile = (a, p) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.min(s.length - 1, Math.floor(s.length * p))] : 0; };
+function barresGraphique(cv, valeurs, couleurs, maxFixe) {
+  const g = prepareCanvas(cv);
+  if (!g || !valeurs.length) return;
+  const { c, w, h, r } = g;
+  const max = maxFixe || Math.max(1, ...valeurs);
+  const pas = w / Math.max(valeurs.length, 60);
+  valeurs.forEach((v, i) => {
+    const hh = Math.max(2 * r, (Math.min(v, max) / max) * (h - 6 * r));
+    c.fillStyle = couleurs[i];
+    c.fillRect(w - (valeurs.length - i) * pas + pas * 0.12, h - hh - 2 * r, Math.max(1, pas * 0.76), hh);
+  });
+}
+function ligneGraphique(cv, valeurs, bas, haut, bandes) {
+  const g = prepareCanvas(cv);
+  if (!g || valeurs.length < 2) return;
+  const { c, w, h, r } = g;
+  const y = (v) => h - 4 * r - ((Math.min(Math.max(v, bas), haut) - bas) / (haut - bas)) * (h - 8 * r);
+  if (bandes) for (const [de, a, col] of bandes) { c.fillStyle = col; c.fillRect(0, y(a), w, y(de) - y(a)); }
+  const pas = w / Math.max(valeurs.length - 1, 59);
+  c.strokeStyle = couleur("--led"); c.lineWidth = 2 * r; c.lineJoin = "round"; c.beginPath();
+  let debut = true;
+  valeurs.forEach((v, i) => {
+    if (v === null) { debut = true; return; }
+    const x = w - (valeurs.length - 1 - i) * pas;
+    if (debut) { c.moveTo(x, y(v)); debut = false; } else c.lineTo(x, y(v));
+  });
+  c.stroke();
+}
+function dessinerReseau() {
+  const pts = reseau.slice(-120);
+  const note = $("reseauNote");
+  if (pts.length < 3) {
+    note.textContent = "Pas encore assez d'échanges pour tracer quelque chose : la carte en fait un toutes les 1 à 20 s.";
+    $("reseauStats").replaceChildren();
+    for (const id of ["legIntervalles", "legDuree", "legWifi"]) $(id).textContent = "";
+    return;
+  }
+  const intervalles = [];
+  for (let k = 1; k < pts.length; k++) {
+    const dt = pts[k][0] - pts[k - 1][0], attendu = pts[k - 1][3] ? pts[k - 1][3] + 1500 : 0;
+    intervalles.push({ dt, ratio: attendu ? dt / attendu : null, t: pts[k][0] });
+  }
+  const bons = intervalles.filter((x) => x.ratio !== null && x.ratio <= 1.6).length, evalues = intervalles.filter((x) => x.ratio !== null).length;
+  const trous = intervalles.filter((x) => x.ratio !== null && x.ratio > 3 && x.dt > 10000);
+  const pire = intervalles.reduce((a, x) => (x.dt > a.dt ? x : a), intervalles[0]);
+  const durees = pts.map((p) => p[1]).filter((v) => v > 0), wifis = pts.map((p) => p[2]).filter((v) => v < 0);
+  const fenetre = (pts[pts.length - 1][0] - pts[0][0]) / 1000;
+  const stat = (titre, valeur, detail) => { const d = el("div"); const dd = el("dd", "", valeur); if (detail) dd.append(" ", el("small", "", detail)); d.append(el("dt", "", titre), dd); return d; };
+  const qualite = (dbm) => dbm >= -67 ? "bon" : dbm >= -75 ? "correct" : dbm >= -82 ? "faible" : "très faible";
+  $("reseauStats").replaceChildren(
+    stat("Échanges vus", String(pts.length), "sur " + duree(fenetre)),
+    stat("À l'heure", evalues ? Math.round((bons / evalues) * 100) + " %" : "—", "dans le rythme annoncé"),
+    stat("Trous", String(trous.length), trous.length ? "plus de 3 fois le rythme" : "aucun"),
+    stat("Plus long silence", duree(pire.dt / 1000), "à " + heure(pire.t)),
+    stat("Durée d'un échange", durees.length ? Math.round(mediane(durees)) + " ms" : "—", durees.length ? "médiane, 95 % sous " + Math.round(centile(durees, 0.95)) + " ms" : ""),
+    stat("Wi-Fi", wifis.length ? Math.round(wifis.reduce((a, b) => a + b, 0) / wifis.length) + " dBm" : "—",
+         wifis.length ? qualite(wifis.reduce((a, b) => a + b, 0) / wifis.length) + ", pire " + Math.min(...wifis) + " dBm" : ""));
+  note.textContent = durees.length || wifis.length ? "Les " + pts.length + " derniers échanges. Les colonnes vertes sont à l'heure, ambre en retard, rouge un trou."
+    : "La carte n'envoie pas encore la durée de ses échanges ni la force du Wi-Fi : cela viendra avec la prochaine version de son programme.";
+  const ok = couleur("--atmo-moyen"), degrade = couleur("--atmo-degrade"), mauvais = couleur("--atmo-mauvais"), neutre = couleur("--brume");
+  barresGraphique($("gIntervalles"), intervalles.map((x) => x.dt / 1000),
+    intervalles.map((x) => (x.ratio === null ? neutre : x.ratio <= 1.6 ? ok : x.ratio <= 3 ? degrade : mauvais)), 30);
+  $("legIntervalles").textContent = "colonnes tronquées à 30 s";
+  ligneGraphique($("gDuree"), pts.map((p) => (p[1] > 0 ? p[1] : null)), 0, Math.max(2000, ...durees), null);
+  $("legDuree").textContent = durees.length ? "dernière : " + durees[durees.length - 1] + " ms" : "pas encore reçue";
+  ligneGraphique($("gWifi"), pts.map((p) => (p[2] < 0 ? p[2] : null)), -95, -30,
+    [[-95, -82, "#ff505018"], [-82, -67, "#f0e64114"], [-67, -30, "#50ccaa14"]]);
+  $("legWifi").textContent = wifis.length ? "dernier : " + wifis[wifis.length - 1] + " dBm" : "pas encore reçu";
+}
+
+// --- planification
+const FUSEAU = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "Europe/Paris"; } catch { return "Europe/Paris"; } })();
+let planConstruit = false;
+function remplirPlanCommandes() {
+  if (planConstruit || !Object.keys(toucheDe).length) return;
+  planConstruit = true;
+  const s = $("planCommande");
+  for (const g of GROUPES) {
+    const og = document.createElement("optgroup"); og.label = g.titre;
+    for (const t of g.touches) { const o = document.createElement("option"); o.value = t.c; o.textContent = t.nom + " (" + t.c + ")"; og.append(o); }
+    s.append(og);
+  }
+  s.value = "status";
+}
+function majChampsPlan() {
+  const dans = $("planMode").value === "dans";
+  $("planDansChamp").hidden = !dans; $("planHeureChamp").hidden = dans;
+}
+$("planMode").addEventListener("change", majChampsPlan);
+function retourPlan(txt, genre) { const p = $("planRetour"); p.textContent = txt; p.className = genre || ""; }
+$("formPlanif").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const c = $("planCommande").value, mode = $("planMode").value, t = toucheDe[c];
+  const lancer = async () => {
+    const corps = { texte: c, mode };
+    if (mode === "dans") corps.dans = Number($("planDans").value);
+    else { corps.heure = $("planHeure").value; corps.fuseau = FUSEAU; }
+    try { await poster("/api/planifier", corps); retourPlan("Commande planifiée.", "ok"); }
+    catch (err) { if (err.message !== "401") retourPlan(err.message, "err"); }
+  };
+  if (t && t.prudente) deuxAppuis($("planEnvoyer"), "Appuie encore : « " + t.nom + " » sera envoyée", lancer);
+  else lancer();
+});
+function dessinerPlanif() {
+  const liste = planifiees || [];
+  $("videPlanif").hidden = liste.length > 0;
+  $("listePlanif").replaceChildren(...liste.map((p) => {
+    const li = el("li");
+    const haut = el("div", "ligne-haut");
+    haut.append(el("code", "", p.c), el("span", "", toucheDe[p.c] ? toucheDe[p.c].nom : ""));
+    if (p.mode === "jour") haut.append(el("span", "badge", "chaque jour"));
+    const bas = el("div", "ligne-bas");
+    const quand = FMT_JOUR_COURT.format(p.prochaine) + " à " + heure(p.prochaine);
+    bas.append(el("span", "", "Prochaine : " + quand + " (" + dansEnviron(Math.max(0, p.prochaine - maintenantRelais())) + ")"));
+    const b = el("button", "petit-bouton danger", "Annuler"); b.type = "button";
+    b.addEventListener("click", async () => { try { await poster("/api/planifier/supprimer", { id: p.id }); } catch (e) { if (e.message !== "401") retourPlan(e.message, "err"); } });
+    bas.append(b);
+    li.append(haut, bas);
+    return li;
+  }));
+}
+
+// ---------------- palette de commandes (Ctrl+K ou ⌘K) : chercher une commande ou un outil, Entrée pour l'envoyer
+const sansAccent = (s) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+let paletteElements = [], paletteIndex = 0, paletteConfirmation = "";
+function elementsPalette() {
+  const liste = [];
+  for (const g of GROUPES) for (const t of g.touches) liste.push({ t, nom: t.nom, aide: () => t.elAide.textContent, code: t.c, cherche: sansAccent([g.titre, t.nom, t.c, t.aide].join(" ")) });
+  const outil = (nom, aide, agir) => ({ nom, aide: () => aide, code: "", agir, cherche: sansAccent(nom + " " + aide) });
+  liste.push(
+    outil("Historique des commandes", "Ce qui a été envoyé, et la réponse de la carte", () => ouvrirOutils("commandes")),
+    outil("Historique des mises à jour", "Durée de chaque étape, retour à la version précédente", () => ouvrirOutils("majs")),
+    outil("Réseau", "Temps entre les échanges, durée, force du Wi-Fi", () => ouvrirOutils("reseau")),
+    outil("Planifier une commande", "À une heure, ou chaque jour", () => ouvrirOutils("planif")));
+  return liste;
+}
+function dessinerPalette() {
+  const q = sansAccent($("paletteRecherche").value.trim()).split(/\s+/).filter(Boolean);
+  paletteElements = elementsPalette().filter((x) => q.every((m) => x.cherche.includes(m)));
+  paletteIndex = Math.min(paletteIndex, Math.max(0, paletteElements.length - 1));
+  const ul = $("paletteListe");
+  if (!paletteElements.length) { ul.replaceChildren(el("li", "", "Aucune commande ne correspond.")); ul.firstChild.id = "paletteVide"; return; }
+  ul.replaceChildren(...paletteElements.map((x, i) => {
+    const li = el("li"); li.id = "pal" + i; li.setAttribute("role", "option");
+    li.setAttribute("aria-selected", String(i === paletteIndex));
+    const grise = x.t && x.t.bouton.disabled;
+    if (grise) li.classList.add("grise");
+    const confirme = x.t && paletteConfirmation === x.code && i === paletteIndex;
+    if (confirme) li.classList.add("confirme");
+    const titre = el("span", "", x.nom); if (x.code) titre.append(el("code", "", x.code));
+    li.append(titre, el("small", "", confirme ? x.t.question : x.aide()));
+    li.addEventListener("pointermove", () => { if (paletteIndex !== i) { paletteIndex = i; paletteConfirmation = ""; dessinerPalette(); } });
+    li.addEventListener("click", () => activerPalette(i));
+    return li;
+  }));
+  $("paletteRecherche").setAttribute("aria-activedescendant", "pal" + paletteIndex);
+  const actif = $("pal" + paletteIndex); if (actif) actif.scrollIntoView({ block: "nearest" });
+}
+function activerPalette(i) {
+  const x = paletteElements[i];
+  if (!x) return;
+  if (x.agir) { $("palette").close(); x.agir(); return; }
+  const t = x.t;
+  if (t.bouton.disabled) return;   // délai imposé par la carte, ou rien à installer : la ligne dit pourquoi
+  if (t.prudente && paletteConfirmation !== t.c) { paletteConfirmation = t.c; paletteIndex = i; dessinerPalette(); return; }
+  paletteConfirmation = "";
+  $("palette").close();
+  envoyer(t);
+}
+function ouvrirPalette() {
+  if ($("console").hidden || $("palette").open) return;
+  if ($("outils").open) fermerOutils();
+  paletteIndex = 0; paletteConfirmation = "";
+  $("paletteRecherche").value = "";
+  $("palette").showModal();
+  dessinerPalette();
+  $("paletteRecherche").focus();
+}
+$("ouvrirPalette").addEventListener("click", ouvrirPalette);
+$("paletteRecherche").addEventListener("input", () => { paletteIndex = 0; paletteConfirmation = ""; dessinerPalette(); });
+$("paletteRecherche").addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    const n = paletteElements.length;
+    if (n) { paletteIndex = (paletteIndex + (e.key === "ArrowDown" ? 1 : -1) + n) % n; paletteConfirmation = ""; dessinerPalette(); }
+  } else if (e.key === "Enter") { e.preventDefault(); activerPalette(paletteIndex); }
+});
+$("palette").addEventListener("click", (e) => { if (e.target === $("palette")) $("palette").close(); });
+document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") { e.preventDefault(); ouvrirPalette(); }
+});
+
+// ---------------- application installable
+let invitation = null;
+window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); invitation = e; $("installer").hidden = false; });
+window.addEventListener("appinstalled", () => { invitation = null; $("installer").hidden = true; });
+$("installer").addEventListener("click", async () => {
+  if (!invitation) return;
+  invitation.prompt();
+  try { await invitation.userChoice; } catch {}
+  invitation = null; $("installer").hidden = true;
+});
+if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
 
 // ---------- panneau LED de la page de connexion : l'animation de démarrage de la carte (dessinerLogo dans main.cpp),
 // même dessin pixel par pixel sur 64 x 32 LED, mêmes couleurs.

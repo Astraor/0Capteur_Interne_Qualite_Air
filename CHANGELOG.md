@@ -45,6 +45,25 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
   utilisé par la page doit être ajouté à cette ligne.
 - `.github/scripts/calibrer.mjs` et `surveiller-capteur.mjs` lisent `const URL_API = "…"` dans `js/config.js`.
 
+## 9 décembre 2026 (8e étape) : console en temps réel, outils et application installable
+
+- **Temps réel (WebSocket)** : la console reçoit l'état dès qu'il change, avec repli automatique sur l'interrogation classique.
+- **Palette de commandes** (Ctrl+K) et **historique** des commandes envoyées, avec l'heure de prise en charge par la carte.
+- **Commandes planifiées** (dans un délai, une fois, chaque jour) exécutées par le relais via une alarme.
+- **Historique des mises à jour** avec les phases chronométrées et la commande `maj retour` (retour à la version précédente).
+- **Diagnostic réseau** : durée des échanges et signal Wi-Fi, en graphiques.
+- **`status` complet** : mémoire, fréquence, partitions, tailles, durée du dernier échange.
+- **Application installable (PWA)** : manifeste, icônes, service worker minimal sans cache.
+- **Suivi de mise à jour piloté par le journal de la carte** : dès que la signature est vérifiée, la console passe à
+  l'étape de préparation (point au début de la barre, effacement de la mémoire), puis au téléchargement. Une recherche
+  sans installation (« à jour », « Pour l'installer ») ou un refus (signature, relais injoignable...) termine le suivi
+  tout de suite, avec la raison : plus de blocage sur « Vérification ».
+- **Deux barres proportionnelles au temps** : l'étape en cours (octets pour le téléchargement, temps écoulé pour les
+  autres) et la progression totale, pondérée par la durée habituelle de chaque étape (médiane des mises à jour déjà
+  faites). Le total ne recule jamais.
+- **Bandeau du haut** : le voyant et l'état se recalculent avec l'horloge (une carte qui se tait passe en « Silencieuse »
+  sans recharger la page) ; pendant le téléchargement, il indique l'âge du dernier octet reçu.
+
 ## 9 décembre 2026 (7e étape) : barre de progression des mises à jour plus fiable
 
 À déployer : le relais (`npx wrangler deploy` dans `relais/`) et le programme de la carte.
