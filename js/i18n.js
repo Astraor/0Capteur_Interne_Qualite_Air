@@ -37,7 +37,7 @@
   const DEFAUT = "fr";                 // langue d'origine du site, et langue de repli
   const CLE_STOCKAGE = "langue-site";  // mémorise le dernier choix de la personne (localStorage)
   const SELECTEUR = "[data-i18n],[data-i18n-html],[data-i18n-attr]";
-  const POLICE_JAPONAISE = "https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;900&display=swap";
+  const FEUILLE_POLICE_JAPONAISE = "css/polices-ja.css?v=20261209c";   // police hébergée sur le site (dossier fonts/noto-sans-jp/)
 
   const DICO = window.I18N_DICT = window.I18N_DICT || {};
   const ecouteurs = [];
@@ -199,14 +199,29 @@
     }
   }
 
-  // Les caractères japonais ne sont dans aucune des polices du site : on charge Noto Sans JP, seulement si besoin.
+  // Les caractères japonais ne sont dans aucune des polices du site : on charge Noto Sans JP, seulement si besoin (langue
+  // japonaise choisie). Renvoie une promesse tenue quand la feuille ET les morceaux de police utiles au texte du site sont
+  // là (ou après un échec : les polices japonaises du système prennent le relais, voir --sans dans css/base.css).
+  // Le navigateur ne télécharge que les morceaux de la police qui contiennent les caractères demandés (environ 1 Mo ici).
+  let promessePoliceJaponaise = null, policeJaponaisePrete = false;
   function chargerPoliceJaponaise() {
-    if (document.getElementById("police-japonaise")) return;
-    const lien = document.createElement("link");
-    lien.id = "police-japonaise";
-    lien.rel = "stylesheet";
-    lien.href = POLICE_JAPONAISE;
-    document.head.appendChild(lien);
+    if (promessePoliceJaponaise) return promessePoliceJaponaise;
+    promessePoliceJaponaise = new Promise(resolve => {
+      const lien = document.createElement("link");
+      lien.id = "police-japonaise";
+      lien.rel = "stylesheet";
+      lien.href = FEUILLE_POLICE_JAPONAISE;
+      lien.onload = () => resolve(true);
+      lien.onerror = () => resolve(false);
+      document.head.appendChild(lien);
+    }).then(feuilleOk => {
+      if (!feuilleOk || !document.fonts || !document.fonts.load) return false;
+      // tout le texte japonais du site (et non seulement celui affiché) : les morceaux nécessaires sont chargés d'un coup
+      const texte = Object.values(DICO.ja || {}).filter(v => typeof v === "string").join("");
+      return Promise.all([document.fonts.load('400 1em "Noto Sans JP"', texte), document.fonts.load('800 1em "Noto Sans JP"', texte)])
+        .then(() => true);
+    }).catch(() => false).then(ok => { policeJaponaisePrete = true; return ok; });
+    return promessePoliceJaponaise;
   }
 
   // Titre de l'onglet et description : traduits sans avoir besoin d'attribut dans le HTML.
@@ -285,6 +300,8 @@
     initialiser,
     verifier,
     langue: () => langue,
+    policeJaponaise: () => langue === "ja" ? chargerPoliceJaponaise() : Promise.resolve(true),
+    policeJaponaisePrete: () => langue !== "ja" || policeJaponaisePrete,
     locale: () => LANGUES[langue].locale,
     surChangement: f => {
       ecouteurs.push(f);

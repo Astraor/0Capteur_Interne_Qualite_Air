@@ -50,8 +50,13 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
 - Archivo (variable : graisse et largeur), Chivo Mono (400, 500, 600) et Cinzel Decorative (700) sont servies depuis `fonts/` et
   déclarées dans `css/polices.css` (sous-ensemble latin, `font-display: swap`). Plus aucune requête vers Google Fonts au chargement.
   Archivo et Chivo Mono 500 sont préchargées. Fichiers issus des paquets npm `@fontsource`, licence SIL OFL.
-- Noto Sans JP (japonais) reste chargée depuis Google Fonts, seulement quand la langue japonaise est choisie (js/i18n.js) : la police
-  complète pèse plusieurs Mo. Les entrées `fonts.googleapis.com` / `fonts.gstatic.com` restent donc dans la CSP.
+- Noto Sans JP (japonais) est hébergée aussi (`fonts/noto-sans-jp/`, `css/polices-ja.css`) : police variable en 124 morceaux (5,5 Mo
+  au total), dont le navigateur ne télécharge que ceux utilisés par le texte du site, soit 53 morceaux et environ 1,1 Mo. Elle n'est
+  chargée que si la langue japonaise est choisie ou mémorisée (js/i18n.js, `I18N.policeJaponaise()`) ; en français ou en anglais, aucune
+  requête. Au passage en japonais, si le téléchargement dépasse 250 ms, le voile de chargement LED du site est remis à l'écran
+  (js/chargement-plein-ecran.js, `voileLangue`) jusqu'à ce que la police soit prête (au moins 700 ms une fois affiché, 8 s au plus).
+  Ouverture directe en japonais : la police fait partie de l'étape « polices » du premier chargement.
+- La CSP n'autorise plus aucun domaine externe pour les polices (`style-src 'self' 'unsafe-inline'`, `font-src 'self'`).
 - `fonts/` ajouté à la copie de `.github/workflows/pages.yml`.
 
 ## 9 décembre 2026 (3e étape) : politique de sécurité

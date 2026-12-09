@@ -27,6 +27,7 @@ const chargementLed = { logo: false, donnees: false, fini: false, ctl: null, tic
 // Une étape qui échoue (hors ligne, serveur lent) ne bloque pas : elle compte comme terminée après un échec, et au pire
 // l'écran part au bout de PLAFOND_CHARGEMENT_MS, avec ce qui est là.
 const PLAFOND_CHARGEMENT_MS = 9000;
+const PLAFOND_POLICE_JAPONAISE_MS = 8000;   // la police japonaise pèse environ 1 Mo
 const PLAFOND_POLICES_MS = 4000;   // les polices ont des polices de secours : on les attend moins longtemps que le reste
 const PRE = { calibrage: false, polices: false, image: false, recap: false };
 const ETAPES_CHARGEMENT = {
@@ -47,14 +48,17 @@ function etapesChargement() {
 }
 
 function lancerPrechargement(avecVoile) {
-  // polices : hébergées sur le site (css/polices.css) ; on attend leur téléchargement pour mesurer la mise en page avec les vraies polices
+  // polices : hébergées sur le site (css/polices.css) ; on attend leur téléchargement pour mesurer la mise en page avec les vraies polices.
+  // En japonais (langue mémorisée), la police japonaise (environ 1 Mo) en fait partie : un délai plus long lui est laissé.
+  const japonais = window.I18N && I18N.langue() === "ja";
   const polices = () => {
     if (!document.fonts || !document.fonts.load) { PRE.polices = true; return; }
     Promise.all([
       document.fonts.load('400 1em "Archivo"'), document.fonts.load('800 1em "Archivo"'),
       document.fonts.load('500 1em "Chivo Mono"'), document.fonts.load('700 1em "Cinzel Decorative"', "La Bonne M’air"),
+      japonais ? I18N.policeJaponaise() : null,
     ]).then(() => document.fonts.ready).catch(() => {}).then(() => { PRE.polices = true; });
-    setTimeout(() => { PRE.polices = true; }, PLAFOND_POLICES_MS);
+    setTimeout(() => { PRE.polices = true; }, japonais ? PLAFOND_POLICE_JAPONAISE_MS : PLAFOND_POLICES_MS);
   };
   polices();
   // affiche : téléchargée ET décodée (sinon elle apparaît par bandes au premier passage sur l'introduction)
@@ -71,8 +75,58 @@ function lancerPrechargement(avecVoile) {
   else { PRE.recap = true; (window.requestIdleCallback || (f => setTimeout(f, 2500)))(() => { chargerRecap().catch(() => {}); }); }
 }
 
+// Voile de chargement du site, remis à l'écran quand la personne passe au japonais : la police japonaise (environ 1 Mo, hébergée
+// sur le site) n'est téléchargée qu'à ce moment-là. Sans voile, le texte s'afficherait d'abord dans une police de secours puis
+// « sauterait » quand la vraie police arrive. Le voile n'apparaît que si le téléchargement dure plus de 250 ms (police déjà en
+// cache : rien ne se voit), reste au moins 700 ms une fois affiché, et part au plus tard après 8 s (la police du système prend alors le relais).
+let modeleVoile = null;   // copie du voile du HTML (retiré du document après le premier chargement)
+const DELAI_VOILE_LANGUE_MS = 250, DUREE_MIN_VOILE_LANGUE_MS = 700;
+function voileLangue(promesse) {
+  const racine = document.documentElement;
+  if (!modeleVoile || !window.LogoLED || racine.classList.contains("charge-led")) return;
+  let voile = null, ctl = null, depuis = 0, fini = false;
+  const montrer = () => {
+    if (fini) return;
+    voile = modeleVoile.cloneNode(true);
+    voile.removeAttribute("id");
+    voile.querySelectorAll("[id]").forEach(e => e.removeAttribute("id"));   // les identifiants restent à l'original (un seul par page)
+    const texte = voile.querySelector(".chargement-texte"), barre = voile.querySelector(".chargement-barre i");
+    if (texte) texte.textContent = I18N.t("etat.chargement");
+    if (barre) barre.style.width = "60%";
+    document.body.appendChild(voile);
+    racine.classList.add("charge-led");
+    racine.setAttribute("aria-busy", "true");
+    depuis = Date.now();
+    try { ctl = LogoLED.creer(voile.querySelector("canvas"), { forme: "panneau", scintiller: true }); ctl.demarrer(); } catch (e) { ctl = null; }
+    voile.addEventListener("click", terminer);
+  };
+  const terminer = () => {
+    if (fini) return;
+    fini = true; clearTimeout(minuteur);
+    if (!voile) return;
+    const barre = voile.querySelector(".chargement-barre i");
+    if (barre) barre.style.width = "100%";
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      racine.classList.add("charge-fin");
+      setTimeout(() => {
+        racine.classList.remove("charge-led", "charge-fin");
+        racine.removeAttribute("aria-busy");
+        if (ctl) ctl.figer();
+        voile.remove();
+      }, 650);
+    }));
+  };
+  const minuteur = setTimeout(montrer, DELAI_VOILE_LANGUE_MS);
+  Promise.race([promesse, new Promise(r => setTimeout(r, PLAFOND_POLICE_JAPONAISE_MS))]).catch(() => {}).then(() => {
+    const reste = voile ? Math.max(0, DUREE_MIN_VOILE_LANGUE_MS - (Date.now() - depuis)) : 0;
+    setTimeout(terminer, reste);
+  });
+}
+
 function initLogosLed() {
   const racine = document.documentElement;
+  { const v0 = document.getElementById("chargement-led"); if (v0) modeleVoile = v0.cloneNode(true); }
+  if (window.I18N) I18N.surChangement(code => { if (code === "ja" && !I18N.policeJaponaisePrete()) voileLangue(I18N.policeJaponaise()); });
   if (!window.LogoLED) { lancerPrechargement(false); fermerChargement(true); return; }
   const cv = id => document.getElementById(id);
   if (cv("ep-logo")) LogoLED.creer(cv("ep-logo"), { forme: "carre", scintiller: true, aVue: true });
