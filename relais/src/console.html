@@ -584,7 +584,8 @@ function majTouches() {
       if (!publiee) { aide = "Aucune version publiée"; inactive = true; }
       else if (installee && publiee.version <= installee) { aide = "La carte est à jour (" + installee + ")"; inactive = true; }
       else aide = "Version " + publiee.version + " publiée";
-      if (majEnCours()) { aide = "Mise à jour en cours"; inactive = true; }
+      // « maj » (simple recherche) passe aussi par l'étape « verification » : elle ne doit pas bloquer l'installation
+      if (majCourante && ["commande", "telechargement", "installation", "redemarree"].includes(majCourante.etape)) { aide = "Mise à jour en cours"; inactive = true; }
     }
     if (reste > 0) aide = "Possible dans " + (reste >= 60 ? Math.floor(reste / 60) + " min " + String(reste % 60).padStart(2, "0") : reste + " s");
     t.bouton.disabled = inactive;
