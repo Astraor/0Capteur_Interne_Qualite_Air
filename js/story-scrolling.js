@@ -84,6 +84,9 @@ function actualiserChapitres() {
     if (n) n.textContent = String(i).padStart(2, "0");
     if (t) t.textContent = "/ " + String(total).padStart(2, "0");
   });
+  // Le pied de page prend le numéro suivant (05 quand il y a 4 chapitres), sans « / total ».
+  const nPied = document.querySelector("[data-n-pied]");
+  if (nPied) nPied.textContent = String(total + 1).padStart(2, "0");
   sommaire.sections = sections;
   const signature = sections.map(s => s.id).join("|");
   if (signature !== sommaire.signature) {
