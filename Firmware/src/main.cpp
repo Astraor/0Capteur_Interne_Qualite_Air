@@ -4389,7 +4389,10 @@ static bool synchroniserRelais() {
   uint32_t base = 0;
   size_t n = journalExtraire(paquet, sizeof(paquet), &base);
   const unsigned long tDebutEchange = millis();
-  HTTPClient http;
+  // static : le destructeur de HTTPClient ferme le client qu'on lui a prêté (clientRelais). Un HTTPClient local, détruit à
+  // la fin de chaque échange, fermait donc la connexion gardée à chaque fois : la poignée de main (6 à 7 s) était refaite
+  // à chaque échange malgré setReuse(true). Seul http.end() décide maintenant (fermée si reutiliser est faux).
+  static HTTPClient http;
   // Console ouverte (vue au dernier échange) : on garde la connexion pour le suivant (voir RELAIS_CONNEXION_GARDEE)
   const bool reutiliser = RELAIS_CONNEXION_GARDEE && (consoleLive || consoleVite);
   if (!ouvrirRequete(http, "/carte/sync", reutiliser)) { dernierCodeRelais = HTTPC_ERROR_CONNECTION_REFUSED; return false; }
@@ -4488,7 +4491,9 @@ static void verifierMiseAJour(bool installer) {
   return;
 #else
   HTTPClient http;
-  if (!ouvrirRequete(http, "/carte/manifeste")) { Console.println("Mise à jour : relais injoignable."); return; }
+  // Connexion gardée ouverte jusqu'au téléchargement (tacheRelais la ferme à la fin) : la poignée de main chiffrée
+  // (6 à 7 s) n'est faite qu'une fois, et le relais est prévenu de l'avancement sans attendre.
+  if (!ouvrirRequete(http, "/carte/manifeste", true)) { Console.println("Mise à jour : relais injoignable."); return; }
   int code = http.GET();
   if (code != 200) {
     Console.printf("Mise à jour : pas de manifeste (code %d). Release GitHub publiée avec firmware.json ?\n", code);
@@ -4535,6 +4540,13 @@ static void verifierMiseAJour(bool installer) {
   // des pages (pauses de moins d'1 ms, invisibles) et la progression s'affiche sans à-coups.
   Console.printf("Mise à jour : préparation de l'emplacement %s (%lu octets, écran éteint quelques secondes)...\n",
                  cible->label, (unsigned long)taille);
+  // Le relais passe la console de « Vérification » à « préparation » (l'effacement qui suit ne laisse aucun échange).
+  // Même HTTPClient que le manifeste (un second, détruit juste après, fermerait la connexion gardée).
+  if (ouvrirRequete(http, "/carte/maj-etape?e=preparation", true)) {
+    http.setTimeout(3000);
+    http.GET();
+    http.end();
+  }
   majProgression = 0;          // écran MISE A JOUR (dessiné par loop) dès que l'écran revient
   majTOctet = millis();
   ecranSuspendu = true;
@@ -4743,6 +4755,7 @@ void tacheRelais(void* param) {
       } else {
         if (!memoireTlsOK()) Console.println("Mise à jour : mémoire insuffisante, réessayez.");
         else verifierMiseAJour(installer);
+        clientRelais.stop();   // (la connexion du manifeste peut être restée ouverte)
         rendreVerrouTls();
       }
       syncDemandee = true;
@@ -4775,6 +4788,14 @@ void tacheRelais(void* param) {
     // Sinon (repos, échec, fin de série) : comme avant, on ferme et on libère tout de suite la mémoire de la connexion.
     const bool garder = RELAIS_CONNEXION_GARDEE && syncOK && (consoleLive || consoleVite) && relaisSerie + 1 < RELAIS_SERIE_MAX &&
                         clientRelais.connected();
+    if (RELAIS_CONNEXION_GARDEE && syncOK && (consoleLive || consoleVite) && !garder && relaisSerie + 1 < RELAIS_SERIE_MAX) {
+      // la connexion devait rester ouverte et ne l'est plus : le serveur l'a fermée (ou en-tête « Connection: close »)
+      static unsigned long tMsgGarde = 0;
+      if (tMsgGarde == 0 || millis() - tMsgGarde > 600000UL) {
+        tMsgGarde = millis() | 1UL;
+        Console.println("Relais : connexion non gardée (fermée par le serveur) : un échange reste à ~6 s au lieu de ~1 s.");
+      }
+    }
     if (garder) {
       relaisSerie++;
       relaisVerrouGarde = true;

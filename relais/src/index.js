@@ -700,6 +700,12 @@ export class Relais {
         this.noterVerification(m, maintenant);
         return m ? json(m) : json({ erreur: "pas de release avec firmware.json" }, 404);
       }
+      // La carte annonce la fin de la vérification de signature, juste avant d'effacer son emplacement (2 à 10 s sans
+      // aucun échange) : sans ce signal, la console resterait sur « Vérification » jusqu'au début du téléchargement.
+      if (p === "/carte/maj-etape" && request.method === "GET") {
+        if (url.searchParams.get("e") === "preparation") this.noterPreparation(maintenant);
+        return json({ ok: true });
+      }
       if (p === "/carte/firmware" && request.method === "GET") {
         const tag = url.searchParams.get("tag") || "";
         if (!/^v\d{1,12}$/.test(tag)) return json({ erreur: "tag invalide" }, 400);
@@ -1170,6 +1176,12 @@ export class Relais {
                  total: m && Number.isInteger(m.taille) ? m.taille : 0 };   // (taille connue d'avance : la console dimensionne ses barres)
     this.diffuser(maintenant, true);
   }
+  noterPreparation(maintenant) {
+    const m = this.maj;
+    if (!m || m.etape !== "verification" || maintenant - m.t > 120000) return;
+    m.etape = "preparation"; m.tPrep = m.t = maintenant;
+    this.diffuser(maintenant, true);
+  }
   // Ce que la carte écrit dans son journal pendant la mise à jour fait avancer le suivi sans attendre un délai :
   //  - « signature OK » / « préparation de l'emplacement » : la signature est bonne, la carte efface sa mémoire
   //    (étape « preparation », avant le téléchargement) ;
@@ -1184,8 +1196,7 @@ export class Relais {
       if (!m) return;
       const amont = m.etape === "verification" || m.etape === "preparation";
       if (m.etape === "verification" && /signature OK\)|préparation de l'emplacement/.test(l)) {
-        m.etape = "preparation"; m.tPrep = m.t = maintenant;
-        this.diffuser(maintenant, true);
+        this.noterPreparation(maintenant);
       } else if (amont && /La carte est à jour|Pour l'installer : maj installer/.test(l)) {
         this.maj = null;
         this.diffuser(maintenant, true);

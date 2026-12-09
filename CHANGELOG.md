@@ -71,6 +71,15 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
   ne remplace plus le suivi ; le bandeau reste affiché jusqu'à « validée » ou « échec ».
 - **Commande `calib` / `calib oui` (calibrage du zéro CO₂) retirée** de la carte, du relais et de la console (l'auto-calibration
   ABC du capteur reste active).
+- **Mise à jour : « Vérification » ne reste plus affiché pendant que la carte prépare puis télécharge** : la carte prévient
+  le relais (`/carte/maj-etape`) juste avant d'effacer son emplacement (2 à 10 s sans aucun échange), et garde la connexion
+  du manifeste ouverte jusqu'au téléchargement (plus de seconde poignée de main de 6 à 7 s).
+- **Liaison carte ↔ relais : la connexion gardée l'était en théorie seulement** : le destructeur de `HTTPClient` ferme le
+  client prêté, et un `HTTPClient` local était détruit à la fin de chaque échange, donc la poignée de main chiffrée (~6 s)
+  était refaite à chaque fois malgré `setReuse(true)`. L'objet est maintenant persistant (`static`) pour les échanges, et la
+  mise à jour utilise un seul `HTTPClient` du manifeste au téléchargement. Si le serveur ferme quand même la connexion, la
+  carte l'écrit une fois toutes les 10 min dans la console au lieu de rester silencieuse.
+- **Bandeau « Prochain en retard »** : ambre foncé en thème clair (le jaune de l'indice était illisible sur fond blanc).
 - **Page Réseau et bandeau : fin du faux « retard »** : le relais annonce le temps réel entre deux échanges (délai annoncé
   + durée mesurée d'un échange, médiane des 7 derniers) ; le bandeau (« Prochain dans… », voyant) et le graphique jugent
   d'après lui. Avant, un échange de 6,7 s comparé à un délai de 2 s s'affichait en ambre.
