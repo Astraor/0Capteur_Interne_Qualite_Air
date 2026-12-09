@@ -79,6 +79,15 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
   était refaite à chaque fois malgré `setReuse(true)`. L'objet est maintenant persistant (`static`) pour les échanges, et la
   mise à jour utilise un seul `HTTPClient` du manifeste au téléchargement. Si le serveur ferme quand même la connexion, la
   carte l'écrit une fois toutes les 10 min dans la console au lieu de rester silencieuse.
+- **Mise à jour réussie affichée « arrêtée »** : un échec déclaré sur simple délai (90 s sans téléchargement, 2 min sans octet,
+  3 min sans redémarrage) est désormais provisoire. Si la carte redémarre ensuite dans la version attendue, le suivi reprend à
+  « redémarrée » puis « validée », et l'historique n'enregistre l'échec qu'au bout de 10 min sans démenti.
+- **Barre de téléchargement fidèle** : le relais comptait les octets au moment où il les remettait à Cloudflare, qui les garde
+  en mémoire tampon en une seconde : la barre sautait à 100 %. La carte demande maintenant le programme par tranches de
+  16 Ko sur la connexion gardée (`/carte/firmware?de=…&n=…`) ; chaque tranche n'est donnée qu'une fois la précédente reçue
+  et écrite, donc la barre suit ce que la carte a réellement reçu. Le relais lit le fichier chez GitHub une seule fois. Une
+  tranche qui échoue est redemandée exactement où l'écriture s'est arrêtée (reprise sur coupure). Un ancien relais sans
+  tranches reste compatible (un seul flux).
 - **Bandeau « Prochain en retard »** : ambre foncé en thème clair (le jaune de l'indice était illisible sur fond blanc).
 - **Page Réseau et bandeau : fin du faux « retard »** : le relais annonce le temps réel entre deux échanges (délai annoncé
   + durée mesurée d'un échange, médiane des 7 derniers) ; le bandeau (« Prochain dans… », voyant) et le graphique jugent

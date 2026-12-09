@@ -709,6 +709,10 @@ export class Relais {
       if (p === "/carte/firmware" && request.method === "GET") {
         const tag = url.searchParams.get("tag") || "";
         if (!/^v\d{1,12}$/.test(tag)) return json({ erreur: "tag invalide" }, 400);
+        // Par tranches (&de=octet de départ&n=taille) : chaque tranche n'est demandée qu'une fois la précédente reçue et
+        // écrite par la carte, donc la barre de la console suit ce que la carte a VRAIMENT reçu (en un seul flux, Cloudflare
+        // met le fichier en mémoire tampon en une seconde et la barre sautait de 0 à 100 %). Sans « de » : un seul flux.
+        if (url.searchParams.has("de")) return this.firmwareTranche(tag, Number(url.searchParams.get("de")), Number(url.searchParams.get("n")), maintenant);
         let r;
         try { r = await telechargerRelease(this.env, tag, "firmware.bin"); } catch { return json({ erreur: "GitHub injoignable" }, 502); }
         if (!r.ok) return json({ erreur: "firmware.bin introuvable" }, 404);
@@ -891,11 +895,13 @@ export class Relais {
       // Redémarrage qui suit une mise à jour suivie ici : nouvelle version = installée (reste à la valider) ;
       // même version qu'avant = la carte est revenue à l'ancienne.
       const m = this.maj;
-      if (m && (m.etape === "telechargement" || m.etape === "installation")) {
+      if (m && (["preparation", "telechargement", "installation"].includes(m.etape) || (m.etape === "echec" && m.provisoire))) {
         m.tRedemarrage = maintenant - millis;
         m.tReconnexion = maintenant;
         m.etape = String(m.version) === version ? "redemarree" : "echec";
+        delete m.provisoire;
         if (m.etape === "echec") m.raison = `la carte a redémarré en version ${version || "?"}`;
+        else delete m.raison;
         m.t = maintenant;
       }
       this.ecrire("boot", boot);
@@ -1011,7 +1017,7 @@ export class Relais {
   // ---- historique des mises à jour : une entrée quand une mise à jour se termine (validée ou échouée), une seule fois
   noterFinMaj() {
     const m = this.maj;
-    if (!m || m.archive || !["validee", "echec"].includes(m.etape)) return;
+    if (!m || m.archive || m.provisoire || !["validee", "echec"].includes(m.etape)) return;
     m.archive = true;
     this.histoMaj.push({ v: m.version || 0, va: Number(m.versionAvant) || 0, tag: m.tag || "", ok: m.etape === "validee",
                          raison: m.raison || "", t0: m.tVerif || m.debut || 0, td: m.debut || 0, tf: m.tFin || 0,
@@ -1122,13 +1128,7 @@ export class Relais {
     const version = Number(String(tag).slice(1)) || 0;
     // Taille : celle annoncée par GitHub, sinon celle du manifeste que la carte vient de lire (sans taille, la console
     // montre une barre « en cours » et les octets reçus, jamais un pourcentage inventé).
-    const attendue = this.tailleAttendue && this.tailleAttendue.tag === tag ? this.tailleAttendue.taille : 0;
-    const avant = this.maj;
-    const enAmont = avant && ["verification", "preparation"].includes(avant.etape) && maintenant - avant.t < 120000;
-    const tVerif = enAmont ? avant.debut : maintenant;
-    const m = this.maj = { etape: "telechargement", tag, version, versionAvant: this.etat.version || null,
-                           debut: maintenant, recu: 0, total: total || attendue, t: maintenant, tVerif,
-                           tPrep: enAmont ? avant.tPrep || 0 : 0 };
+    const m = this.debutTelechargement(tag, total, maintenant);
     const relais = this;
     // Les octets sont comptés au moment où la carte les demande (flux tiré à la demande, sans file d'attente) et par
     // morceaux de 8 Ko : le compteur suit ce que la carte a vraiment reçu, pas ce que le relais a déjà lu chez GitHub.
@@ -1162,6 +1162,49 @@ export class Relais {
       // que si rien ne reprend (voir majVisible)
       cancel(raison) { m.coupe = Date.now(); return lecteur.cancel(raison).catch(() => {}); },
     }, { highWaterMark: 0 });
+  }
+  // Ouvre le suivi du téléchargement (étape « telechargement »), en gardant les dates de vérification et de préparation.
+  debutTelechargement(tag, total, maintenant) {
+    const version = Number(String(tag).slice(1)) || 0;
+    // Taille : celle annoncée par GitHub, sinon celle du manifeste que la carte vient de lire (sans taille, la console
+    // montre une barre « en cours » et les octets reçus, jamais un pourcentage inventé).
+    const attendue = this.tailleAttendue && this.tailleAttendue.tag === tag ? this.tailleAttendue.taille : 0;
+    const avant = this.maj;
+    const enAmont = avant && ["verification", "preparation"].includes(avant.etape) && maintenant - avant.t < 120000;
+    return this.maj = { etape: "telechargement", tag, version, versionAvant: this.etat.version || null,
+                        debut: maintenant, recu: 0, total: total || attendue, t: maintenant, tVerif: enAmont ? avant.debut : maintenant,
+                        tPrep: enAmont ? avant.tPrep || 0 : 0 };
+  }
+  // Une tranche du programme (de = octet de départ). « de » est ce que la carte a déjà reçu et écrit : c'est lui qui fait
+  // avancer la barre. Le fichier est lu chez GitHub une seule fois (gardé en mémoire le temps du téléchargement).
+  async firmwareTranche(tag, de, n, maintenant) {
+    if (!Number.isInteger(de) || de < 0 || !Number.isInteger(n) || n < 1 || n > 65536) return json({ erreur: "tranche invalide" }, 400);
+    let m = this.maj;
+    // 1re tranche (ou suivi perdu) : le suivi s'ouvre AVANT la lecture chez GitHub, la console passe tout de suite à « téléchargement »
+    if (!(m && m.etape === "telechargement" && m.tag === tag)) { m = this.debutTelechargement(tag, 0, maintenant); this.diffuser(maintenant, true); }
+    let img = this.imageFw;
+    if (!img || img.tag !== tag) {
+      let r;
+      try { r = await telechargerRelease(this.env, tag, "firmware.bin"); } catch { return json({ erreur: "GitHub injoignable" }, 502); }
+      if (!r.ok) return json({ erreur: "firmware.bin introuvable" }, 404);
+      const octets = new Uint8Array(await r.arrayBuffer());
+      if (octets.length > 4 * 1024 * 1024) return json({ erreur: "firmware trop gros" }, 413);
+      img = this.imageFw = { tag, octets };
+    }
+    const total = img.octets.length;
+    if (de > total) return json({ erreur: "hors du fichier" }, 416);
+    m.total = total;
+    m.recu = de; m.t = Date.now(); m.coupe = 0;
+    delete m.provisoire;
+    const part = img.octets.subarray(de, Math.min(de + n, total));
+    if (de + part.length >= total) {
+      // dernière tranche : le suivi passe à « installation » (la carte vérifie et écrit la fin), le fichier est libéré
+      m.recu = total; m.etape = "installation"; m.tFin = m.t = Date.now();
+      this.imageFw = null;
+      this.diffuser(m.t, true);
+    } else this.diffuser(m.t);
+    return new Response(part, { status: 200, headers: { "Content-Type": "application/octet-stream", "Cache-Control": "no-store",
+                                                      "Content-Length": String(part.length) } });
   }
   noterVerification(m, maintenant) {
     // la carte a demandé le manifeste (« maj » ou « maj installer ») ; le téléchargement, s'il vient, prend la suite
@@ -1224,17 +1267,20 @@ export class Relais {
     // vérification sans téléchargement derrière (journal muet, ou ancienne version de la carte) : plus rien à suivre après 45 s
     if (m.etape === "verification" && maintenant - m.t > 45000) return null;
     // signature bonne mais le téléchargement ne démarre pas (effacement : 2 à 5 s d'habitude)
-    if (m.etape === "preparation" && maintenant - m.t > 90000) {
-      m.etape = "echec"; m.raison = "le téléchargement n'a pas démarré après la vérification"; m.t = maintenant;
-    }
+    // (échecs sur DÉLAI : provisoires. Si la carte redémarre ensuite avec la bonne version, c'est qu'elle a bien installé :
+    //  le suivi reprend à « redémarrée » au lieu de rester sur un échec faux, voir sync)
+    const delai = (raison) => { m.etape = "echec"; m.raison = raison; m.t = maintenant; m.provisoire = true; };
+    if (m.etape === "preparation" && maintenant - m.t > 90000) delai("le téléchargement n'a pas démarré après la vérification");
     // téléchargement coupé par la carte et jamais repris, ou plus aucun octet depuis 2 min : arrêté
     if (m.etape === "telechargement" && m.coupe && maintenant - m.coupe > 30000) {
-      m.etape = "echec"; m.raison = "la carte a coupé la connexion"; m.t = maintenant;
+      delai("la carte a coupé la connexion");
     } else if (m.etape === "telechargement" && maintenant - m.t > 120000) {
-      m.etape = "echec"; m.raison = "plus aucun octet reçu depuis 2 min"; m.t = maintenant;
+      delai("plus aucun octet reçu depuis 2 min");
     }
     // installation sans redémarrage au bout de 3 min : la carte a sans doute refusé l'image (empreinte, signature)
-    if (m.etape === "installation" && maintenant - m.t > 180000) { m.etape = "echec"; m.raison = "aucun redémarrage après le téléchargement"; m.t = maintenant; }
+    if (m.etape === "installation" && maintenant - m.t > 180000) delai("aucun redémarrage après le téléchargement");
+    // un échec sur délai que rien n'a démenti au bout de 10 min devient définitif (et entre dans l'historique)
+    if (m.provisoire && maintenant - m.t > 600000) m.provisoire = false;
     this.noterFinMaj();
     if (maintenant - m.t > MAJ_VISIBLE_MS) { this.maj = null; return null; }
     return m;

@@ -4561,25 +4561,39 @@ static void verifierMiseAJour(bool installer) {
       Console.printf("Mise à jour : préparation impossible (%s).\n", esp_err_to_name(err));
     return;
   }
-  String chemin = String("/carte/firmware?tag=") + tag;
-  if (!ouvrirRequete(http, chemin.c_str())) {
-    esp_ota_abort(ota); majProgression = 0xFF;
-    Console.println("Mise à jour : relais injoignable.");
-    return;
-  }
-  http.setTimeout(20000);
-  majTOctet = millis();        // l'effacement de l'emplacement a pris plusieurs secondes : le délai repart d'ici
-  code = http.GET();
-  if (code != 200) {
-    esp_ota_abort(ota); majProgression = 0xFF;
-    Console.printf("Mise à jour : téléchargement refusé (code %d).\n", code);
-    http.end();
-    return;
-  }
   Console.printf("Téléchargement de %lu octets vers %s...\n", (unsigned long)taille, cible->label);
   FluxMaj flux(taille, ota);
-  int ecrits = http.writeToStream(&flux);
-  http.end();
+  // Par tranches de PARTIE_OCTETS sur la connexion gardée ouverte : le relais ne donne la tranche suivante qu'une fois la
+  // précédente reçue et écrite ici, donc la barre de la console suit ce que la carte a vraiment reçu (en un seul flux,
+  // Cloudflare met tout le fichier en mémoire tampon en une seconde et la barre sautait à 100 %). Coût : un aller-retour
+  // (quelques centaines de ms) par tranche. Une tranche qui échoue est redemandée là où l'écriture s'est arrêtée
+  // (l'empreinte est calculée au fil de l'eau, la reprise est exacte) ; 3 échecs de suite sans un octet : abandon.
+  static const size_t PARTIE_OCTETS = 16384;
+  uint8_t echecsPartie = 0;
+  int codePartie = 0;
+  majTOctet = millis();        // l'effacement de l'emplacement a pris plusieurs secondes : le délai repart d'ici
+  while (flux.ok && flux.recu < taille) {
+    char plage[48];
+    snprintf(plage, sizeof(plage), "&de=%lu&n=%u", (unsigned long)flux.recu, (unsigned)PARTIE_OCTETS);
+    String chemin = String("/carte/firmware?tag=") + tag + plage;
+    const size_t avant = flux.recu;
+    if (ouvrirRequete(http, chemin.c_str(), true)) {
+      http.setTimeout(20000);
+      codePartie = http.GET();
+      if (codePartie == 200) http.writeToStream(&flux);
+      http.end();
+    } else codePartie = HTTPC_ERROR_CONNECTION_REFUSED;
+    if (flux.recu > avant) { echecsPartie = 0; continue; }
+    if (++echecsPartie >= 3) {
+      esp_ota_abort(ota); majProgression = 0xFF;
+      Console.printf("Mise à jour : téléchargement interrompu à %lu / %lu octets (code %d).\n",
+                     (unsigned long)flux.recu, (unsigned long)taille, codePartie);
+      return;
+    }
+    clientRelais.stop();       // nouvelle connexion pour le nouvel essai
+    delay(500);
+  }
+  int ecrits = (int)flux.recu;
   char empreinte[65];
   flux.empreinte(empreinte);
   if (ecrits != (int)taille || !flux.ok || flux.recu != taille || strcmp(sha, empreinte) != 0) {
