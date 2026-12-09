@@ -1,0 +1,153 @@
+# Journal des changements : La Bonne M’air (site)
+
+## Architecture du site (depuis le 9 décembre 2026)
+
+`index.html` ne contient plus que la structure de la page. Le style et le script sont dans des fichiers à part,
+chargés dans l'ordre indiqué par les balises `<link>` et `<script>` de `index.html`.
+
+```
+index.html                    structure de la page (HTML seulement)
+css/                          style, dans l'ordre de la cascade
+  base.css · hero.css · intro.css · controle.css · mesures.css · footer.css · adaptatif.css
+js/
+  demarrage-tete.js           petit script du <head> (classes posées avant le premier affichage, événements de chargement)
+  vendor/chart.umd.js         Chart.js 4.4.1 (MIT), copie non modifiée du paquet npm « chart.js »
+  i18n.js · logo-led.js       moteur de traduction · logo LED animé (inchangés)
+  logique/                    MODULES ES, sans DOM (testés par tests/) :
+    commun.mjs                  estNombre, minuit, jourDecale
+    seuils.mjs                  SEUILS ATMO, INCERTITUDES, indiceNiveau, positionJauge
+    mesures.mjs                 mesures isolées, doublons, durée rejouée, pics locaux, regroupement par pas
+    correction.mjs              correction par le calibrage et incertitude (l'état arrive en paramètre : `etat`)
+    pont.mjs                    pose ces fonctions sur `window` pour les scripts classiques (mêmes noms qu'avant)
+  amorce.js                   repli du moteur de traduction
+  config.js                   réglages : adresse de l'API (URL_API), périodes, champs, couleurs
+  outils.js                   petits outils partagés (mémoire du navigateur, pause des animations…)
+  lecture-mesures.js          lecture de l'API, séries (la logique pure est dans logique/mesures.mjs)
+  graphes.js · graphes-zoom.js   graphes (canvas) et zoom
+  station-calibrage.js        station de référence, correction des mesures, incertitude, modèle expérimental
+  affichage.js                jauges, verdict, cartes
+  animations.js · chargement-plein-ecran.js · story-scrolling.js   animations, chargement, plein écran, défilement par crans
+  mise-a-jour.js · export-controles.js · demarrage.js   mise à jour, export CSV, barre de contrôle, démarrage (demarrer())
+  recap.js · recap.css        Récap'air (chargés au premier clic)
+lang/                         textes : fr.js, en.js, ja.js (mêmes clés ; le japonais n'a pas de formes « .one »)
+tests/site.test.mjs           tests de la logique pure : `node --test tests/site.test.mjs`
+```
+
+- Les fichiers `js/*.js` sont des **scripts classiques** : ils partagent la portée globale, comme lorsque tout était dans
+  `index.html`. Ils sont chargés avec `defer`, après le module `js/logique/pont.mjs` : modules et scripts `defer` s'exécutent
+  dans l'ordre de la page. L'ordre des `<script>` compte ; ne le changez pas sans vérifier.
+- La logique pure vit dans `js/logique/*.mjs` (modules ES) et reçoit tout ce dont elle a besoin en paramètres : c'est ce
+  qui la rend testable sans navigateur. Pour y ajouter une fonction : l'exporter, l'importer dans `pont.mjs` si elle doit
+  rester appelable par son nom depuis les scripts classiques.
+- `?v=…` sur chaque fichier : à changer quand le fichier change, sinon le navigateur peut garder l'ancienne version.
+- Tester en local : servir le dossier en HTTP (`python3 -m http.server`) et ouvrir `http://localhost:8000/`.
+- Publication (`.github/workflows/pages.yml`) : copie `index.html css js lang img` dans le site. Un nouveau dossier
+  utilisé par la page doit être ajouté à cette ligne.
+- `.github/scripts/calibrer.mjs` et `surveiller-capteur.mjs` lisent `const URL_API = "…"` dans `js/config.js`.
+
+## 9 décembre 2026 (3e étape) : politique de sécurité
+
+- `<meta http-equiv="Content-Security-Policy">` : scripts du site uniquement (plus de script en ligne ni de CDN), connexions limitées
+  au relais, à l'API AtmoSud et à GitHub, `worker-src blob:` pour le stress test. Testée dans Chrome (chargement, Récap'air, langue,
+  export, période, worker) : aucune violation. Le style en ligne reste permis (attributs `style` du HTML).
+- Contraste du texte atténué (`--doux` #52616b sur #f2f4f0) : 5,8 : 1, conforme (minimum 4,5 : 1). Rien à changer.
+
+## 9 décembre 2026 (2e étape) : logique pure en modules ES
+
+- `js/logique/` : `commun`, `seuils`, `mesures`, `correction` (modules ES) et `pont.mjs`. Les fonctions déplacées gardent leurs
+  noms et leurs arguments pour les scripts classiques ; `corrigerMesure`, `coefCorrection`, `incertitudeMesure` et
+  `incertitudeDisponible` restent dans `js/station-calibrage.js` comme petites enveloppes qui passent l'état de la page
+  (`calibrage`, `correctionVoulue`) aux versions pures (`…Avec(etat, …)`).
+- Les tests importent directement les modules (plus de contexte factice).
+- `?v=…` aussi dans les `import` des modules : à changer en même temps que dans `index.html`.
+
+## 9 décembre 2026 (1re étape)
+
+- Séparation de `index.html` (9 730 lignes) en `css/` (7 fichiers) et `js/` (14 fichiers) : rendu et comportement identiques
+  (comparaison avant/après dans Chrome, PC et téléphone).
+- Chart.js servi par le site (`js/vendor/chart.umd.js`) au lieu de jsDelivr : plus de requête vers un CDN.
+- Plus d'attributs `onload` / `onerror` dans le HTML (ils sont posés par `js/demarrage-tete.js`).
+- `<meta name="referrer" content="no-referrer">`, balises Open Graph et Twitter (aperçu des liens partagés).
+- Lien d'évitement « Aller aux mesures » (visible au premier appui sur Tab) ; clé de traduction `a11y.eviter` (fr, en, ja).
+- La requête à l'API GitHub du pied de page (détection d'une mise en ligne en cours) ne part que lorsque le pied de page
+  arrive à l'écran, et une seule fois.
+- Tests de la logique pure : indice ATMO, correction, incertitude, regroupement, mesures isolées, pics locaux.
+- Historique « Avant : … Désormais : … » des commentaires déplacé ici (voir plus bas).
+
+## Historique des choix de conception
+
+Texte d'origine des commentaires du code qui racontaient l'état précédent (le code garde seulement la règle actuelle).
+
+### Verdict : une seule mise en page du bandeau (js/affichage.js)
+
+> Vrai pendant afficherVerdict : ajusterHero (plusieurs mises en page forcées du bandeau) n'y est fait qu'une fois, à la
+> fin, une fois les lignes sous le verdict écrites. Avant, il était fait deux fois de suite (le premier résultat était
+> aussitôt recalculé) : ~7 ms de gagnés au téléphone à chaque nouveau verdict, dont l'arrivée des mesures au chargement.
+
+### Zoom des graphes : événements fusionnés par image (js/graphes-zoom.js)
+
+> déjà à jour dans zooms[] : rien n'est perdu). Avant, chaque événement relançait toute la mise à jour du graphe.
+
+### Station de référence : rafraîchissement partiel (js/station-calibrage.js)
+
+> Rafraîchissement : seules les dernières heures sont redemandées et raccordées aux données déjà reçues. Avant, toute
+> la période l'était toutes les 5 minutes (sur un an : ~50 s de requête, pendant laquelle un échec effaçait la station).
+
+### Modèle expérimental : ronds creux (js/station-calibrage.js)
+
+> Avant : trait large et translucide (gris et flou à l'écran) ; avant encore, pointillés confondus avec les tirets de
+> la station : les ronds se distinguent de l'un comme de l'autre, sans dépendre de la couleur.
+
+### Mise à jour automatique des graphes (js/station-calibrage.js)
+
+> Avant, les 3 graphes étaient détruits puis reconstruits entièrement, ce qui figeait la page un instant,
+> y compris en plein défilement.
+
+### Point d'état et onde : un seul repère SVG (css/hero.css)
+
+> le même repère, donc restent parfaitement concentriques. Avant, Firefox arrondissait au pixel séparément le point
+> (9 px dans le pied de page) et la zone de l'onde (28,8 px) : l'onde était décalée d'un demi-pixel à un pixel. */
+
+### Jeu de particules : inertie (js/chargement-plein-ecran.js)
+
+> Avant : 0,96 par image (la moitié de la vitesse perdue en 0,3 s) et une lueur éteinte en 0,2 s,
+> donc tout était figé moins d'une seconde après le geste.
+
+### Moteur de défilement : géométrie mesurée une fois (js/story-scrolling.js)
+
+> Avant : à chaque image, le script relisait la position de chaque section (getBoundingClientRect) en alternant
+> avec des écritures de styles, ce qui forçait le navigateur à recalculer la mise en page plusieurs fois par image.
+> Maintenant : la géométrie est mesurée UNE fois
+
+### Crans : animation précalculée (Web Animations) (js/story-scrolling.js)
+
+> courbe. Avant, le script réécrivait à chaque image le style de chaque élément de la scène. Chrome confie ces
+> changements à la carte graphique, mais Firefox (ordinateur et Android) recalcule alors une partie de la page sur le
+> processeur à chaque image : les transitions saccadaient. Désormais, au début d'un cran,
+
+### Coins arrondis du bandeau (js/story-scrolling.js)
+
+> Coins arrondis du bandeau pendant son passage vers les mesures. Avant : border-radius changé à chaque image, ce qui
+> obligeait à repeindre tout le bandeau (plein écran) et son masque. Désormais, quatre quarts
+
+### Défilement par crans (molette, clavier, doigt) (js/story-scrolling.js)
+
+> Avant, chaque coup de molette avançait les scènes d'une distance quelconque : on s'arrêtait souvent au milieu d'un
+> fondu (affiche encore floue, nom à moitié effacé). Désormais, de l'ouverture
+
+### Molette : un cran par geste (js/story-scrolling.js)
+
+> Un seul geste envoie des dizaines d'événements. Avant, tout événement arrivé moins de 160 ms après le précédent
+> était ignoré : en tournant la molette sans s'arrêter, AUCUN cran n'était pris en compte avant une pause.
+> Désormais :
+
+### Crans au doigt (js/story-scrolling.js)
+
+> Avant, le doigt gardait le défilement libre du navigateur : avec l'élan, on s'arrêtait n'importe où, souvent au
+> milieu d'un fondu, et les scènes défilaient par à-coups. Désormais, dans l'introduction, un glissement vertical
+
+### Récap'air : disque qui s'ouvre (js/recap.js)
+
+> Avant : un disque de 120 px
+> agrandi jusqu'à ×20 par transform, que Firefox redessinait flou et par à-coups (taille arrondie au pixel).
+
