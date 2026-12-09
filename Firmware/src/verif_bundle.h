@@ -36,6 +36,7 @@ static bool signatureValideParCle(const mbedtls_x509_crt* enfant, const uint8_t*
   bool ok = false;
   const mbedtls_md_info_t* md = mbedtls_md_info_from_type(enfant->sig_md);
   unsigned char h[MBEDTLS_MD_MAX_SIZE];
+  if (enfant->sig_md == MBEDTLS_MD_MD5 || enfant->sig_md == MBEDTLS_MD_SHA1) return false;   // condensats cassés
   if (md != nullptr && mbedtls_pk_parse_public_key(&pk, cle, lgCle) == 0 && mbedtls_pk_can_do(&pk, enfant->sig_pk)
       && mbedtls_md(md, enfant->tbs.p, enfant->tbs.len, h) == 0) {
     ok = mbedtls_pk_verify_ext(enfant->sig_pk, enfant->sig_opts, &pk, enfant->sig_md, h, mbedtls_md_get_size(md),
@@ -47,7 +48,9 @@ static bool signatureValideParCle(const mbedtls_x509_crt* enfant, const uint8_t*
 
 static int verifierParBundle(void*, mbedtls_x509_crt* crt, int, uint32_t* drapeaux) {
   nbVerifsBundle++;
-  if ((*drapeaux & ~(uint32_t)MBEDTLS_X509_BADCERT_BAD_MD) != MBEDTLS_X509_BADCERT_NOT_TRUSTED) return 0;
+  // Seul NOT_TRUSTED est traité ici : un certificat qui porte aussi BAD_MD (condensat jugé faible) n'est plus
+  // « réparé » (les drapeaux restent, la connexion échoue).
+  if (*drapeaux != MBEDTLS_X509_BADCERT_NOT_TRUSTED) return 0;
   const uint8_t* b = bundleCourant;
   if (b == nullptr) return MBEDTLS_ERR_X509_FATAL_ERROR;
   const unsigned nb = (unsigned)b[0] << 8 | b[1];

@@ -1355,6 +1355,13 @@ bool certificatsALaDate(WiFiClientSecure &c, const char* quoi) {
   }
   int64_t ref = secondesCompilation();
   if (ref <= 0) return true;   // date de compilation inconnue (pas de version_fw.h) : impossible de juger
+  // Heure réelle (NTP ou serveur) quand elle est réglée : elle ne peut que RESSERRER le contrôle (jamais avant la date
+  // de compilation) et n'est crue que dans les 2 ans qui suivent la compilation : au-delà, une horloge fausse ne
+  // pourrait plus que faire refuser des certificats valables, et la carte (sans câble USB) perdrait l'accès à distance.
+  if (heureValide()) {
+    const int64_t maintenant = (int64_t)time(nullptr);
+    if (maintenant > ref && maintenant < ref + 63072000LL) ref = maintenant;
+  }
   const mbedtls_x509_time &f = crt->valid_to;
   int64_t fin = joursDepuis1970(f.year, (unsigned)f.mon, (unsigned)f.day) * 86400LL + f.hour * 3600LL + f.min * 60LL + f.sec;
   if (fin < ref) {

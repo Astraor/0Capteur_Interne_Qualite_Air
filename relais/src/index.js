@@ -33,10 +33,8 @@ export const COMMANDES_AUTORISEES = [
   "page", ...["suivante", "+", "precedente", "précédente", "-", "fixe", "auto", ...NOMS_PAGES].map((m) => "page " + m),
   ...SUJETS_AIDE.flatMap((s) => ["aide " + s, "help " + s]),
 ];
-// Commande hors liste : celles de ces familles (sans secret possible) partent quand même à la carte, qui répond par
-// l'aide de la commande (« page 1 » : les formes de « page ») ; celles qui peuvent contenir un mot de passe (Wi-Fi,
-// set...) ne quittent jamais le relais et ne sont pas écrites au journal.
-const FAMILLES_TRANSMISES = ["page", "aide", "help", "lum", "nuit", "verbose", "status", "calib", "maj", "reboot", "diag", "correction", "plantages"];
+// Commande hors liste : refusée ici (403), elle ne part jamais à la carte. Celles qui peuvent contenir un mot de passe
+// (Wi-Fi, set...) ne quittent jamais le relais et ne sont pas écrites au journal.
 const MOTS_USB = ["wifi", "set", "bt", "oublier", "vider_file"];
 // Après une commande de la console, la carte échange toutes les 1 s (au lieu de 2 s) pendant cette durée : la commande
 // suivante et les réponses arrivent plus vite.
@@ -249,6 +247,8 @@ const PARAMETRES = {
 const UNITE_MS = { m: 60000, h: 3600000, d: 86400000 };
 // Mémoire par instance du Worker (fonctionne aussi sur *.workers.dev, où l'API Cache de Cloudflare ne fait rien).
 const memoireDonnees = new Map();
+const APPELS_AMONT_MAX = 30;
+const budgetAmont = { debut: 0, n: 0 };
 
 function origineAutorisee(env, origine) {
   if (!origine) return true;   // pas un navigateur (GitHub Actions, curl) : les mesures sont publiques de toute façon
@@ -285,10 +285,23 @@ async function donnees(request, env, url) {
   if (!Number.isFinite(debut) || !Number.isFinite(fin) || fin - debut > maxMs)
     return json({ ok: false, message: "plage trop longue (" + (maxMs / 86400000) + " jours au plus)" }, 400, cors);
 
+  // Dates absolues arrondies à 5 min (début vers le bas, fin vers le haut) : on ne peut plus varier la seconde pour
+  // contourner la mémoire de 60 s. Les durées relatives (-1d...) restent telles quelles.
+  const PAS = 300000;
+  const iso = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  if (!s.startsWith("-")) lecture.set("start", iso(Math.floor(debut / PAS) * PAS));
+  if (lecture.has("end")) lecture.set("end", iso(Math.ceil(fin / PAS) * PAS));
+
   const cle = lecture.toString();
   const enMemoire = memoireDonnees.get(cle);
   if (enMemoire && maintenant - enMemoire.t < CACHE_DONNEES_MS)
     return new Response(enMemoire.corps, { status: 200, headers: { ...ENTETES_API, ...cors, "X-Relais-Cache": "oui" } });
+
+  // Budget d'appels vers AirCarto par instance du Worker : au plus APPELS_AMONT_MAX par minute pour des demandes
+  // différentes (la clé du groupe et le quota ne sont pas épuisés par des paramètres variés).
+  if (maintenant - budgetAmont.debut >= 60000) { budgetAmont.debut = maintenant; budgetAmont.n = 0; }
+  if (++budgetAmont.n > APPELS_AMONT_MAX)
+    return json({ ok: false, message: "trop de demandes différentes : réessayez dans une minute" }, 429, { ...cors, "Retry-After": "60" });
 
   const params = new URLSearchParams(lecture);
   params.set("key", env.AIRCARTO_CLE);
@@ -385,6 +398,12 @@ export default {
       if (!carteAuthentifiee && await tropDeRequetes(env.LIMITE, ipClient(request))) {
         horsRelais++;
         return json({ erreur: "trop de requêtes : réessayez dans une minute" }, 429, { "Retry-After": "60" });
+      }
+      // Carte avec un mauvais jeton : refusée ici, sans réveiller le Durable Object (qui compte chaque requête dans son
+      // quota et écrit en base à chaque échec). La limite par adresse IP ci-dessus freine déjà les essais.
+      if (p.startsWith("/carte/") && !carteAuthentifiee) {
+        horsRelais++;
+        return json({ erreur: "jeton refusé" }, 401);
       }
       // Le compte « hors relais » part avec cette requête (remis à zéro ici, restitué si le Durable Object ne répond pas).
       const aRemettre = horsRelais;
@@ -724,10 +743,9 @@ export class Relais {
             return json({ erreur: `« ${mot} … » : réservée au câble USB (Wi-Fi, clé, relais, jeton, Bluetooth, effacements). ` +
                                   "À distance : wifi scan et wifi connect. Touche « Aide » : la liste des commandes possibles." }, 403);
           }
-          if (!FAMILLES_TRANSMISES.some((f) => mot.startsWith(f)) || texte.length > 60) {
-            return json({ erreur: `Commande inconnue : « ${mot.slice(0, 20)} ». Touche « Aide » : la liste des commandes possibles d'ici.` }, 403);
-          }
-          // forme inconnue d'une commande sans secret : la carte répond par son aide
+          // Liste blanche stricte : seules les formes de COMMANDES_AUTORISEES partent à la carte (défense en profondeur,
+          // la carte les vérifie aussi de son côté).
+          return json({ erreur: `Commande inconnue : « ${texte.slice(0, 30)} ». Touche « Aide » : la liste des commandes possibles d'ici.` }, 403);
         }
         const n = this.q("SELECT COUNT(*) AS n FROM commandes")[0].n;
         if (n >= MAX_COMMANDES_ATTENTE) return json({ erreur: "déjà trop de commandes en attente" }, 429);
