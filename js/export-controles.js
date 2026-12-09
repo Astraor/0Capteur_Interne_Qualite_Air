@@ -9,8 +9,12 @@
 // accepte des dates absolues : on découpe donc la période en tranches, demandées l'une après l'autre. Rien n'empêche
 // ainsi d'exporter des mois entiers. Heures réelles des mesures (x_age_s appliqué aux mesures brutes).
 // Une moyenne du serveur est datée à la FIN de son intervalle (15:00 pour 14:00-15:00) : on la ramène à son début.
-const TRANCHE_BRUTE_MS = 7 * 86400000;        // mesures brutes : 7 jours par requête au plus (limite du serveur)
-const TRANCHE_MOY_MS = 31 * 86400000;         // avec une moyenne : 31 jours par requête au plus (limite du serveur)
+// Marge d'1 h sous la limite : le relais arrondit la plage (début vers le bas, fin vers le haut, au pas de 5 min),
+// donc une tranche de exactement 7 j (ou 31 j) arrivait chez AirCarto un peu plus longue -> 400. Les tranches se
+// suivent sans trou ; le chevauchement éventuel est retiré plus bas (ensemble « vus »).
+const MARGE_TRANCHE_MS = 3600000;
+const TRANCHE_BRUTE_MS = 7 * 86400000 - MARGE_TRANCHE_MS;    // mesures brutes : 7 jours par requête au plus (limite du serveur)
+const TRANCHE_MOY_MS = 31 * 86400000 - MARGE_TRANCHE_MS;     // avec une moyenne : 31 jours par requête au plus (limite du serveur)
 const EXPORT_BRUT_MAX_MS = 31 * 86400000;     // mesures brutes dans un fichier : 31 jours au plus (~90 000 lignes)
 const EXPORT_BRUT_LOCAL_MS = 7 * 86400000;    // jusqu'à 7 jours, les moyennes sont recalculées ici (heures exactes)
 const RETARD_REJEU_MS = 4 * 86400000;         // une mesure rejouée arrive jusqu'à ~4 jours après avoir été prise (autonomie hors ligne de la carte)
