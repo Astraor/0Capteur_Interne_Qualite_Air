@@ -10,7 +10,7 @@
 <title>La Bonne M’air · Qualité de l’air en direct</title>
 <meta name="description" content="Mesures en direct de notre capteur de qualité de l'air : particules fines, température, humidité et CO2.">
 <meta name="theme-color" content="#0e1b24">
-<!-- Aucun référent n'est envoyé aux sites tiers (polices Google, API AtmoSud et GitHub) : leur adresse de page n'a pas à leur être transmise. -->
+<!-- Aucun référent n'est envoyé aux sites tiers (API AtmoSud et GitHub) : leur adresse de page n'a pas à leur être transmise. -->
 <meta name="referrer" content="no-referrer">
 <!-- Aperçu lors d'un partage de lien (messageries, réseaux sociaux) -->
 <meta property="og:type" content="website">
@@ -31,7 +31,7 @@
 <link rel="icon" type="image/svg+xml" href="img/favicon.svg" id="favicon">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
 
-<script src="js/demarrage-tete.js?v=20261209c"></script>
+<script src="js/demarrage-tete.js?v=20261209d"></script>
 
 <!-- Polices : hébergées sur le site (css/polices.css, dossier fonts/) ; les plus utilisées sont préchargées -->
 <link rel="preload" as="font" type="font/woff2" href="fonts/archivo-wdth.woff2" crossorigin>
@@ -42,16 +42,16 @@
 <!-- Chart.js 4.4.1 (MIT, copie de dist/chart.umd.js du paquet npm « chart.js », non modifiée) : la bibliothèque qui dessine les graphes.
      Servie par le site lui-même (plus de requête vers un CDN, donc pas de SRI à maintenir). async : ne bloque pas la page ; les graphes
      se dessinent dès qu'elle arrive (js/demarrage-tete.js appelle window.__chartPret à son chargement). -->
-<script async id="chartjs" src="js/vendor/chart.umd.js?v=20261209c"></script>
+<script async id="chartjs" src="js/vendor/chart.umd.js?v=20261209d"></script>
 
-<link rel="stylesheet" href="css/polices.css?v=20261209c">
-<link rel="stylesheet" href="css/base.css?v=20261209c">
-<link rel="stylesheet" href="css/hero.css?v=20261209c">
-<link rel="stylesheet" href="css/intro.css?v=20261209c">
-<link rel="stylesheet" href="css/controle.css?v=20261209c">
-<link rel="stylesheet" href="css/mesures.css?v=20261209c">
-<link rel="stylesheet" href="css/footer.css?v=20261209c">
-<link rel="stylesheet" href="css/adaptatif.css?v=20261209c">
+<link rel="stylesheet" href="css/polices.css?v=20261209d">
+<link rel="stylesheet" href="css/base.css?v=20261209d">
+<link rel="stylesheet" href="css/hero.css?v=20261209d">
+<link rel="stylesheet" href="css/intro.css?v=20261209d">
+<link rel="stylesheet" href="css/controle.css?v=20261209d">
+<link rel="stylesheet" href="css/mesures.css?v=20261209d">
+<link rel="stylesheet" href="css/footer.css?v=20261209d">
+<link rel="stylesheet" href="css/adaptatif.css?v=20261209d">
 </head>
 
 <body>
@@ -64,7 +64,7 @@
   <div class="ep-int">
     <canvas class="ep-logo" id="ep-logo" width="96" height="96" role="img" aria-label="La Bonne M’air"></canvas>
     <p class="ep-sur" data-i18n="ep.sur">Qualité de l'air · mesures en direct</p>
-    <h2 id="ep-titre" class="ep-titre" data-i18n="ep.titre">Pour une meilleure visibilité</h2>
+    <p id="ep-titre" class="ep-titre" data-i18n="ep.titre">Pour une meilleure visibilité</p>
     <p class="ep-texte" data-i18n-html="ep.texte">Touchez ou cliquez n'importe où pour passer en plein écran. <kbd>Échap</kbd> ou le bouton en bas à droite permet d'en sortir.</p>
     <button type="button" class="ep-go" data-i18n="ep.go">Entrer en plein écran</button>
     <button type="button" class="ep-passer" data-i18n="ep.passer">Continuer sans plein écran</button>
@@ -131,7 +131,7 @@
       </div>
       <div class="module-led ouv-led" aria-hidden="true"><div class="panneau-led"><canvas id="ouv-led"></canvas></div></div>
       <p class="ouv-sur" data-i18n="ouv.sur">Surveillance de la qualité de l'air intérieur</p>
-      <h2 class="marque-nom" id="ouverture-titre">La Bonne M’air</h2>
+      <h1 class="marque-nom" id="ouverture-titre">La Bonne M’air</h1>
       <p class="ouv-sous" data-i18n="ouv.sous">Le capteur qui veille sur l’air que vous respirez.</p>
     </div>
 
@@ -240,7 +240,7 @@
       </button>
     </div>
 
-    <h1 class="titre">
+    <h2 class="titre">
       <span class="question apparait" style="--d:0" data-i18n-html="hero.question">Quelle est la qualité de l'air <em>ici</em>&nbsp;?</span>
 
       <span class="reponse" aria-live="polite">
@@ -255,7 +255,7 @@
           </svg>
         </span>
       </span>
-    </h1>
+    </h2>
 
     <div class="hero-bas">
       <div class="hero-gauche apparait" style="--d:3">
@@ -452,7 +452,8 @@
         </div>
       </div>
       <div class="zone-graphe">
-        <canvas id="graphe-air" role="img" aria-label="Courbes des particules fines PM1, PM2.5, PM10 et du CO₂ sur la période choisie" data-i18n-attr="aria-label:pm.aria"></canvas>
+        <canvas id="graphe-air" role="img" aria-describedby="resume-graphe-air" aria-label="Courbes des particules fines PM1, PM2.5, PM10 et du CO₂ sur la période choisie" data-i18n-attr="aria-label:pm.aria"></canvas>
+        <p class="sr" id="resume-graphe-air"></p>
         <div class="selection-zoom" hidden></div>
       </div>
       <!-- Zoom et échelle (voir « Zoom et échelle des graphes » dans le script) -->
@@ -500,7 +501,8 @@
     <div class="bloc-corps revele" style="--d:1">
       <div class="puces" role="group" aria-label="Mesures affichées sur le graphe" data-i18n-attr="aria-label:graphe.puces"></div>
       <div class="zone-graphe">
-        <canvas id="graphe-meteo" role="img" aria-label="Courbes de la température et de l’humidité sur la période choisie" data-i18n-attr="aria-label:thum.aria"></canvas>
+        <canvas id="graphe-meteo" role="img" aria-describedby="resume-graphe-meteo" aria-label="Courbes de la température et de l’humidité sur la période choisie" data-i18n-attr="aria-label:thum.aria"></canvas>
+        <p class="sr" id="resume-graphe-meteo"></p>
       </div>
     </div>
   </section>
@@ -686,28 +688,28 @@
 <!-- Traductions : un fichier par langue, puis le moteur. L'ordre compte (voir js/i18n.js).
      ?v=… : à changer à chaque modification de ces fichiers, sinon le navigateur peut garder l'ancienne version en cache
      (la page affichait alors les noms des clés, « pied.devise »…). -->
-<script src="lang/fr.js?v=20261209c"></script>
-<script src="lang/en.js?v=20261209c"></script>
-<script src="lang/ja.js?v=20261209c"></script>
+<script src="lang/fr.js?v=20261209d"></script>
+<script src="lang/en.js?v=20261209d"></script>
+<script src="lang/ja.js?v=20261209d"></script>
 <script src="js/i18n.js?v=20261124b"></script>
 <!-- Logo LED de la carte : onglet animé, écran d'entrée, introduction, chargement, pied de page (initLogosLed) -->
 <script src="js/logo-led.js?v=20261129a"></script>
 
 <!-- Logique pure en modules ES (js/logique/), puis les scripts de l'application : modules et scripts « defer » s'exécutent dans l'ordre de la page. -->
-<script type="module" src="js/logique/pont.mjs?v=20261209c"></script>
-<script defer src="js/amorce.js?v=20261209c"></script>
-<script defer src="js/config.js?v=20261209c"></script>
-<script defer src="js/outils.js?v=20261209c"></script>
-<script defer src="js/lecture-mesures.js?v=20261209c"></script>
-<script defer src="js/graphes.js?v=20261209c"></script>
-<script defer src="js/graphes-zoom.js?v=20261209c"></script>
-<script defer src="js/station-calibrage.js?v=20261209c"></script>
-<script defer src="js/affichage.js?v=20261209c"></script>
-<script defer src="js/animations.js?v=20261209c"></script>
-<script defer src="js/chargement-plein-ecran.js?v=20261209c"></script>
-<script defer src="js/story-scrolling.js?v=20261209c"></script>
-<script defer src="js/mise-a-jour.js?v=20261209c"></script>
-<script defer src="js/export-controles.js?v=20261209c"></script>
-<script defer src="js/demarrage.js?v=20261209c"></script>
+<script type="module" src="js/logique/pont.mjs?v=20261209d"></script>
+<script defer src="js/amorce.js?v=20261209d"></script>
+<script defer src="js/config.js?v=20261209d"></script>
+<script defer src="js/outils.js?v=20261209d"></script>
+<script defer src="js/lecture-mesures.js?v=20261209d"></script>
+<script defer src="js/graphes.js?v=20261209d"></script>
+<script defer src="js/graphes-zoom.js?v=20261209d"></script>
+<script defer src="js/station-calibrage.js?v=20261209d"></script>
+<script defer src="js/affichage.js?v=20261209d"></script>
+<script defer src="js/animations.js?v=20261209d"></script>
+<script defer src="js/chargement-plein-ecran.js?v=20261209d"></script>
+<script defer src="js/story-scrolling.js?v=20261209d"></script>
+<script defer src="js/mise-a-jour.js?v=20261209d"></script>
+<script defer src="js/export-controles.js?v=20261209d"></script>
+<script defer src="js/demarrage.js?v=20261209d"></script>
 </body>
 </html>

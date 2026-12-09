@@ -511,6 +511,7 @@ function construirePuces(idCanvas, utiles) {
       chart.data.datasets.forEach((d, i) => { if (d.champ === c) { chart.setDatasetVisibility(i, caseC.checked); trouve = true; } });
       if (!trouve) return;
       chart.update();
+      majResumeGraphe(idCanvas);   // le résumé en texte suit les cases cochées
       chart.__idx = undefined;
       fixerHauteurLecture(chart);
       ecrireLecture(chart, null);
@@ -523,4 +524,27 @@ function construirePuces(idCanvas, utiles) {
 function viderPuces(idCanvas) {
   const boite = boitePuces(idCanvas);
   if (boite) { boite.replaceChildren(); delete boite.dataset.signature; }
+}
+
+// Résumé en texte d'un graphe, pour les lecteurs d'écran (le canvas n'est qu'une image pour eux) : nombre de points, période,
+// puis pour chaque courbe visible du capteur la dernière valeur, le minimum, le maximum et la moyenne. Écrit dans un paragraphe
+// masqué (#resume-<graphe>) que le canvas référence par aria-describedby. Relu à chaque dessin, donc aussi à chaque changement
+// de période, de mesures affichées ou de langue.
+function majResumeGraphe(idCanvas) {
+  const zone = document.getElementById("resume-" + idCanvas), chart = graphes[idCanvas];
+  if (!zone) return;
+  const labels = chart && chart.data && chart.data.labels;
+  if (!chart || !labels || !labels.length) { zone.textContent = ""; return; }
+  const phrases = [trad("graphe.resume_intro", { n: nb(labels.length, 0), debut: labels[0], fin: labels[labels.length - 1] })];
+  chart.data.datasets.forEach((jeu, i) => {
+    if (jeu.ref || jeu.exp || !jeu.champ || !chart.isDatasetVisible(i)) return;   // seulement les courbes du capteur actuellement affichées
+    const v = jeu.data.filter(estNombre);
+    if (!v.length) return;
+    const d = jeu.decimales, somme = v.reduce((a, b) => a + b, 0);
+    phrases.push(trad("graphe.resume_serie", {
+      nom: jeu.label, unite: jeu.unite, dernier: nb(v[v.length - 1], d),
+      min: nb(Math.min(...v), d), max: nb(Math.max(...v), d), moy: nb(somme / v.length, d),
+    }));
+  });
+  zone.textContent = phrases.join(" ");
 }

@@ -171,3 +171,12 @@ html.mouvement-reduit .recap-lancer::after, html.mouvement-reduit .recap-etoile 
   .barre { position: static; box-shadow: none; }
   .sommaire-story, .progression-lecture { display: none; }
 }
+
+/* Cibles tactiles d'au moins 44 px (écrans tactiles). Pour les liens qui n'ont pas cette hauteur, la zone de toucher est agrandie
+   par un élément invisible (la mise en page ne bouge pas). Les pastilles du sommaire (34 px, espacées) et le bandeau (déjà élargi) restent tels quels. */
+@media (pointer: coarse) {
+  .ep-passer { min-height: 44px; }
+  .descendre, .haut { position: relative; }
+  .descendre::after { content: ""; position: absolute; inset: -10px -4px; }
+  .haut::after { content: ""; position: absolute; inset: -10px -4px; }
+}

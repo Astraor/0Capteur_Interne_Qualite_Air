@@ -231,6 +231,8 @@ window.I18N_DICT.fr = {
   "graphe.aide_zoom_souris": "Zoom : cliquez d'abord sur le graphe pour l'activer, puis glissez pour choisir une plage ou utilisez la molette (sortez la souris du graphe pour le quitter) ; la fenêtre de l'aperçu et le double-clic (tout revoir) marchent aussi.",
   "graphe.aide_zoom_tactile": "Zoom : faites glisser la fenêtre de l'aperçu, ou ses bords pour l'agrandir ou la réduire.",
   "graphe.puces": "Mesures affichées sur le graphe",
+  "graphe.resume_intro": "Résumé du graphique : {n} points, du {debut} au {fin}.",
+  "graphe.resume_serie": "{nom} : dernière valeur {dernier} {unite}, minimum {min}, maximum {max}, moyenne {moy}.",
   "graphe.aucune_serie": "Cochez au moins une mesure pour l'afficher.",
   /* Station de référence (AtmoSud) et calibrage du capteur */
   "ref.interrupteur": "Station Longchamp (AtmoSud)",

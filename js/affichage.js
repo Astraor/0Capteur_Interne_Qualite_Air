@@ -817,6 +817,7 @@ function afficherTout() {
     bloc.hidden = false;                      // visible pendant le dessin, pour que Chart.js mesure la place
     const n = dessiner(id, serie, champs, animer, id === "graphe-air" ? refs : null, id === "graphe-air" ? exps : null, id === "graphe-air" ? bruts : null);
     bloc.hidden = (n === 0);                  // pas de mesure : on cache la section
+    majResumeGraphe(id);                      // résumé en texte du graphe (lecteurs d'écran)
   });
 
   majEtat("etat", () => {

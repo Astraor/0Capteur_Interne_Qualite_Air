@@ -37,7 +37,7 @@
   const DEFAUT = "fr";                 // langue d'origine du site, et langue de repli
   const CLE_STOCKAGE = "langue-site";  // mémorise le dernier choix de la personne (localStorage)
   const SELECTEUR = "[data-i18n],[data-i18n-html],[data-i18n-attr]";
-  const FEUILLE_POLICE_JAPONAISE = "css/polices-ja.css?v=20261209c";   // police hébergée sur le site (dossier fonts/noto-sans-jp/)
+  const FEUILLE_POLICE_JAPONAISE = "css/polices-ja.css?v=20261209d";   // police hébergée sur le site (dossier fonts/noto-sans-jp/)
 
   const DICO = window.I18N_DICT = window.I18N_DICT || {};
   const ecouteurs = [];

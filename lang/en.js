@@ -226,6 +226,8 @@ window.I18N_DICT.en = {
   "graphe.aide_zoom_souris": "Zoom: click the chart first to activate it, then drag to pick a range or use the wheel (move the mouse off the chart to leave it); the overview window and double-click (see everything) work too.",
   "graphe.aide_zoom_tactile": "Zoom: drag the overview window, or its edges to widen or narrow it.",
   "graphe.puces": "Readings shown on the chart",
+  "graphe.resume_intro": "Chart summary: {n} points, from {debut} to {fin}.",
+  "graphe.resume_serie": "{nom}: latest value {dernier} {unite}, minimum {min}, maximum {max}, average {moy}.",
   "graphe.aucune_serie": "Tick at least one reading to display it.",
   /* Reference station (AtmoSud) and sensor calibration */
   "ref.interrupteur": "Longchamp station (AtmoSud)",

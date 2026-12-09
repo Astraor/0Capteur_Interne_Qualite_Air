@@ -224,6 +224,8 @@ window.I18N_DICT.ja = {
   "graphe.aide_zoom_souris": "拡大：まずグラフをクリックして有効にし、ドラッグで範囲を選択するかホイールを使います（マウスをグラフの外に出すと終了）。概要の枠とダブルクリック（全体表示）も使えます。",
   "graphe.aide_zoom_tactile": "拡大：概要の枠をドラッグ、または端をドラッグして広げたり狭めたりします。",
   "graphe.puces": "グラフに表示する測定項目",
+  "graphe.resume_intro": "グラフの要約:{n}点、{debut}から{fin}まで。",
+  "graphe.resume_serie": "{nom}:最新値 {dernier} {unite}、最小 {min}、最大 {max}、平均 {moy}。",
   "graphe.aucune_serie": "表示するには、少なくとも1つの測定項目にチェックを入れてください。",
   /* 基準観測局（AtmoSud）とセンサーの校正 */
   "ref.interrupteur": "ロンシャン観測局（AtmoSud）",

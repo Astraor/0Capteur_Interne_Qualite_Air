@@ -45,6 +45,23 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
   utilisé par la page doit être ajouté à cette ligne.
 - `.github/scripts/calibrer.mjs` et `surveiller-capteur.mjs` lisent `const URL_API = "…"` dans `js/config.js`.
 
+## 9 décembre 2026 (5e étape) : accessibilité
+
+- **Titres :** le h1 de la page est « La Bonne M'air » (introduction). La question du bandeau (« Quelle est la qualité de l'air ici ? »)
+  devient un h2 de même apparence (`font-size: 2em` conservé dans `.titre`) ; le titre de l'écran d'entrée (une boîte de dialogue)
+  n'est plus un titre. Plus aucun titre avant le h1. Vérifié : mêmes tailles et mêmes boîtes qu'avant.
+- **Résumé des graphes :** un paragraphe masqué (`#resume-graphe-air`, relié au canvas par `aria-describedby`) donne en texte le nombre de
+  points, la période, et pour chaque courbe visible la dernière valeur, le minimum, le maximum et la moyenne (`majResumeGraphe`,
+  js/graphes.js). Mis à jour à chaque dessin, à chaque case cochée ou décochée et à chaque changement de langue (clés
+  `graphe.resume_*` en fr, en, ja). Le chapitre température / humidité, en commentaire dans le HTML, aura le sien dès qu'il sera remis.
+- **Cibles tactiles :** `css/adaptatif.css`, bloc `@media (pointer: coarse)` : « Continuer sans plein écran » à 44 px, zone de toucher
+  agrandie (élément invisible, sans changer la mise en page) pour « Voir les mesures » et « Haut de page ». Les autres boutons avaient
+  déjà 44 px ; les pastilles du sommaire (34 px, espacées) et le bandeau (déjà élargi) restent tels quels.
+- **Contrastes :** audit de tous les textes visibles (couleur, opacité, fond) : aucun défaut réel (seuls restent les boutons
+  désactivés, exemptés, et du texte peint en dégradé, mesuré à tort).
+- **Stress test :** testé sous la CSP : les workers `blob:` démarrent ; un worker externe et un script en ligne sont bloqués.
+- Numéro de version des fichiers (`?v=`) passé à `20261209d`.
+
 ## 9 décembre 2026 (4e étape) : polices hébergées
 
 - Archivo (variable : graisse et largeur), Chivo Mono (400, 500, 600) et Cinzel Decorative (700) sont servies depuis `fonts/` et

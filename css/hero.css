@@ -264,7 +264,7 @@ html.mouvement-reduit .jeu-poussiere { display: none !important; }
 @media print { .langues { display: none !important; } }
 
 /* ---------- Titre et verdict ---------- */
-.titre { margin: 0; display: flex; flex-direction: column; gap: clamp(8px, 1.6vw, 18px); }
+.titre { margin: 0; font-size: 2em; display: flex; flex-direction: column; gap: clamp(8px, 1.6vw, 18px); }
 .question {
   display: block; max-width: 30ch;
   font-size: clamp(1.05rem, 2.3vw, 1.45rem);

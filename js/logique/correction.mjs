@@ -2,7 +2,7 @@
    Module ES, sans accès au DOM ni à l'état de la page : le calibrage et l'interrupteur « Mesures corrigées » arrivent
    dans `etat` = { calibrage, correctionVoulue }. js/station-calibrage.js garde les fonctions d'avant (mêmes noms, mêmes
    arguments) : elles passent l'état courant de la page à celles-ci. */
-import { estNombre } from "./commun.mjs?v=20261209c";
+import { estNombre } from "./commun.mjs?v=20261209d";
 
 export function coefCorrectionAvec(etat, champ, p, force) {
   const { calibrage, correctionVoulue } = etat;
