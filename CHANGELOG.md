@@ -45,6 +45,14 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
   utilisé par la page doit être ajouté à cette ligne.
 - `.github/scripts/calibrer.mjs` et `surveiller-capteur.mjs` lisent `const URL_API = "…"` dans `js/config.js`.
 
+## 9 décembre 2026 (7e étape) : barre de progression des mises à jour plus fiable
+
+À déployer : le relais (`npx wrangler deploy` dans `relais/`) et le programme de la carte.
+
+- **Relais :** les octets sont comptés au moment où la carte les demande (par morceaux de 8 Ko), pas quand le relais les lit chez GitHub : l'avance du compteur sur la carte est de l'ordre de 8 Ko. Si GitHub n'annonce pas de taille, celle du manifeste sert de repli. La taille reste annoncée à la carte. Un téléchargement coupé par la carte, ou sans aucun octet depuis 2 min, est déclaré arrêté.
+- **Console :** la barre reste affichée, pleine, pendant l'installation. Elle passe à l'or quand plus rien n'arrive depuis 5 s, devient une barre « en cours » si aucune taille n'est connue, et saute à zéro sans glisser quand la carte relance le téléchargement.
+- **Écran de la carte :** la barre du bas passe de cyan à or quand plus un octet n'arrive depuis 4 s.
+
 ## 9 décembre 2026 (6e étape) : console de la carte refaite, échanges carte ↔ relais plus rapides
 
 À déployer : le relais (`npx wrangler deploy` dans `relais/`) et le programme de la carte (flash USB ou `maj installer`).

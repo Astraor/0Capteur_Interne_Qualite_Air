@@ -179,8 +179,15 @@
   .etapes li.echec::before { background: var(--danger); }
   @keyframes clignote { 50% { opacity: .35; } }
   #majTexte { margin: 0; font-size: 14px; }
-  .barre { height: 8px; border-radius: 4px; background: var(--trait); overflow: hidden; }
-  .barre b { display: block; height: 100%; width: 0; background: var(--led); transition: width .4s linear; }
+  .barre { height: 8px; border-radius: 4px; background: var(--trait); overflow: hidden; position: relative; }
+  .barre b { display: block; height: 100%; width: 0; background: var(--led); transition: width .9s linear; }
+  .barre.net b { transition: none; }
+  /* plus d'octets depuis quelques secondes : la barre change de couleur au lieu de rester bleue comme si tout allait bien */
+  .barre.fige b { background: var(--atmo-moyen); }
+  /* taille inconnue : une barre « en cours » plutôt qu'un pourcentage inventé */
+  .barre.indet b { width: 35% !important; position: absolute; transition: none; animation: va-et-vient 1.4s ease-in-out infinite alternate; }
+  @keyframes va-et-vient { from { left: 0; } to { left: 65%; } }
+  @media (prefers-reduced-motion: reduce) { .barre.indet b { animation: none; left: 32%; } .barre b { transition: none; } }
   .maj-pied { display: flex; justify-content: space-between; gap: 12px; color: var(--brume); font-size: 12.5px; }
   .maj-pied button { border: 0; background: none; color: var(--brume); text-decoration: underline; padding: 0; font-size: 12.5px; }
 
@@ -330,7 +337,7 @@
         <ol class="etapes" id="majEtapes">
           <li>Vérification</li><li>Téléchargement</li><li>Installation</li><li>Redémarrage</li><li>Validation</li>
         </ol>
-        <div class="barre" id="majBarre" hidden><b id="majBarreRemplie"></b></div>
+        <div class="barre" id="majBarre" role="progressbar" aria-label="Téléchargement du programme" aria-valuemin="0" aria-valuemax="100" hidden><b id="majBarreRemplie"></b></div>
         <p id="majTexte"></p>
         <div class="maj-pied"><span id="majPied"></span><button type="button" id="majFermer">Masquer</button></div>
       </section>
@@ -942,6 +949,7 @@ $("alerteBouton").addEventListener("click", reprendre);
 // Étapes données par le relais (il voit passer le téléchargement et le redémarrage) : verification, telechargement,
 // installation, redemarree, validee, echec. Juste après « Installer », avant que la carte ne la prenne : étape locale.
 let majLocale = null, majCourante = null, majDerniereEtape = "", majMasquee = 0;
+let dernierPct = 0;   // dernier pourcentage affiché par la barre de téléchargement
 let majDebut = 0;   // début de toute la mise à jour (appui sur « Installer »), pour un seul chronomètre
 const ORDRE_MAJ = { commande: 0, verification: 0, telechargement: 1, installation: 2, redemarree: 4, validee: 5 };
 function majEnCours() { return !!majCourante && !["validee", "echec"].includes(majCourante.etape); }
@@ -976,7 +984,8 @@ function afficherMaj() {
   const fin = ["validee", "echec"].includes(m.etape) ? m.t : t, debut = majDebut || m.debut;
   $("majChrono").textContent = debut ? duree((fin - debut) / 1000) : "";
   const barre = $("majBarre");
-  barre.hidden = m.etape !== "telechargement";
+  // la barre reste affichée, pleine, pendant l'installation : elle ne disparaît pas dès que le dernier octet est parti
+  barre.hidden = !["telechargement", "installation"].includes(m.etape);
   let txt = "", pied = "";
   switch (m.etape) {
     case "commande":
@@ -987,14 +996,24 @@ function afficherMaj() {
       break;
     case "telechargement": {
       const pct = m.total ? Math.min(100, (m.recu / m.total) * 100) : 0;
+      const arret = (t - m.t) / 1000;   // secondes sans nouvel octet
+      barre.classList.toggle("indet", !m.total);
+      barre.classList.toggle("fige", arret > 5);
+      // un nouveau téléchargement (la carte a réessayé) repart de zéro : la barre saute sans glisser en arrière
+      barre.classList.toggle("net", pct < dernierPct);
+      dernierPct = pct;
       $("majBarreRemplie").style.width = pct.toFixed(1) + "%";
-      const ecoule = Math.max(1, (t - m.debut) / 1000), debit = m.recu / ecoule;
+      barre.setAttribute("aria-valuenow", m.total ? String(Math.floor(pct)) : "");
+      const ecoule = Math.max(1, (m.t - m.debut) / 1000), debit = m.recu / ecoule;
       txt = "Téléchargement : " + ko(m.recu) + (m.total ? " sur " + ko(m.total) + " (" + Math.floor(pct) + " %)" : "") + ".";
       pied = debit > 0 && m.total ? "Débit " + ko(debit) + "/s, encore ~" + duree((m.total - m.recu) / debit) : "";
-      if (t - m.t > 20000) pied = "Plus rien ne passe depuis " + duree((t - m.t) / 1000) + " : la carte attend peut-être le réseau.";
+      if (arret > 20) pied = "Plus rien ne passe depuis " + duree(arret) + " : la carte attend peut-être le réseau.";
+      if (m.coupe) pied = "La carte a coupé la connexion : elle réessaie d'elle-même (sans nouvelle de sa part, la mise à jour sera déclarée arrêtée).";
       break;
     }
     case "installation":
+      barre.classList.remove("indet", "fige"); barre.classList.add("net");
+      $("majBarreRemplie").style.width = "100%"; barre.setAttribute("aria-valuenow", "100"); dernierPct = 100;
       txt = "Programme reçu en entier il y a " + duree((t - (m.tFin || m.t)) / 1000) + ". La carte vérifie l'empreinte, redémarre, " +
             "se reconnecte au Wi-Fi puis au relais : en général 20 à 40 s.";
       pied = "Pendant ce temps, la carte ne répond pas : c'est normal.";

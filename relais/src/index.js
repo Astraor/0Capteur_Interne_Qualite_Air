@@ -619,7 +619,14 @@ export class Relais {
         if (n) h.set("Content-Length", n);
         // Pendant le téléchargement, la carte ne peut rien envoyer d'autre (une seule connexion HTTPS à la fois) : c'est
         // le relais qui compte les octets qui passent, et la console affiche la progression sans rien coûter à la carte.
-        return new Response(this.suivreTelechargement(r.body, tag, Number(n) || 0, maintenant), { status: 200, headers: h });
+        let flux = this.suivreTelechargement(r.body, tag, Number(n) || 0, maintenant);
+        if (Number(n) > 0) {
+          // taille connue : elle reste annoncée à la carte (sans elle, la réponse partirait en morceaux « chunked »)
+          const fixe = new FixedLengthStream(Number(n));
+          flux.pipeTo(fixe.writable).catch(() => {});
+          flux = fixe.readable;
+        }
+        return new Response(flux, { status: 200, headers: h });
       }
       return json({ erreur: "inconnu" }, 404);
     }
@@ -830,19 +837,45 @@ export class Relais {
   // la console est ouverte). Étapes : verification -> telechargement -> installation -> redemarree -> validee | echec.
   suivreTelechargement(corps, tag, total, maintenant) {
     const version = Number(String(tag).slice(1)) || 0;
+    // Taille : celle annoncée par GitHub, sinon celle du manifeste que la carte vient de lire (sans taille, la console
+    // montre une barre « en cours » et les octets reçus, jamais un pourcentage inventé).
+    const attendue = this.tailleAttendue && this.tailleAttendue.tag === tag ? this.tailleAttendue.taille : 0;
     const m = this.maj = { etape: "telechargement", tag, version, versionAvant: this.etat.version || null,
-                           debut: maintenant, recu: 0, total, t: maintenant };
-    const compteur = new TransformStream({
-      transform(morceau, sortie) { m.recu += morceau.byteLength; m.t = Date.now(); sortie.enqueue(morceau); },
-      flush() { if (m.etape === "telechargement") { m.etape = "installation"; m.tFin = m.t = Date.now(); } },
-    });
-    corps.pipeTo(compteur.writable).catch(() => {
-      if (m.etape === "telechargement") { m.etape = "echec"; m.raison = "téléchargement interrompu"; m.t = Date.now(); }
-    });
-    return compteur.readable;
+                           debut: maintenant, recu: 0, total: total || attendue, t: maintenant };
+    // Les octets sont comptés au moment où la carte les demande (flux tiré à la demande, sans file d'attente) et par
+    // morceaux de 8 Ko : le compteur suit ce que la carte a vraiment reçu, pas ce que le relais a déjà lu chez GitHub.
+    const lecteur = corps.getReader();
+    let reste = null;
+    const echec = (raison) => { if (m.etape === "telechargement") { m.etape = "echec"; m.raison = raison; m.t = Date.now(); } };
+    return new ReadableStream({
+      async pull(sortie) {
+        try {
+          if (!reste || !reste.byteLength) {
+            const { done, value } = await lecteur.read();
+            if (done) {
+              sortie.close();
+              if (m.etape === "telechargement") { m.etape = "installation"; m.tFin = m.t = Date.now(); }
+              return;
+            }
+            reste = value;
+          }
+          const part = reste.subarray(0, 8192);
+          reste = reste.subarray(part.byteLength);
+          m.recu += part.byteLength; m.t = Date.now();
+          sortie.enqueue(part);
+        } catch (e) {
+          echec("téléchargement interrompu chez GitHub");
+          sortie.error(e);
+        }
+      },
+      // la carte a coupé : elle peut réessayer aussitôt (nouvelle demande = nouveau suivi), l'échec n'est déclaré
+      // que si rien ne reprend (voir majVisible)
+      cancel(raison) { m.coupe = Date.now(); return lecteur.cancel(raison).catch(() => {}); },
+    }, { highWaterMark: 0 });
   }
   noterVerification(m, maintenant) {
     // la carte a demandé le manifeste (« maj » ou « maj installer ») ; le téléchargement, s'il vient, prend la suite
+    if (m && Number.isInteger(m.taille)) this.tailleAttendue = { tag: m.tag, taille: m.taille };
     if (this.maj && ["telechargement", "installation"].includes(this.maj.etape) && maintenant - this.maj.t < 120000) return;
     this.maj = { etape: "verification", tag: m ? m.tag : null, version: m ? m.version : null,
                  versionAvant: this.etat.version || null, debut: maintenant, t: maintenant };
@@ -852,6 +885,12 @@ export class Relais {
     if (!m) return null;
     // vérification sans téléchargement derrière (simple « maj », ou carte déjà à jour) : plus rien à suivre après 45 s
     if (m.etape === "verification" && maintenant - m.t > 45000) return null;
+    // téléchargement coupé par la carte et jamais repris, ou plus aucun octet depuis 2 min : arrêté
+    if (m.etape === "telechargement" && m.coupe && maintenant - m.coupe > 30000) {
+      m.etape = "echec"; m.raison = "la carte a coupé la connexion"; m.t = maintenant;
+    } else if (m.etape === "telechargement" && maintenant - m.t > 120000) {
+      m.etape = "echec"; m.raison = "plus aucun octet reçu depuis 2 min"; m.t = maintenant;
+    }
     // installation sans redémarrage au bout de 3 min : la carte a sans doute refusé l'image (empreinte, signature)
     if (m.etape === "installation" && maintenant - m.t > 180000) { m.etape = "echec"; m.raison = "aucun redémarrage après le téléchargement"; m.t = maintenant; }
     if (maintenant - m.t > MAJ_VISIBLE_MS) { this.maj = null; return null; }

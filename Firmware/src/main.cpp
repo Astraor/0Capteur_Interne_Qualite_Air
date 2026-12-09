@@ -1228,6 +1228,9 @@ uint8_t phasePoint = 0;          // point clignotant de la page courbe (0 / 1, c
 volatile uint32_t codeAppairage = 0;        // code Bluetooth à taper sur le téléphone (0 = aucun)
 volatile unsigned long tCodeAppairage = 0;
 volatile uint8_t majProgression = 0xFF;     // téléchargement d'une mise à jour : 0..100 % (0xFF = aucune)
+volatile uint32_t majTOctet = 0;             // millis() du dernier morceau reçu pendant ce téléchargement
+// Plus un seul octet depuis 4 s : la barre de l'écran passe à l'or, au lieu de rester figée comme si tout allait bien.
+static inline bool majFige() { return majProgression <= 100 && (uint32_t)(millis() - majTOctet) > 4000UL; }
 
 // Alertes hors norme : une entrée par polluant (0 CO2 | 1 PM1 | 2 PM2.5 | 3 PM10)
 struct EtatAlerte {
@@ -4420,6 +4423,7 @@ class FluxMaj : public Stream {
     }
     mbedtls_md_update(&ctx, b, n);
     recu += n;
+    majTOctet = millis();
     majProgression = (uint8_t)(recu * 100ULL / total);
     return n;
   }
@@ -4493,6 +4497,7 @@ static void verifierMiseAJour(bool installer) {
   Console.printf("Mise à jour : préparation de l'emplacement %s (%lu octets, écran éteint quelques secondes)...\n",
                  cible->label, (unsigned long)taille);
   majProgression = 0;          // écran MISE A JOUR (dessiné par loop) dès que l'écran revient
+  majTOctet = millis();
   ecranSuspendu = true;
   esp_ota_handle_t ota = 0;
   esp_err_t err = esp_ota_begin(cible, taille, &ota);
@@ -4512,6 +4517,7 @@ static void verifierMiseAJour(bool installer) {
     return;
   }
   http.setTimeout(20000);
+  majTOctet = millis();        // l'effacement de l'emplacement a pris plusieurs secondes : le délai repart d'ici
   code = http.GET();
   if (code != 200) {
     esp_ota_abort(ota); majProgression = 0xFF;
@@ -6030,7 +6036,7 @@ bool dessinerEcranSpecial() {
     snprintf(pct, sizeof(pct), "%u%%", (unsigned)majProgression);
     ecrireCentre(pct, 32, 11, 2, COL_OR);
     display.fillRect(4, 27, 56, 3, COL_PISTE);
-    display.fillRect(4, 27, 56 * majProgression / 100, 3, COL_TITRE);
+    display.fillRect(4, 27, 56 * majProgression / 100, 3, majFige() ? COL_OR : COL_TITRE);
     return true;
   }
   if (codeAppairage != 0 && millis() - tCodeAppairage < CODE_BT_VISIBLE_MS) {
@@ -7965,7 +7971,7 @@ void loop() {
 
   // Code Bluetooth ou progression d'une mise à jour : redessin dès que ça change (ou que ça disparaît)
   static uint32_t signatureSpeciale = 0;
-  uint32_t sig = ecranSpecialActif() ? (codeAppairage ^ ((uint32_t)majProgression << 24)) + 1 : 0;
+  uint32_t sig = ecranSpecialActif() ? (codeAppairage ^ ((uint32_t)majProgression << 24) ^ (majFige() ? 0x00800000UL : 0UL)) + 1 : 0;
   if (sig != signatureSpeciale) {
     if (sig == 0) { aTransition = true; fonduCourt = true; }   // code / mise à jour finis : retour en douceur (~0,15 s)
     signatureSpeciale = sig;
