@@ -176,31 +176,20 @@
   #majChrono { font: 13px var(--mono); color: var(--brume); }
   .etapes { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; counter-reset: etape; }
   .etapes li { counter-increment: etape; display: grid; gap: 6px; font-size: 12.5px; color: var(--brume); }
-  .etapes li::before { content: ""; height: 5px; border-radius: 3px; background: var(--trait); }
+  /* chaque segment est une barre : plein quand l'étape est faite, rempli en proportion pendant l'étape (--p, de 0 à 1) */
+  .etapes li::before { content: ""; height: 6px; border-radius: 3px; background: var(--trait); }
   .etapes li.faite { color: var(--texte); }
   .etapes li.faite::before { background: var(--atmo-moyen); }
   .etapes li.active { color: var(--texte); font-weight: 600; }
-  .etapes li.active::before { background: var(--led); animation: clignote 1.2s ease-in-out infinite; }
+  .etapes li.active::before { background: linear-gradient(90deg, var(--led) calc(var(--p, 0) * 100%), var(--trait) calc(var(--p, 0) * 100%)); }
+  /* étape pas encore commencée mais imminente : un simple point au début de la barre */
+  .etapes li.attente::before { background: radial-gradient(circle at 3px 50%, var(--led) 0 3px, transparent 3.5px), var(--trait); animation: clignote 1.2s ease-in-out infinite; }
+  /* plus d'octets depuis quelques secondes : la barre change de couleur */
+  .etapes li.fige::before { background: linear-gradient(90deg, var(--atmo-moyen) calc(var(--p, 0) * 100%), var(--trait) calc(var(--p, 0) * 100%)); }
   .etapes li.echec { color: var(--danger); font-weight: 600; }
   .etapes li.echec::before { background: var(--danger); }
   @keyframes clignote { 50% { opacity: .35; } }
   #majTexte { margin: 0; font-size: 14px; }
-  .barre { height: 8px; border-radius: 4px; background: var(--trait); overflow: hidden; position: relative; }
-  .barre b { display: block; height: 100%; width: 0; background: var(--led); transition: width .9s linear; }
-  .barre.net b { transition: none; }
-  /* plus d'octets depuis quelques secondes : la barre change de couleur au lieu de rester bleue comme si tout allait bien */
-  .barre.fige b { background: var(--atmo-moyen); }
-  /* taille inconnue : une barre « en cours » plutôt qu'un pourcentage inventé */
-  .barre.indet b { width: 35% !important; position: absolute; transition: none; animation: va-et-vient 1.4s ease-in-out infinite alternate; }
-  @keyframes va-et-vient { from { left: 0; } to { left: 65%; } }
-  @media (prefers-reduced-motion: reduce) { .barre.indet b { animation: none; left: 32%; } .barre b { transition: none; } }
-  /* « pas encore commencé, mais ça va commencer » : un simple point au début de la barre */
-  .barre.point b { width: 8px !important; border-radius: 50%; transition: none; animation: clignote 1.2s ease-in-out infinite; }
-  .barre.fine { height: 4px; }
-  .barre.fine b { background: var(--atmo-moyen); }
-  .barre.fine.fige b { background: var(--danger); }
-  .maj-total { display: grid; gap: 6px; }
-  .maj-total-haut { display: flex; justify-content: space-between; color: var(--brume); font-size: 12.5px; }
   .maj-pied { display: flex; justify-content: space-between; gap: 12px; color: var(--brume); font-size: 12.5px; }
   .maj-pied button { border: 0; background: none; color: var(--brume); text-decoration: underline; padding: 0; font-size: 12.5px; }
 
@@ -441,12 +430,7 @@
         <ol class="etapes" id="majEtapes">
           <li>Vérification</li><li>Téléchargement</li><li>Installation</li><li>Redémarrage</li><li>Validation</li>
         </ol>
-        <div class="barre" id="majBarre" role="progressbar" aria-label="Étape en cours" aria-valuemin="0" aria-valuemax="100" hidden><b id="majBarreRemplie"></b></div>
         <p id="majTexte"></p>
-        <div class="maj-total" id="majTotal" hidden>
-          <div class="maj-total-haut"><span>Progression totale</span><span id="majTotalPct"></span></div>
-          <div class="barre fine" id="majTotale" role="progressbar" aria-label="Progression totale de la mise à jour" aria-valuemin="0" aria-valuemax="100"><b id="majTotaleRemplie"></b></div>
-        </div>
         <div class="maj-pied"><span id="majPied"></span><button type="button" id="majFermer">Masquer</button></div>
       </section>
 
@@ -1142,32 +1126,23 @@ $("alerteBouton").addEventListener("click", reprendre);
 // Étapes données par le relais (il voit passer le téléchargement et le redémarrage) : verification, telechargement,
 // installation, redemarree, validee, echec. Juste après « Installer », avant que la carte ne la prenne : étape locale.
 let majLocale = null, majCourante = null, majDerniereEtape = "", majMasquee = 0;
-let dernierPct = 0;   // dernier pourcentage affiché par la barre de téléchargement
-let etapeBarre = "";  // étape montrée par la barre de l'étape en cours
 let majDebut = 0;   // début de toute la mise à jour (appui sur « Installer »), pour un seul chronomètre
 const ORDRE_MAJ = { commande: 0, verification: 0, preparation: 1, telechargement: 1, installation: 2, redemarree: 4, validee: 5 };
 function majEnCours() { return !!majCourante && !["validee", "echec"].includes(majCourante.etape); }
 // la carte est occupée par la mise à jour (téléchargement, redémarrage) : pas d'échange à attendre
 function carteOccupee() { return !!majCourante && ["preparation", "telechargement", "installation"].includes(majCourante.etape); }
 
-// ---- progression : une barre pour l'étape en cours, une pour le total. Chaque étape pèse son temps habituel (médiane
-// des mises à jour déjà faites, sinon valeurs par défaut) : le total avance en proportion du travail, sans sauts.
-// Téléchargement : octets reçus. Autres étapes : le temps écoulé rapproche la barre de sa fin sans jamais l'atteindre
-// avant que la carte ne le confirme (95 % au plus).
-const ETAPES_BARRE = ["commande", "verification", "preparation", "telechargement", "installation", "redemarree"];
-const DUREES_DEFAUT = { commande: 3, verification: 8, preparation: 5, telechargement: 25, installation: 25, redemarree: 65 };
+// ---- progression : chaque segment du haut est une barre qui se remplit en proportion du travail fait.
+// Téléchargement : octets reçus. Autres étapes : le temps écoulé rapproche la barre de sa fin, d'après la durée habituelle
+// (médiane des mises à jour déjà faites, sinon valeurs par défaut), sans jamais l'atteindre avant que la carte ne le
+// confirme (95 % au plus).
+const DUREES_DEFAUT = { commande: 3, verification: 8, installation: 25, redemarree: 65 };
 function medianeOu(a, defaut) { a = a.filter((x) => x > 0).sort((x, y) => x - y); return a.length ? a[a.length >> 1] : defaut; }
-const DEBIT_DEFAUT = 60000;   // octets/s : estimation du téléchargement tant qu'aucune mise à jour n'a été chronométrée
-function dureesPrevues(total) {
-  const d = { ...DUREES_DEFAUT };
-  if (total) d.telechargement = Math.max(5, total / DEBIT_DEFAUT);
+function dureesPrevues() {
+  const d = { ...DUREES_DEFAUT, commande: Math.max(3, (Number(carte.rythme) || 0) / 1000) };
   const ok = (historique.majs || []).filter((h) => h.ok && h.t0 && h.td && h.tf && h.tc && h.fin);
   if (!ok.length) return d;
   d.verification = medianeOu(ok.map((h) => ((h.tp || h.td) - h.t0) / 1000), d.verification);
-  d.preparation = medianeOu(ok.map((h) => (h.tp ? h.td - h.tp : 0) / 1000), d.preparation);
-  // le téléchargement dépend de la taille du programme : débit habituel, appliqué à la taille de celui-ci
-  const debit = medianeOu(ok.map((h) => (h.recu || h.taille) / Math.max(1, (h.tf - h.td) / 1000)), 0);
-  d.telechargement = total && debit ? Math.max(3, total / debit) : medianeOu(ok.map((h) => (h.tf - h.td) / 1000), d.telechargement);
   d.installation = medianeOu(ok.map((h) => (h.tc - h.tf) / 1000), d.installation);
   d.redemarree = medianeOu(ok.map((h) => (h.fin - h.tc) / 1000), d.redemarree);
   return d;
@@ -1181,22 +1156,25 @@ function debutEtape(m) {
     default: return m.debut;
   }
 }
-let totalMax = 0, totalPour = 0;   // le total ne recule jamais pendant une même mise à jour
-function progression(m, etape, t) {
-  const d = dureesPrevues(m.total);   // durées fixées d'avance, jamais ajustées en cours de route : pas de saut du total
-  const i = Math.max(0, ETAPES_BARRE.indexOf(etape));
-  const ecoule = Math.max(0, (t - debutEtape(m)) / 1000);
-  let frac;
-  if (etape === "telechargement" && m.total) {
-    frac = Math.min(1, m.recu / m.total);
-  } else frac = lisse(ecoule, d[etape] || 10);
-  let fait = 0, somme = 0;
-  ETAPES_BARRE.forEach((e, k) => { somme += d[e]; if (k < i) fait += d[e]; else if (k === i) fait += d[e] * frac; });
-  let total = m.etape === "validee" ? 100 : Math.min(99, (fait / somme) * 100);
-  const cle = majDebut || m.debut;
-  if (cle !== totalPour) { totalPour = cle; totalMax = 0; }
-  total = Math.max(total, totalMax); totalMax = total;
-  return { frac, total };
+// Segment actif (0 Vérification, 1 Téléchargement, 2 Installation, 3 Redémarrage, 4 Validation), part faite de ce
+// segment (0 à 1) et « attente » quand il n'a pas encore commencé (point au début de la barre).
+function positionEtapes(m, etape, t) {
+  const d = dureesPrevues();
+  const e = Math.max(0, (t - debutEtape(m)) / 1000);
+  switch (etape) {
+    case "commande": return { actif: 0, frac: 0.3 * lisse(e, d.commande), attente: false };
+    case "verification": return { actif: 0, frac: 0.3 + 0.7 * lisse(e, d.verification), attente: false };
+    case "preparation": return { actif: 1, frac: 0, attente: true };
+    case "telechargement":
+      if (m.total) return { actif: 1, frac: Math.min(1, m.recu / m.total), attente: !m.recu };
+      return { actif: 1, frac: lisse(e, 25), attente: false };
+    case "installation": {   // reçu en entier : empreinte, installation puis redémarrage et reconnexion
+      const f = lisse(e, d.installation);
+      return f < 0.3 ? { actif: 2, frac: f / 0.3, attente: false } : { actif: 3, frac: (f - 0.3) / 0.7, attente: false };
+    }
+    case "redemarree": return { actif: 4, frac: lisse(e, d.redemarree), attente: false };
+    default: return { actif: ORDRE_MAJ[etape] ?? 0, frac: 0, attente: false };
+  }
 }
 function suivreMaj(m) {
   if (m && majLocale && m.debut < majLocale.debut - 5000) m = null;   // suivi d'une mise à jour précédente : on attend la nouvelle
@@ -1219,37 +1197,20 @@ function afficherMaj() {
   const etape = m.etape === "echec" ? majDerniereEtape : m.etape;
   const actif = ORDRE_MAJ[etape] ?? 0;
   const items = $("majEtapes").children;
+  const pos = positionEtapes(m, etape, t);
+  const arret = m.etape === "telechargement" && (t - m.t) / 1000 > 5;   // plus d'octets depuis quelques secondes
   for (let i = 0; i < items.length; i++) {
-    items[i].className = i < actif ? "faite" : i === actif ? (m.etape === "echec" ? "echec" : "active") : "";
+    const li = items[i];
+    let classe = "";
+    if (m.etape === "validee" || i < pos.actif) classe = "faite";
+    else if (i === pos.actif) classe = m.etape === "echec" ? "echec" : pos.attente ? "attente" : arret ? "active fige" : "active";
+    if (li.className !== classe) li.className = classe;
+    const p = i === pos.actif ? pos.frac.toFixed(3) : "0";
+    if (li.style.getPropertyValue("--p") !== p) li.style.setProperty("--p", p);
   }
-  if (m.etape === "validee") for (const li of items) li.className = "faite";
   $("majTitre").textContent = m.version ? "Mise à jour vers la version " + m.version : "Mise à jour";
   const fin = ["validee", "echec"].includes(m.etape) ? m.t : t, debut = majDebut || m.debut;
   $("majChrono").textContent = debut ? duree((fin - debut) / 1000) : "";
-  const barre = $("majBarre"), totale = $("majTotale");
-  const enCours = ETAPES_BARRE.includes(m.etape), ech = m.etape === "echec";
-  const prog = progression(m, enCours ? m.etape : etape, t);
-  // la barre de l'étape change d'étape : elle repart de zéro sans glisser en arrière
-  barre.hidden = !enCours;
-  if (enCours) {
-    const attenteDebut = m.etape === "preparation" || m.etape === "commande" || (m.etape === "telechargement" && m.total && !m.recu);
-    barre.classList.toggle("point", attenteDebut);
-    const changee = etapeBarre !== m.etape;
-    if (changee) { etapeBarre = m.etape; dernierPct = 0; }
-    barre.classList.toggle("net", changee);
-    barre.classList.toggle("fige", m.etape === "telechargement" && (t - m.t) / 1000 > 5);
-    barre.classList.toggle("indet", m.etape === "telechargement" && !m.total && m.recu > 0);
-    const pctEtape = m.etape === "telechargement" && m.total ? Math.min(100, (m.recu / m.total) * 100) : prog.frac * 100;
-    if (m.etape === "telechargement") { if (pctEtape < dernierPct) barre.classList.add("net"); dernierPct = pctEtape; }
-    $("majBarreRemplie").style.width = attenteDebut ? "0%" : pctEtape.toFixed(1) + "%";
-    barre.setAttribute("aria-valuenow", String(Math.floor(pctEtape)));
-  } else etapeBarre = "";
-  $("majTotal").hidden = false;
-  totale.classList.toggle("fige", ech);
-  const pctTotal = m.etape === "validee" ? 100 : prog.total;
-  $("majTotaleRemplie").style.width = pctTotal.toFixed(1) + "%";
-  totale.setAttribute("aria-valuenow", String(Math.floor(pctTotal)));
-  $("majTotalPct").textContent = Math.floor(pctTotal) + " %";
   let txt = "", pied = "";
   switch (m.etape) {
     case "commande":

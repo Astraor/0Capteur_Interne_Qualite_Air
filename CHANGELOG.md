@@ -58,9 +58,10 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
   l'étape de préparation (point au début de la barre, effacement de la mémoire), puis au téléchargement. Une recherche
   sans installation (« à jour », « Pour l'installer ») ou un refus (signature, relais injoignable...) termine le suivi
   tout de suite, avec la raison : plus de blocage sur « Vérification ».
-- **Deux barres proportionnelles au temps** : l'étape en cours (octets pour le téléchargement, temps écoulé pour les
-  autres) et la progression totale, pondérée par la durée habituelle de chaque étape (médiane des mises à jour déjà
-  faites). Le total ne recule jamais.
+- **Barres des étapes proportionnelles au travail fait** : chaque segment du haut (Vérification, Téléchargement,
+  Installation, Redémarrage, Validation) se remplit progressivement. Téléchargement : octets reçus ; autres étapes : temps
+  écoulé rapproché de la durée habituelle (médiane des mises à jour déjà faites). Un point au début de la barre indique
+  une étape imminente qui n'a pas commencé.
 - **Bandeau du haut** : le voyant et l'état se recalculent avec l'horloge (une carte qui se tait passe en « Silencieuse »
   sans recharger la page) ; pendant le téléchargement, il indique l'âge du dernier octet reçu.
 
