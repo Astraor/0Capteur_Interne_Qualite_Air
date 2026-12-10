@@ -812,6 +812,13 @@ static volatile bool tamponTlsPris[NB_TAMPONS_TLS] = {};
 static uint8_t nbTamponsTls = 0;                    // tampons réellement réservés (0 : fonctionnement d'avant)
 static portMUX_TYPE verrouTamponsTls = portMUX_INITIALIZER_UNLOCKED;
 volatile uint32_t nbGrandsHorsReserve = 0;          // grands tampons servis par la mémoire générale (réserve prise)
+// Creux de mémoire libre vu à chaque demande de mbedTLS (poignée de main : certificats, calculs) : dit si le creux de
+// ESP.getMinFreeHeap() vient bien d'une connexion HTTPS. UINT32_MAX = aucune demande encore. Lecture seule ailleurs.
+static volatile uint32_t tlsMinLibre = UINT32_MAX;
+static inline void noterCreuxTls() {
+  uint32_t l = heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+  if (l < tlsMinLibre) tlsMinLibre = l;
+}
 
 static void* tlsCalloc(size_t n, size_t taille) {
   if (n != 0 && taille > SIZE_MAX / n) return nullptr;
@@ -826,7 +833,9 @@ static void* tlsCalloc(size_t n, size_t taille) {
     }
     if (nbTamponsTls > 0) nbGrandsHorsReserve++;
   }
-  return heap_caps_calloc(n, taille, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  void* p = heap_caps_calloc(n, taille, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  noterCreuxTls();
+  return p;
 }
 
 static void tlsFree(void* p) {
@@ -877,6 +886,23 @@ bool memoireTlsOK(uint32_t enMoins = 0) {
     return libre + octetsReserveLibres() >= TLS_MEMOIRE_MIN_OCTETS && bloc >= TLS_BLOC_RESERVE_MIN_OCTETS;
   return libre >= TLS_MEMOIRE_MIN_OCTETS && bloc >= TLS_BLOC_MIN_OCTETS;
 }
+
+// ---------- Où la mémoire libre est-elle descendue le plus bas ? ----------
+// ESP.getMinFreeHeap() est le plus bas atteint depuis le démarrage, TOUTES causes confondues (Wi-Fi, Bluetooth, mesures
+// hors ligne, connexions HTTPS) et ne dit pas quand. Ces repères le disent : à chaque étape du démarrage, on garde ce
+// plus bas du moment ; autour de chaque échange avec le relais, on note si CET échange a créé un nouveau plus bas.
+// Affiché par « status » (ligne « creux mémoire »).
+struct EtapeMem { const char* nom; uint32_t libre; uint32_t plusBas; };
+static EtapeMem etapesMem[8];
+static uint8_t nbEtapesMem = 0;
+static void noterEtapeMem(const char* nom) {
+  if (nbEtapesMem >= sizeof(etapesMem) / sizeof(etapesMem[0])) return;
+  etapesMem[nbEtapesMem++] = {nom, (uint32_t)heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL),
+                              (uint32_t)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL)};
+}
+static volatile uint32_t nbCreuxRelais = 0;      // échanges avec le relais qui ont créé un nouveau plus bas
+static volatile uint32_t creuxRelaisOctets = 0;  // plus bas atteint alors
+static volatile uint32_t creuxRelaisS = 0;       // à quelle seconde de fonctionnement (la dernière fois)
 
 HardwareSerial nextpmSerial(1);  // UART n°1
 ModbusMaster nextpm;
@@ -5182,7 +5208,10 @@ void tacheRelais(void* param) {
     // pendant le calcul des signatures, verif_bundle.h ; ce chiffre le confirme ou l'infirme)
     const uint32_t memAvant = heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
     const uint32_t blocAvant = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+    const uint32_t basAvant = heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
     bool syncOK = synchroniserRelais();
+    const uint32_t basApres = heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+    if (basApres < basAvant) { nbCreuxRelais++; creuxRelaisOctets = basApres; creuxRelaisS = millis() / 1000UL; }
     // Console ouverte et échange réussi : connexion et verrou gardés pour l'échange suivant, dans la limite d'une série.
     // Sinon (repos, échec, fin de série) : comme avant, on ferme et on libère tout de suite la mémoire de la connexion.
     const bool garder = RELAIS_CONNEXION_GARDEE && syncOK && (consoleLive || consoleVite) && !verrouTlsDemande &&
@@ -7430,6 +7459,15 @@ void afficherStatus() {
                 (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
   Console.printf("mémoire libre la plus basse depuis le démarrage : %u octets | processeur %u MHz\n",
                  (unsigned)ESP.getMinFreeHeap(), (unsigned)getCpuFrequencyMhz());
+  {
+    Console.printf("creux mémoire par étape du démarrage (plus bas atteint jusque-là) :");
+    for (uint8_t i = 0; i < nbEtapesMem; i++)
+      Console.printf(" %s %u |", etapesMem[i].nom, (unsigned)etapesMem[i].plusBas);
+    Console.printf(" maintenant %u\n", (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
+    if (tlsMinLibre != UINT32_MAX)
+      Console.printf("creux mémoire HTTPS : %u octets libres au plus bas pendant les poignées de main | échanges relais ayant créé un nouveau plus bas : %lu (dernier : %u octets à %lu s)\n",
+                     (unsigned)tlsMinLibre, (unsigned long)nbCreuxRelais, (unsigned)creuxRelaisOctets, (unsigned long)creuxRelaisS);
+  }
   Console.printf("réserve HTTPS : %u tampon(s) de %u octets, %u libre(s) | grands tampons hors réserve : %lu\n",
                  (unsigned)nbTamponsTls, (unsigned)TAMPON_TLS_OCTETS, (unsigned)tamponsTlsLibres(),
                  (unsigned long)nbGrandsHorsReserve);
@@ -8332,6 +8370,7 @@ void setup() {
     Console.println("HTTPS : réserve mémoire impossible avec cette version de mbedTLS (fonctionnement d'avant).");
   else
     LOG("HTTPS : %u tampon(s) de %u octets réservés.\n", (unsigned)nbTamponsTls, (unsigned)TAMPON_TLS_OCTETS);
+  noterEtapeMem("après réserve");
   lireRebootDistant();                        // ce démarrage vient-il d'un « reboot » demandé à distance ?
 #if CONSOLE_DISTANTE
   mutexJournal = xSemaphoreCreateMutex();     // journal à distance
@@ -8381,6 +8420,7 @@ void setup() {
 #endif
 
   // Écran : initialisation, couleurs, luminosité, puis écran d'accueil (~1,3 s).
+  noterEtapeMem("avant écran");
   setupDisplay();
   display.setTextWrap(false);
   initialiserCouleurs();
@@ -8403,9 +8443,11 @@ void setup() {
 
   // Lance la connexion Wi-Fi en arrière-plan (scan puis meilleur réseau connu) : le programme n'attend pas. Lancée
   // AVANT l'animation de démarrage, qui la fait avancer (attendreSplash) ; l'écran montre ensuite le résultat.
+  noterEtapeMem("après Bluetooth");
   initialiserWiFi();
   if (!cleOK()) Console.println("Clé du groupe absente : les mesures seront gardées en mémoire. Tapez 'aide'.");
 
+  noterEtapeMem("après Wi-Fi");
   afficherSplash();  // écran d'accueil : logo animé LA BONNE M'AIR (~7 s, pendant que le Wi-Fi se connecte)
 
   // NextPM : Modbus, 8E1 (parité paire !), adresse 1
@@ -8434,6 +8476,7 @@ void setup() {
   xTaskCreatePinnedToCore(tacheRelais, "relais", 12288, NULL, 1, &hTacheRelais, 0); // console à distance + mise à jour (HTTPS)
 #endif
 
+  noterEtapeMem("fin du démarrage");
   aTransition = true;  // fondu (court) du logo vers la première page
   fonduCourt = true;
   afficher();          // première page : CO2 en préchauffage
