@@ -126,6 +126,10 @@ La fiche de métrologie décrit ces colonnes. Fichiers : `js/station-calibrage.j
   (6,4 s). La série était bornée à 4 échanges pour laisser la place à AirCarto, ce qui refaisait une poignée de main tous les 4
   échanges. La connexion reste maintenant gardée tant que la console est ouverte et se ferme dès qu'une autre tâche attend le
   verrou HTTPS (AirCarto, mise à jour), à la fin de l'échange en cours (1 à 2 s) ; borne de sécurité : 60 échanges.
+- **Téléchargement de la mise à jour trop lent (~12 Ko/s)** : les tranches s'adaptent mieux (jusqu'à 128 Ko quand chaque tranche
+  doit rouvrir une connexion, 64 Ko sinon) et `diag relais` détaille le téléchargement : débit moyen, nombre de connexions
+  neuves, en-tête `Connection` de la dernière tranche, temps passé sur les tranches et temps passé à écrire en flash, pour
+  savoir si le temps part dans la poignée de main, le réseau ou l'écriture.
 - **Bandeau « Prochain en retard »** : ambre foncé en thème clair (le jaune de l'indice était illisible sur fond blanc).
 - **Page Réseau et bandeau : fin du faux « retard »** : le relais annonce le temps réel entre deux échanges (délai annoncé
   + durée mesurée d'un échange, médiane des 7 derniers) ; le bandeau (« Prochain dans… », voyant) et le graphique jugent

@@ -1178,7 +1178,7 @@ export class Relais {
   // Une tranche du programme (de = octet de départ). « de » est ce que la carte a déjà reçu et écrit : c'est lui qui fait
   // avancer la barre. Le fichier est lu chez GitHub une seule fois (gardé en mémoire le temps du téléchargement).
   async firmwareTranche(tag, de, n, maintenant) {
-    if (!Number.isInteger(de) || de < 0 || !Number.isInteger(n) || n < 1 || n > 65536) return json({ erreur: "tranche invalide" }, 400);
+    if (!Number.isInteger(de) || de < 0 || !Number.isInteger(n) || n < 1 || n > 131072) return json({ erreur: "tranche invalide" }, 400);
     let m = this.maj;
     // 1re tranche (ou suivi perdu) : le suivi s'ouvre AVANT la lecture chez GitHub, la console passe tout de suite à « téléchargement »
     if (!(m && m.etape === "telechargement" && m.tag === tag)) { m = this.debutTelechargement(tag, 0, maintenant); this.diffuser(maintenant, true); }

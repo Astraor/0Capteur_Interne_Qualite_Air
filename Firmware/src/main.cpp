@@ -4517,7 +4517,10 @@ struct DiagMaj {
   uint32_t t0, tFin;            // millis() au début et à la fin
   uint32_t recu, total;         // octets écrits / attendus
   uint16_t tranches, reprises;  // tranches demandées, tranches à refaire
-  uint16_t partie;              // dernière taille de tranche
+  uint32_t partie;              // dernière taille de tranche
+  uint16_t neuves;              // tranches qui ont dû ouvrir une connexion neuve (poignée de main ~6 s)
+  uint32_t msTranches, msFlash; // temps passé sur les tranches (réseau + relais + écriture) et, dedans, à écrire en flash
+  char connexion[16];           // en-tête « Connection » de la dernière tranche
   uint8_t tentee;               // 1 : une tentative a eu lieu depuis le démarrage
 };
 static DiagMaj diagMaj;
@@ -4607,10 +4610,15 @@ static void diagnosticRelais() {
   if (!diagMaj.tentee) {
     Console.println("mise à jour : aucune tentative depuis le démarrage");
   } else {
-    Console.printf("mise à jour : dernière tentative à l'étape « %s » | %lu / %lu octets | %u tranches (%u refaites, dernière de %u octets) | %lu s\n",
+    Console.printf("mise à jour : dernière tentative à l'étape « %s » | %lu / %lu octets | %u tranches (%u refaites, dernière de %lu octets) | %lu s\n",
                    diagMaj.etape, (unsigned long)diagMaj.recu, (unsigned long)diagMaj.total, (unsigned)diagMaj.tranches,
-                   (unsigned)diagMaj.reprises, (unsigned)diagMaj.partie,
+                   (unsigned)diagMaj.reprises, (unsigned long)diagMaj.partie,
                    (unsigned long)(((diagMaj.tFin ? diagMaj.tFin : millis()) - diagMaj.t0) / 1000UL));
+    if (diagMaj.tranches)
+      Console.printf("  téléchargement : %lu Ko/s en moyenne sur les tranches | %u connexions neuves sur %u tranches (en-tête Connection : \"%s\") | %lu s sur les tranches dont %lu s à écrire en flash\n",
+                     diagMaj.msTranches ? (unsigned long)(diagMaj.recu * 1000ULL / 1024ULL / diagMaj.msTranches) : 0UL,
+                     (unsigned)diagMaj.neuves, (unsigned)diagMaj.tranches, diagMaj.connexion,
+                     (unsigned long)(diagMaj.msTranches / 1000UL), (unsigned long)(diagMaj.msFlash / 1000UL));
     if (diagMaj.raison[0]) Console.printf("  raison : %s\n", diagMaj.raison);
   }
   Console.printf("vérifications de certificat par bundle depuis le démarrage : %lu ('diag tls' teste les connexions une par une)\n",
@@ -4712,10 +4720,12 @@ class FluxMaj : public Stream {
     // faisait sauter une ou deux images de l'écran à chaque fois (scintillement pendant toute la mise à jour) ; une
     // page ne l'arrête qu'une fraction de ms. (Avec ECRAN_TEMPS_PRECIS, une écriture attend en plus la fin de l'éclair
     // en cours : jamais de ligne figée allumée.)
+    const uint32_t t0 = micros();
     for (size_t i = 0; i < n; i += 256) {
       size_t k = (n - i < 256) ? n - i : 256;
       if (esp_ota_write(ota, b + i, k) != ESP_OK) { ok = false; return 0; }
     }
+    diagMaj.msFlash += (micros() - t0 + 500UL) / 1000UL;   // « diag relais » : part de l'écriture en flash dans la durée
     mbedtls_md_update(&ctx, b, n);
     recu += n;
     majTOctet = millis();
@@ -4853,8 +4863,9 @@ static void verifierMiseAJour(bool installer) {
   // La taille de la tranche s'adapte au débit : chaque tranche coûte un aller-retour (poignée de main HTTP, relais, retour) ;
   // si ce coût domine (tranche > 600 ms), on passe à la taille double (jusqu'à 64 Ko) ; sur un réseau rapide (< 250 ms) on
   // revient vers 16 Ko, où la barre est la plus fine.
-  static const size_t PARTIE_MIN = 16384, PARTIE_MAX = 65536;
+  static const size_t PARTIE_MIN = 16384, PARTIE_MAX = 65536, PARTIE_MAX_NEUVE = 131072;
   size_t partie = PARTIE_MIN;
+  static const char* CLES_TRANCHE[] = {"Connection"};
   uint8_t echecsPartie = 0;
   int codePartie = 0;
   majTOctet = millis();        // l'effacement de l'emplacement a pris plusieurs secondes : le délai repart d'ici
@@ -4864,20 +4875,33 @@ static void verifierMiseAJour(bool installer) {
     String chemin = String("/carte/firmware?tag=") + tag + plage;
     const size_t avant = flux.recu;
     const unsigned long tPartie = millis();
+    const unsigned long ouvertureAvant = clientRelais.tOuverture;
     diagMaj.tranches++;
-    diagMaj.partie = (uint16_t)partie;
+    diagMaj.partie = (uint32_t)partie;
     if (ouvrirRequete(http, chemin.c_str(), true)) {
       http.setTimeout(20000);
+      http.collectHeaders(CLES_TRANCHE, 1);
       codePartie = http.GET();
-      if (codePartie == 200) http.writeToStream(&flux);
+      if (codePartie == 200) {
+        snprintf(diagMaj.connexion, sizeof(diagMaj.connexion), "%s", http.header("Connection").c_str());
+        http.writeToStream(&flux);
+      }
       http.end();
     } else codePartie = HTTPC_ERROR_CONNECTION_REFUSED;
     diagMaj.recu = flux.recu;
+    const unsigned long ms = millis() - tPartie;
+    const bool neuve = clientRelais.tOuverture != ouvertureAvant;
+    diagMaj.msTranches += ms;
+    if (neuve) diagMaj.neuves++;
     if (flux.recu > avant) {
       echecsPartie = 0;
-      const unsigned long ms = millis() - tPartie;
-      if (ms > 600 && partie < PARTIE_MAX) partie *= 2;
-      else if (ms < 250 && partie > PARTIE_MIN) partie /= 2;
+      // Chaque tranche coûte un aller-retour, et ~6 s de plus si elle doit rouvrir la connexion : sur une liaison où la
+      // connexion ne reste pas ouverte, on grossit les tranches (jusqu'à 128 Ko) pour payer cette poignée de main moins
+      // souvent ; sur une connexion gardée 64 Ko suffisent (la barre avance par pas de la taille de la tranche).
+      const size_t plafond = neuve ? PARTIE_MAX_NEUVE : PARTIE_MAX;
+      if ((neuve || ms > 600) && partie < plafond) partie *= 2;
+      else if (!neuve && ms < 250 && partie > PARTIE_MIN) partie /= 2;
+      if (!neuve && partie > PARTIE_MAX) partie = PARTIE_MAX;
       continue;
     }
     diagMaj.reprises++;
