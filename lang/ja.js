@@ -376,6 +376,7 @@ window.I18N_DICT.ja = {
   "export.aide": "全履歴をエクスポートできます。生データは1ファイルにつき最大31日分です。それより長い場合は集計間隔を選んでください。測定の実時刻で出力します。",
   "export.chargement": "ファイルを準備中…",
   "export.fait.other": "ファイル準備完了：{n}行。",
+  "export.fait_sans_station.other": "ファイル準備完了：{n}行（AtmoSudから応答がなく、観測所の列はありません）。",
   "export.vide": "この期間の測定値はありません。",
   "export.erreur_dates": "カレンダーで測定値のある開始日(必要なら終了日も)を選び、終了時刻を開始時刻より後にしてください。",
   "export.erreur": "エクスポートできません：{message}",

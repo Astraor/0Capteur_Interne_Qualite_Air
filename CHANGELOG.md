@@ -45,6 +45,16 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
   utilisé par la page doit être ajouté à cette ligne.
 - `.github/scripts/calibrer.mjs` et `surveiller-capteur.mjs` lisent `const URL_API = "…"` dans `js/config.js`.
 
+## 10 décembre 2026 : export CSV complété pour recalculer l'étalonnage dans un tableur
+
+L'export CSV contient désormais, quand ils existent :
+- `temp_nextpm_C` : température interne du NextPM (et `hum_nextpm_pct` même sans correction) ;
+- `n_0_3-0_5um_par_L` … `n_5-10um_par_L` : les 5 classes de taille (particules par litre ; une mesure sur six porte les classes) ;
+- `station_<grandeur>_<unité>` : valeurs de la station de référence AtmoSud sur la période de colocalisation (intervalle qui contient
+  la ligne, ou moyenne des intervalles de la case si le pas est plus large). Si AtmoSud ne répond pas, le fichier est fait sans ces colonnes.
+
+La fiche de métrologie décrit ces colonnes. Fichiers : `js/station-calibrage.js` (classes conservées), `js/export-controles.js`, `lang/*.js`.
+
 ## 9 décembre 2026 (8e étape) : console en temps réel, outils et application installable
 
 - **Temps réel (WebSocket)** : la console reçoit l'état dès qu'il change, avec repli automatique sur l'interrogation classique.

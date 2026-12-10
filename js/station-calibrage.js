@@ -104,7 +104,9 @@ function donneesBrutes(p) {
   const b = {};
   CHAMPS_PIC.forEach(k => { if (plausible(k, p[k])) b[k] = Number(p[k]); });
   if (plausible("co2", p.co2)) b.co2 = Number(p.co2);   // CO₂ brut : seulement pour la jauge (repère « brut »)
-  return { b, h: nombreOuNaN(p.x_hum_pm), T: nombreOuNaN(p.x_temp_pm), f: partFines(p) };
+  // N : les 5 classes de taille (particules par litre), seulement sur la mesure qui les porte (une sur six) : pour l'export CSV
+  const N = CHAMPS_CLASSES.map(k => nombreOuNaN(p[k]));
+  return { b, h: nombreOuNaN(p.x_hum_pm), T: nombreOuNaN(p.x_temp_pm), f: partFines(p), N: N.every(v => Number.isFinite(v) && v >= 0) ? N : null };
 }
 // Une mesure sur six porte les classes : les autres prennent la part de fines de la plus proche (2 min au plus).
 function completerClasses(lus) {

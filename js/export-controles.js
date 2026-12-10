@@ -128,11 +128,20 @@ async function mesuresExport(debut, fin, pas, maintenant, progres) {
   // Moyennes de la valeur corrigée (v), de la valeur brute (b) et de l'humidité du NextPM (h) sur les mêmes cases :
   // l'export donne le brut et l'incertitude de chaque moyenne.
   const moy = regrouper(lus, enMs(pas));
-  const brut = regrouper(lus.map(l => ({ t: l.t, v: Object.assign({}, l.b, Number.isFinite(l.h) ? { _h: l.h } : {}), pic: l.pic })), enMs(pas));
+  // (idem pour la température interne du NextPM et les classes de taille, moyennées sur les mesures qui en ont)
+  const brut = regrouper(lus.map(l => {
+    const extra = {};
+    if (Number.isFinite(l.h)) extra._h = l.h;
+    if (Number.isFinite(l.T)) extra._T = l.T;
+    if (l.N) l.N.forEach((n, j) => { extra["_n" + j] = n; });
+    return { t: l.t, v: Object.assign({}, l.b, extra), pic: l.pic };
+  }), enMs(pas));
   return moy.map((c, i) => ({ c, i })).filter(o => o.c.p).map(o => {
-    const bp = Object.assign({}, brut[o.i] && brut[o.i].p), h = bp._h;
-    delete bp._h;
-    return { t: o.c.t, v: o.c.p, pic: !!o.c.pic, b: bp, h: h === undefined ? NaN : h };
+    const bp = Object.assign({}, brut[o.i] && brut[o.i].p), h = bp._h, T = bp._T;
+    const N = bp._n0 === undefined ? null : [0, 1, 2, 3, 4].map(j => bp["_n" + j]);
+    delete bp._h; delete bp._T;
+    for (let j = 0; j < 5; j++) delete bp["_n" + j];
+    return { t: o.c.t, v: o.c.p, pic: !!o.c.pic, b: bp, h: h === undefined ? NaN : h, T: T === undefined ? NaN : T, N };
   });
 }
 
@@ -192,8 +201,24 @@ function joursAvecMesures(annee, mois) {
   return promesse;
 }
 
+// Station de référence pour l'export : seulement sur la colocalisation (le capteur n'est comparable à la station que
+// là), à la résolution quart d'heure (horaire sur une longue période). { ref } ; { ref: null, echec: true } si AtmoSud
+// ne répond pas : le fichier est alors fait sans les colonnes station.
+async function stationPourExport(debut, fin) {
+  const l = periodesColoc();
+  if (!l) return { ref: null };
+  const d0 = Math.max(debut, Math.min(...l.map(p => p.debut)));
+  const d1 = Math.min(fin, Math.max(...l.map(p => p.fin)), Date.now());
+  if (!(d1 > d0)) return { ref: null };
+  try {
+    return { ref: await chargerRef(d0, d1, d1 - d0 > REF_QUART_MAX_MS ? 3600000 : 900000) };
+  } catch (e) {
+    return { ref: null, echec: true };
+  }
+}
+
 // Construit le texte CSV. Colonnes : seulement les mesures présentes sur la période + l'indice ATMO (PM2.5 / PM10 / PM1).
-function texteCsv(lignes, format, pas) {
+function texteCsv(lignes, format, pas, ref) {
   const sep = format === "fr" ? ";" : ",";
   const virgule = format === "fr";
   const champs = Object.keys(CHAMPS).filter(k => lignes.some(l => l.v[k] !== undefined));
@@ -208,21 +233,44 @@ function texteCsv(lignes, format, pas) {
   // incertitude élargie U (k = 2) de chaque grandeur corrigée, et l'humidité interne du NextPM qui entre dans la correction.
   const champsU = correction ? champs.filter(k => incertitudeDisponible(k)) : [];
   const champsBrut = correction ? champs.filter(k => coefCorrection(k, null, true) && lignes.some(l => l.b && l.b[k] !== undefined)) : [];
-  const avecHum = correction && lignes.some(l => Number.isFinite(l.h));
+  const avecHum = lignes.some(l => Number.isFinite(l.h));
+  // Pour recalculer l'étalonnage hors du site (tableur) : température interne du NextPM, classes de taille (particules
+  // par litre, 5 tailles) et valeurs de la station de référence appariées aux lignes (seulement sur la colocalisation).
+  const avecTemp = lignes.some(l => Number.isFinite(l.T));
+  const avecClasses = lignes.some(l => l.N);
+  const NOMS_CLASSES = ["n_0_3-0_5um_par_L", "n_0_5-1um_par_L", "n_1-2_5um_par_L", "n_2_5-5um_par_L", "n_5-10um_par_L"];
+  const champsStation = ref ? ["pm1", "pm25", "pm10", "co2"].filter(k => ref.series[k] && ref.series[k].length) : [];
+  const parTStation = {};
+  champsStation.forEach(k => { parTStation[k] = new Map(ref.series[k].map(p => [p.t, p.v])); });
+  const pasMs = pas ? enMs(pas) : 0;
+  const valeurStation = (k, i) => {
+    const a = lignes[i].t;
+    if (!enColoc(a)) return "";
+    if (pasMs >= ref.res) {   // case plus large que la station : moyenne des intervalles qui commencent dans la case
+      const b = i + 1 < lignes.length ? lignes[i + 1].t : a + pasMs;
+      let s = 0, n = 0;
+      ref.series[k].forEach(p => { if (p.t >= a && p.t < b) { s += p.v; n++; } });
+      return n ? s / n : "";
+    }
+    const v = parTStation[k].get(Math.floor(a / ref.res) * ref.res);   // intervalle de la station qui contient la mesure
+    return v === undefined ? "" : v;
+  };
   // Mesure isolée aberrante écartée (voir ecarterIsoles) : sa case reste vide, sa valeur d'origine est notée ici
   const avecEcartees = lignes.some(l => l.ecartes);
   // Pics locaux (voir « Pics locaux ») : gardés dans l'export, signalés par une colonne (1 = mesure ou moyenne concernée)
   const avecPics = lignes.some(l => l.pic);
   const entete = ["date_locale", "horodatage_utc"].concat(champs.map(k => k + "_" + UNITES[k]),
     champsBrut.map(k => k + "_brut_" + UNITES[k]), champsU.map(k => k + "_u_c_" + UNITES[k]), champsU.map(k => k + "_U_k2_" + UNITES[k]),
-    avecHum ? ["hum_nextpm_pct"] : [], ["indice_atmo_pm", "polluant_decisif"],
+    avecHum ? ["hum_nextpm_pct"] : [], avecTemp ? ["temp_nextpm_C"] : [], avecClasses ? NOMS_CLASSES : [],
+    champsStation.map(k => "station_" + k + "_" + UNITES[k]), ["indice_atmo_pm", "polluant_decisif"],
     avecPics ? ["pic_local"] : [], avecEcartees ? ["valeur_ecartee"] : [], correction ? ["correction"] : []);
   const nombre = (k, x) => {
     let t = x.toFixed(CHAMPS[k].decimales + (pas ? 1 : 0));   // une décimale de plus pour une moyenne
     return virgule ? t.replace(".", ",") : t;
   };
+  const libre = (x, d) => { const t = Number(x).toFixed(d); return virgule ? t.replace(".", ",") : t; };
   const sortie = [entete.join(sep)];
-  lignes.forEach(l => {
+  lignes.forEach((l, idx) => {
     // indice ATMO partiel de la ligne : sous-indice le plus dégradé entre PM2.5, PM10 et PM1 (seuils PM2.5)
     let pire = -1, nom = "";
     CHAMPS_INDICE.forEach(k => {
@@ -238,6 +286,9 @@ function texteCsv(lignes, format, pas) {
       .concat(champsBrut.map(k => (l.b && l.b[k] !== undefined ? nombre(k, l.b[k]) : "")))
       .concat(champsU.map(k => (inc[k] ? plus(k, inc[k].u) : "")), champsU.map(k => (inc[k] ? plus(k, inc[k].U) : "")))
       .concat(avecHum ? [Number.isFinite(l.h) ? (virgule ? l.h.toFixed(1).replace(".", ",") : l.h.toFixed(1)) : ""] : [])
+      .concat(avecTemp ? [Number.isFinite(l.T) ? (virgule ? l.T.toFixed(1).replace(".", ",") : l.T.toFixed(1)) : ""] : [])
+      .concat(avecClasses ? NOMS_CLASSES.map((_, j) => (l.N ? libre(l.N[j], pas ? 1 : 0) : "")) : [])
+      .concat(champsStation.map(k => { const v = valeurStation(k, idx); return v === "" ? "" : libre(v, k === "co2" ? 1 : 2); }))
       .concat([pire < 0 ? "" : NIVEAUX[pire].nom, nom], avecPics ? [l.pic ? "1" : ""] : [],
         avecEcartees ? [l.ecartes ? Object.keys(l.ecartes).map(k => k + "=" + (virgule ? String(l.ecartes[k]).replace(".", ",") : l.ecartes[k])).join(" ") : ""] : [], correction ? [correction] : []);
     // guillemets seulement si la cellule contient le séparateur, un guillemet ou un retour à la ligne
@@ -320,6 +371,8 @@ function ficheMetrologie() {
     "  <quantity>_<unit>: corrected value; <quantity>_brut_<unit>: sensor value; _u_c_: combined standard uncertainty; _U_k2_: expanded uncertainty (k = 2);"));
   out.push(L("  hum_nextpm_pct : humidité interne du NextPM utilisée par la correction ; correction : date du calibrage, station, modèle et poids w de chaque grandeur.",
     "  hum_nextpm_pct: NextPM internal humidity used by the correction; correction: calibration date, station, model and weight w of each quantity."));
+  out.push(L("  temp_nextpm_C : température interne du NextPM ; n_<taille>um_par_L : particules par litre dans les 5 classes de taille du NextPM (une mesure sur six, moyenne des mesures qui en ont si un pas est choisi) ; station_<grandeur>_<unité> : valeur de la station de référence sur la colocalisation (intervalle qui contient la ligne, ou moyenne des intervalles de la case).",
+    "  temp_nextpm_C: NextPM internal temperature; n_<size>um_par_L: particles per litre in the NextPM's 5 size classes (one reading in six; mean of the readings that have them when a step is chosen); station_<quantity>_<unit>: reference station value during the co-location (interval containing the row, or mean of the intervals in the bin)."));
   out.push(L("  Seuils de l'indice ATMO : https://www.atmo-france.org/article/lindice-atmo", "  ATMO index thresholds: https://www.atmo-france.org/article/lindice-atmo"));
   return "﻿" + out.join("\r\n") + "\r\n";
 }
@@ -607,9 +660,10 @@ function initExport() {
       if (!lignes.length) { messageExport("export.vide", true); return; }
       const nom = "labonnemair_" + horodatageFichier(bornes.debut) + "_" + horodatageFichier(bornes.fin)
         + (pas ? "_moy" + pas : "_brut") + ".csv";
-      telecharger(nom, texteCsv(lignes, format, pas));
+      const station = await stationPourExport(bornes.debut, bornes.fin);
+      telecharger(nom, texteCsv(lignes, format, pas, station.ref));
       if (correctionAppliquee()) setTimeout(() => telecharger(nom.replace(/\.csv$/, "_metrologie.txt"), ficheMetrologie(), "text/plain;charset=utf-8"), 400);
-      messageExport("export.fait", false, { n: nb(lignes.length, 0) }, lignes.length);
+      messageExport(station.echec ? "export.fait_sans_station" : "export.fait", false, { n: nb(lignes.length, 0) }, lignes.length);
     } catch (erreur) {
       if (erreur && erreur.i18n && erreur.i18n.cle === "export.erreur_brut") { messageExport("export.erreur_brut", true); champPas.focus(); }
       else messageExport("export.erreur", true, { message: texteErreur(erreur) });

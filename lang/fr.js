@@ -384,6 +384,8 @@ window.I18N_DICT.fr = {
   "export.chargement": "Préparation du fichier…",
   "export.fait.one": "Fichier prêt\u00a0: {n} ligne.",
   "export.fait.other": "Fichier prêt\u00a0: {n} lignes.",
+  "export.fait_sans_station.one": "Fichier prêt\u00a0: {n} ligne, mais sans les colonnes de la station (AtmoSud n'a pas répondu).",
+  "export.fait_sans_station.other": "Fichier prêt\u00a0: {n} lignes, mais sans les colonnes de la station (AtmoSud n'a pas répondu).",
   "export.vide": "Aucune mesure sur cette période.",
   "export.erreur_dates": "Choisissez dans le calendrier un premier jour (et, si besoin, un dernier jour) qui ont des mesures, avec une heure de fin après l'heure de début.",
   "export.erreur": "Export impossible\u00a0: {message}",

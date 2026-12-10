@@ -379,6 +379,8 @@ window.I18N_DICT.en = {
   "export.chargement": "Preparing the file…",
   "export.fait.one": "File ready: {n} row.",
   "export.fait.other": "File ready: {n} rows.",
+  "export.fait_sans_station.one": "File ready: {n} row, but without the station columns (AtmoSud did not answer).",
+  "export.fait_sans_station.other": "File ready: {n} rows, but without the station columns (AtmoSud did not answer).",
   "export.vide": "No readings in this period.",
   "export.erreur_dates": "In the calendar, choose a first day (and, if needed, a last day) that have readings, with an end time after the start time.",
   "export.erreur": "Export failed: {message}",
