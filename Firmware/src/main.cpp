@@ -213,6 +213,8 @@
 // HTTPS vers AirCarto et vers le relais : certificats racines acceptés (Let's Encrypt, Google, SSL.com, Sectigo)
 #include <WiFiClientSecure.h>
 #include <mbedtls/error.h>          // diag tls : texte des erreurs
+#include <lwip/sockets.h>           // diagnostic réseau : essai de connexion simple (box, Internet)
+#include <errno.h>
 #if __has_include(<mbedtls/ssl_internal.h>)
 #include <mbedtls/ssl_internal.h>   // MBEDTLS_SSL_IN/OUT_BUFFER_LEN : taille exacte des tampons d'une connexion
 #endif
@@ -4743,6 +4745,60 @@ void surveillerOta() {
   }
 }
 
+// --- diagnostic réseau (après un échec de connexion au relais) ---
+// Une machine « répond » si elle accepte OU refuse la connexion TCP : dans les deux cas elle est joignable. Rien ne lui
+// est envoyé. TCP_SANS_PLACE : la carte n'a plus de connexion disponible (c'est elle qui est en cause).
+enum ReponseTcp : uint8_t { TCP_REPOND, TCP_MUET, TCP_SANS_PLACE };
+static ReponseTcp testerTcp(IPAddress ip, uint16_t port) {
+  const int s = lwip_socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (s < 0) return TCP_SANS_PLACE;
+  fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK);
+  struct sockaddr_in a = {};
+  a.sin_family = AF_INET;
+  a.sin_addr.s_addr = (uint32_t)ip;
+  a.sin_port = htons(port);
+  int erreur = 0;
+  if (lwip_connect(s, (struct sockaddr*)&a, sizeof(a)) < 0) {
+    erreur = errno;
+    if (erreur == EINPROGRESS) {
+      fd_set ens;
+      FD_ZERO(&ens);
+      FD_SET(s, &ens);
+      struct timeval delai = {3, 0};
+      socklen_t lg = sizeof(erreur);
+      if (select(s + 1, nullptr, &ens, nullptr, &delai) <= 0 || getsockopt(s, SOL_SOCKET, SO_ERROR, &erreur, &lg) < 0)
+        erreur = ETIMEDOUT;
+    }
+  }
+  lwip_close(s);
+  return (erreur == 0 || erreur == ECONNREFUSED || erreur == ECONNRESET) ? TCP_REPOND : TCP_MUET;
+}
+
+// Dit quel maillon ne répond pas : box, Internet (1.1.1.1, sans DNS), puis DNS. Aucune adresse ni nom de réseau dans
+// le message (il part aussi au journal à distance).
+static void diagnostiquerReseau() {
+  const char* verdict;
+  if ((uint32_t)WiFi.localIP() == 0) {
+    verdict = "pas d'adresse IP donnée par la box";
+  } else {
+    const ReponseTcp internet = testerTcp(IPAddress(1, 1, 1, 1), 443);
+    if (internet == TCP_SANS_PLACE) {
+      verdict = "la carte n'a plus de connexion disponible";
+    } else if (internet == TCP_REPOND) {
+      static IPAddress adresse;   // static : une réponse DNS tardive ne doit pas écrire dans la pile
+      verdict = WiFi.hostByName("example.com", adresse)
+                    ? "Internet et DNS répondent : relais en cause, ou panne déjà passée"
+                    : "Internet répond mais pas le DNS";
+    } else {
+      const IPAddress box = WiFi.gatewayIP();
+      verdict = (testerTcp(box, 53) == TCP_REPOND || testerTcp(box, 80) == TCP_REPOND)
+                    ? "la box répond mais pas Internet : coupure au-delà de la box"
+                    : "ni la box ni Internet ne répondent : liaison Wi-Fi ou box en cause";
+    }
+  }
+  Console.printf("Diagnostic réseau : %s (signal Wi-Fi %d dBm).\n", verdict, (int)WiFi.RSSI());
+}
+
 // Tâche du relais (cœur 0, priorité basse) : ses échanges HTTPS (1 à 3 s) ne ralentissent ni l'écran ni les envois.
 void tacheRelais(void* param) {
   clientRelais.racines(BUNDLE_TLS);        // 10 racines publiques (Cloudflare change d'autorité)
@@ -4853,6 +4909,7 @@ void tacheRelais(void* param) {
                      apresDeuxEssais ? " deux fois de suite" : "", dernierCodeRelais,
                      dernierCodeRelais < 0 ? HTTPClient::errorToString(dernierCodeRelais).c_str() : "réponse HTTP",
                      err[0] ? " | TLS : " : "", err, (unsigned)memAvant, (unsigned)blocAvant, attente / 1000UL);
+      if (dernierCodeRelais < 0) diagnostiquerReseau();
     }
   }
 }
