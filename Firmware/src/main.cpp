@@ -3792,6 +3792,7 @@ class FluxLot : public Stream {
       : entete(e), maintenant(maintenant), nPlan(nPlan), fraiche(fraiche), ageFraiche(ageFraiche), total(total) {}
   void fermer() { lect.fermer(); }                       // avant toute suppression de segment (validerLot)
   bool incoherent() const { return erreur || emis != total; }   // vrai : le JSON n'avait pas la taille annoncée
+  bool entame() const { return emis > 0; }               // faux : connexion jamais ouverte, le corps n'a pas été lu
   size_t write(uint8_t) override { return 0; }
   size_t write(const uint8_t*, size_t) override { return 0; }
   int available() override { return erreur ? -1 : (int)(total - emis); }
@@ -4001,7 +4002,9 @@ ResultatPush envoyerLot(const Releve *fraiche) {
       // Le corps de la requête lui-même n'est pas passé (flux plus court que prévu, écriture ou lecture du corps en
       // échec : -3 / -10 / -11 de HTTPClient) : trois fois de suite, l'envoi en flux ne marche pas sur cette carte.
       // Retour au renvoi une mesure à la fois (comme avant les lots) jusqu'au redémarrage : rien n'est perdu.
-      if (flux.incoherent() || dernierCodeHttp == -3 || dernierCodeHttp == -10 || dernierCodeHttp == -11) {
+      // Une connexion qui ne s'ouvre pas (-1, -2 : coupure Internet) ne compte pas : le flux n'a pas été lu du tout,
+      // il paraît « incohérent » alors que l'envoi en flux n'est pas en cause.
+      if ((flux.entame() && flux.incoherent()) || dernierCodeHttp == -3 || dernierCodeHttp == -10 || dernierCodeHttp == -11) {
         if (++lotsFluxRates >= 3) {
           lotsArretes = true;
           Console.printf("Envoi d'un lot impossible (code %d) : renvoi une par une jusqu'au prochain démarrage.\n", dernierCodeHttp);
@@ -7111,7 +7114,8 @@ void afficherStatus() {
   }
   Console.println();
   // Envoi par lots : état, et ce que les lots ont déjà renvoyé depuis le démarrage
-  Console.printf("envoi par lots : %s", lotsArretes ? "arrêté (lots refusés par le serveur : une par une jusqu'au redémarrage)"
+  Console.printf("envoi par lots : %s", lotsArretes ? (lotsFluxRates >= 3 ? "arrêté (envoi du lot en échec 3 fois : une par une jusqu'au redémarrage)"
+                                                           : "arrêté (lots refusés par le serveur : une par une jusqu'au redémarrage)")
                  : unParUnRestant > 0 ? "en pause (un lot refusé repart une mesure à la fois)"
                  : !heureValide() ? "impossible pour l'instant (pas d'heure : les mesures stockées ne peuvent pas être datées)"
                  : nbAttenteTexte > 0 ? "après l'ancien fichier texte (renvoyé une mesure à la fois)" : "possible");
