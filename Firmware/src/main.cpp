@@ -4987,7 +4987,7 @@ void verifierDemarrageOta() {
 // Revient au programme précédent, resté intact dans l'autre emplacement. marquer = la version elle-même est en cause
 // (redémarrages en boucle) : elle ne sera plus réinstallée à distance (« maj oublier » au câble USB pour l'autoriser).
 // Pas de marque si la cause peut être extérieure (relais injoignable, Wi-Fi) : on pourra la réinstaller.
-// Avant un redémarrage voulu : le journal (dont le « bien reçu » de la commande) part au relais, puis seulement la carte
+// Avant un redémarrage voulu : le journal (dont l'accusé de réception de la commande) part au relais, puis seulement la carte
 // redémarre. Sans cela il n'arrivait qu'APRÈS le redémarrage. Appelé depuis loop() (commande reçue) : demande un échange
 // à tacheRelais et attend qu'il parte (jusqu'à 12 s : une connexion neuve prend 6 à 7 s). Sans relais ni Wi-Fi : rien à attendre.
 void viderJournalAvantRedemarrage() {
@@ -5043,7 +5043,7 @@ void retourManuelAncienneVersion() {
   if (esp_ota_set_boot_partition(autre) != ESP_OK) { Console.println("Retour impossible : emplacement refusé."); return; }
   oublierEssaiOta();
   prefsOta.putULong("refusee", (uint32_t)FW_VERSION);
-  Console.printf("Bien reçu : retour à la version précédente (emplacement %s, programme du %s %s), redémarrage maintenant.\n", autre->label, desc.date, desc.time);
+  Console.printf("Retour à la version précédente (emplacement %s, programme du %s %s) : redémarrage en cours.\n", autre->label, desc.date, desc.time);
   viderJournalAvantRedemarrage();   // le journal part avant le redémarrage
   delay(300);
   ESP.restart();
@@ -5136,7 +5136,7 @@ void tacheRelais(void* param) {
     surveillerOta();
     if (!relaisConfigure || !reseauOK()) { relaisLacher(); consoleLive = consoleVite = consoleVeille = false; changerEtatRelais(RELAIS_SANS_RESEAU); continue; }
     if (demandeMaj != 0) {
-      // « Bien reçu » d'abord : le journal part au relais AVANT le long travail (vérification, téléchargement), sur la
+      // Accusé de réception d'abord : le journal part au relais AVANT le long travail (vérification, téléchargement), sur la
       // connexion encore ouverte si elle l'est, sinon par un échange normal.
       if (journalLong > 0 && (relaisVerrouGarde || prendreVerrouTls(5000))) {
         const bool avaitVerrou = relaisVerrouGarde;
@@ -7860,7 +7860,7 @@ void executerCommande(const String &cmd) {
   } else if (bas == "status") {
     afficherStatus();
   } else if (bas == "reboot") {
-    Console.println("Bien reçu : redémarrage de la carte maintenant (elle revient en 30 s environ).");
+    Console.println("Redémarrage de la carte en cours (retour en 30 s environ).");
     viderJournalAvantRedemarrage();   // ce message part au relais avant le redémarrage
     delay(200);
     ESP.restart();
@@ -7911,8 +7911,8 @@ void executerCommande(const String &cmd) {
     if (!relaisConfigure) { Console.println("Mise à jour : relais non configuré (set relais / set jeton, câble USB)."); return; }
     if (!reseauOK()) { Console.println("Mise à jour : pas de Wi-Fi."); return; }
     demandeMaj = (bas == "maj") ? 1 : 2;
-    Console.println(demandeMaj == 2 ? "Bien reçu : recherche puis installation de la mise à jour (signature vérifiée avant tout)..."
-                                    : "Bien reçu : recherche d'une mise à jour...");
+    Console.println(demandeMaj == 2 ? "Recherche puis installation de la mise à jour en cours (signature vérifiée avant tout)..."
+                                    : "Recherche d'une mise à jour en cours...");
 #else
     Console.println("Mise à jour à distance désactivée (CONSOLE_DISTANTE 0).");
 #endif

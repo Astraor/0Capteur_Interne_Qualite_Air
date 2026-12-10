@@ -76,7 +76,7 @@ La fiche de métrologie décrit ces colonnes. Fichiers : `js/station-calibrage.j
   une étape imminente qui n'a pas commencé.
 - **Bandeau du haut** : le voyant et l'état se recalculent avec l'horloge (une carte qui se tait passe en « Silencieuse »
   sans recharger la page) ; pendant le téléchargement, il indique l'âge du dernier octet reçu.
-- **« Bien reçu » avant le redémarrage** : `reboot`, `maj retour`, `maj` et `maj installer` écrivent leur message, et la
+- **Accusé de réception avant le redémarrage** : `reboot`, `maj retour`, `maj` et `maj installer` écrivent leur message, et la
   carte l'envoie au relais AVANT de redémarrer (ou de commencer le long travail de vérification et de téléchargement),
   au lieu de le livrer après. Retour automatique à l'ancienne version : même envoi du journal avant le redémarrage.
 - **Suivi de mise à jour jusqu'à la validation** : une recherche de mise à jour faite par la carte pendant la validation
@@ -130,6 +130,8 @@ La fiche de métrologie décrit ces colonnes. Fichiers : `js/station-calibrage.j
   doit rouvrir une connexion, 64 Ko sinon) et `diag relais` détaille le téléchargement : débit moyen, nombre de connexions
   neuves, en-tête `Connection` de la dernière tranche, temps passé sur les tranches et temps passé à écrire en flash, pour
   savoir si le temps part dans la poignée de main, le réseau ou l'écriture.
+- **Messages de commande plus sobres** : le préfixe « Bien reçu : » est retiré ; le message d'accusé (redémarrage, recherche ou
+  installation de mise à jour, retour arrière) est conservé, sans ce préfixe.
 - **Bandeau « Prochain en retard »** : ambre foncé en thème clair (le jaune de l'indice était illisible sur fond blanc).
 - **Page Réseau et bandeau : fin du faux « retard »** : le relais annonce le temps réel entre deux échanges (délai annoncé
   + durée mesurée d'un échange, médiane des 7 derniers) ; le bandeau (« Prochain dans… », voyant) et le graphique jugent
