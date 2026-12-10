@@ -119,6 +119,13 @@ La fiche de métrologie décrit ces colonnes. Fichiers : `js/station-calibrage.j
   et les durées ; chaque arrêt de mise à jour dit précisément pourquoi (manifeste incomplet ou illisible, signature, emplacement
   trop petit, effacement refusé, tranche refusée 3 fois, fichier incomplet, empreinte différente, image refusée par la mémoire
   flash). Le relais reconnaît aussi « téléchargement interrompu ».
+- **Connexion gardée : le 1er échange de chaque série demandait « Connection: close »** : le diagnostic a montré un en-tête
+  `Connection: close` renvoyé par le relais, qui répondait simplement à la demande de la carte (elle ne savait pas encore que la
+  console était ouverte). La carte demande maintenant toujours `keep-alive` et ferme elle-même la connexion au repos.
+- **Connexion gardée : série de 4 échanges seulement** : le diagnostic donnait 14 échanges gardés (335 ms) contre 133 neufs
+  (6,4 s). La série était bornée à 4 échanges pour laisser la place à AirCarto, ce qui refaisait une poignée de main tous les 4
+  échanges. La connexion reste maintenant gardée tant que la console est ouverte et se ferme dès qu'une autre tâche attend le
+  verrou HTTPS (AirCarto, mise à jour), à la fin de l'échange en cours (1 à 2 s) ; borne de sécurité : 60 échanges.
 - **Bandeau « Prochain en retard »** : ambre foncé en thème clair (le jaune de l'indice était illisible sur fond blanc).
 - **Page Réseau et bandeau : fin du faux « retard »** : le relais annonce le temps réel entre deux échanges (délai annoncé
   + durée mesurée d'un échange, médiane des 7 derniers) ; le bandeau (« Prochain dans… », voyant) et le graphique jugent

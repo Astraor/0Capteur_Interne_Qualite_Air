@@ -3221,7 +3221,16 @@ long ageReleve(const Releve &m) { return ageDepuis(m.uptime, m.epoch, m.boot); }
 
 #if AIRCARTO_HTTPS || CONSOLE_DISTANTE
 // Verrou mutexTls (une seule connexion HTTPS à la fois) : pris en attendant ms au plus (vrai aussi s'il n'existe pas), rendu.
-static bool prendreVerrouTls(uint32_t ms) { return !mutexTls || xSemaphoreTake(mutexTls, pdMS_TO_TICKS(ms)) == pdTRUE; }
+// verrouTlsDemande : vrai tant qu'une tâche attend le verrou HTTPS ; la tâche du relais, qui le garde entre deux échanges
+// quand la console est ouverte, le rend alors à la fin de l'échange en cours (au lieu d'une série de durée fixe).
+static volatile bool verrouTlsDemande = false;
+static bool prendreVerrouTls(uint32_t ms) {
+  if (!mutexTls) return true;
+  verrouTlsDemande = true;
+  const bool pris = xSemaphoreTake(mutexTls, pdMS_TO_TICKS(ms)) == pdTRUE;
+  verrouTlsDemande = false;
+  return pris;
+}
 static void rendreVerrouTls() { if (mutexTls) xSemaphoreGive(mutexTls); }
 // Échange HTTPS reporté faute de mémoire : message commun à AirCarto et au relais (debut = qui reporte quoi).
 static void signalerMemoireTls(const char* debut) {
@@ -4326,9 +4335,11 @@ ClientTlsDate clientRelais("Relais");   // vérifie aussi la date du certificat 
 #ifndef RELAIS_CONNEXION_GARDEE
 #define RELAIS_CONNEXION_GARDEE 1
 #endif
-// Une série dure au plus RELAIS_SERIE_MAX échanges, puis la connexion est fermée et le verrou HTTPS rendu : AirCarto
-// (et la mémoire des connexions) reprend la main au moins un délai complet entre deux séries.
-static const uint8_t RELAIS_SERIE_MAX = 4;
+// La série dure tant que la console est ouverte, MAIS se termine dès qu'une autre tâche attend le verrou HTTPS (AirCarto,
+// mise à jour...) : connexion fermée et verrou rendu à la fin de l'échange en cours (1 à 2 s). RELAIS_SERIE_MAX borne la durée
+// de toute façon (60 échanges de ~1,3 s, soit ~80 s ; 4 échanges seulement avant, ce qui refaisait une poignée de main
+// de ~6 s tous les 4 échanges : 133 échanges neufs sur 147 dans le diagnostic).
+static const uint8_t RELAIS_SERIE_MAX = 60;
 static bool relaisVerrouGarde = false;   // vrai : tacheRelais garde le verrou HTTPS ET la connexion entre deux échanges
 static uint8_t relaisSerie = 0;          // échanges déjà faits sur la connexion gardée
 // Ferme la connexion gardée et rend le verrou (appelé avant tout ce qui a besoin du verrou ou de la mémoire de la connexion).
@@ -4618,8 +4629,11 @@ static bool synchroniserRelais() {
   // à chaque échange malgré setReuse(true). Seul http.end() décide maintenant (fermée si reutiliser est faux).
   static HTTPClient http;
   const unsigned long ouvertureAvant = clientRelais.tOuverture;   // change si une connexion neuve s'ouvre (poignée de main)
-  // Console ouverte (vue au dernier échange) : on garde la connexion pour le suivant (voir RELAIS_CONNEXION_GARDEE)
-  const bool reutiliser = RELAIS_CONNEXION_GARDEE && (consoleLive || consoleVite);
+  // Toujours « Connection: keep-alive » : on ignore si la console vient de s'ouvrir tant que le relais n'a pas répondu, et un
+  // échange demandé en « Connection: close » reçoit un « close » en retour : la connexion était alors fermée par le serveur
+  // pour le premier échange de chaque série, et l'échange suivant refaisait une poignée de main (~6 s). Au repos, tacheRelais
+  // ferme elle-même la connexion juste après l'échange (voir RELAIS_CONNEXION_GARDEE).
+  const bool reutiliser = RELAIS_CONNEXION_GARDEE;
   if (!ouvrirRequete(http, "/carte/sync", reutiliser)) {
     dernierCodeRelais = HTTPC_ERROR_CONNECTION_REFUSED;
     noterEchangeRelais(false, HTTPC_ERROR_CONNECTION_REFUSED, false, millis() - tDebutEchange, 0);
@@ -5147,9 +5161,10 @@ void tacheRelais(void* param) {
     bool syncOK = synchroniserRelais();
     // Console ouverte et échange réussi : connexion et verrou gardés pour l'échange suivant, dans la limite d'une série.
     // Sinon (repos, échec, fin de série) : comme avant, on ferme et on libère tout de suite la mémoire de la connexion.
-    const bool garder = RELAIS_CONNEXION_GARDEE && syncOK && (consoleLive || consoleVite) && relaisSerie + 1 < RELAIS_SERIE_MAX &&
-                        clientRelais.connected();
-    if (RELAIS_CONNEXION_GARDEE && syncOK && (consoleLive || consoleVite) && !garder && relaisSerie + 1 < RELAIS_SERIE_MAX) {
+    const bool garder = RELAIS_CONNEXION_GARDEE && syncOK && (consoleLive || consoleVite) && !verrouTlsDemande &&
+                        relaisSerie + 1 < RELAIS_SERIE_MAX && clientRelais.connected();
+    if (RELAIS_CONNEXION_GARDEE && syncOK && (consoleLive || consoleVite) && !garder && !verrouTlsDemande &&
+        relaisSerie + 1 < RELAIS_SERIE_MAX) {
       // la connexion devait rester ouverte et ne l'est plus : le serveur l'a fermée (ou en-tête « Connection: close »)
       nbNonGardee++;
       static unsigned long tMsgGarde = 0;
