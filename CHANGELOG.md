@@ -101,6 +101,24 @@ La fiche de métrologie décrit ces colonnes. Fichiers : `js/station-calibrage.j
   tranche qui échoue est redemandée exactement où l'écriture s'est arrêtée (reprise sur coupure). La taille des tranches
   s'adapte au débit (16 à 64 Ko) : chaque tranche coûte un aller-retour, qui dominait sur une liaison lente. Un ancien relais sans
   tranches reste compatible (un seul flux).
+- **Panne Internet : plus de nouvel essai toutes les 3 s** : le journal à moitié plein force un échange sans attendre, mais
+  pendant une panne ce sont les messages d'échec (et le diagnostic réseau) qui le remplissaient : la carte réessayait en boucle
+  malgré « nouvel essai dans 300 s » et perdait 500 lignes de journal. Ce déclencheur est désactivé tant que les échanges échouent.
+- **Connexion non gardée : le message donne maintenant l'en-tête `Connection` renvoyé par le relais** et la taille annoncée de la
+  réponse, pour savoir si le serveur ferme la connexion ou si la bibliothèque ne la réutilise pas.
+- **Diagnostic complet de la liaison avec le relais** : commande `diag relais` (ou `diag`, aussi à distance, bouton « Diagnostic
+  de la liaison » dans la console, sans aucune connexion HTTPS donc utilisable même quand le relais ne répond plus). Elle
+  affiche : configuration (jeton présent, longueur), Wi-Fi (signal, canal, coupures subies et leur raison), heure réglée ou non,
+  mémoire (libre, plus grand bloc, minimum, pile de la tâche), état de la tâche du relais, compteurs d'échanges, **connexion
+  gardée** (échanges gardés / neufs, durée moyenne de chacun, en-tête `Connection` du relais, fois où elle s'est fermée), échecs
+  **par cause** (connexion impossible, certificat / TLS, mémoire, délai, connexion coupée, jeton, quota, erreur du relais) avec
+  les 5 derniers incidents complets (code, explication, étape, durées, mémoire, Wi-Fi, texte TLS) et le conseil pour la cause
+  probable, la cause du dernier redémarrage, l'historique des plantages, et la **dernière mise à jour** (étape atteinte, octets,
+  tranches refaites, raison de l'arrêt).
+- **Raisons détaillées** : chaque échange échoué écrit au journal sa cause, son code expliqué en clair, l'étape où il a échoué
+  et les durées ; chaque arrêt de mise à jour dit précisément pourquoi (manifeste incomplet ou illisible, signature, emplacement
+  trop petit, effacement refusé, tranche refusée 3 fois, fichier incomplet, empreinte différente, image refusée par la mémoire
+  flash). Le relais reconnaît aussi « téléchargement interrompu ».
 - **Bandeau « Prochain en retard »** : ambre foncé en thème clair (le jaune de l'indice était illisible sur fond blanc).
 - **Page Réseau et bandeau : fin du faux « retard »** : le relais annonce le temps réel entre deux échanges (délai annoncé
   + durée mesurée d'un échange, médiane des 7 derniers) ; le bandeau (« Prochain dans… », voyant) et le graphique jugent

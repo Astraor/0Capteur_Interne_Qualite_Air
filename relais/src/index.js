@@ -27,7 +27,7 @@ export const NOMS_PAGES = ["co2", "aerer", "aérer", "pm1", "pm2.5", "pm25", "pm
 export const SUJETS_AIDE = ["page", "pages", "ecran", "écran", "lum", "nuit", "wifi", "maj", "bt", "bluetooth"];
 export const COMMANDES_AUTORISEES = [
   "aide", "help", "status", "verbose on", "verbose off", "reboot",
-  "wifi scan", "wifi connect", "maj", "maj installer", "maj retour", "diag tls", "plantages",   // plantages : historique en lecture seule
+  "wifi scan", "wifi connect", "maj", "maj installer", "maj retour", "diag", "diag relais", "diag tls", "plantages",   // plantages : historique en lecture seule ; diag : liaison avec le relais
   "correction", "correction on", "correction off",   // calibrage de l'écran (station de référence) : sans effet sur les envois
   "bt off", "bt on",   // Bluetooth coupé / rallumé au prochain démarrage (mémoire) ; revient seul si le relais se tait 30 min
   "page", ...["suivante", "+", "precedente", "précédente", "-", "fixe", "auto", ...NOMS_PAGES].map((m) => "page " + m),
@@ -1245,7 +1245,7 @@ export class Relais {
         this.diffuser(maintenant, true);
         return;
       } else if ((amont || m.etape === "telechargement" || m.etape === "installation") &&
-                 /REFUSÉE|ANNULÉE|Mise à jour impossible|préparation impossible|téléchargement refusé|manifeste illisible|pas de manifeste|relais injoignable/.test(l)) {
+                 /REFUSÉE|ANNULÉE|Mise à jour impossible|préparation impossible|téléchargement refusé|téléchargement interrompu|manifeste illisible|pas de manifeste|relais injoignable/.test(l)) {
         m.etape = "echec"; m.raison = l.replace(/^Mise à jour\s*(REFUSÉE|ANNULÉE)?\s*:?\s*/, "").slice(0, 140) || "refusée par la carte";
         m.t = maintenant;
         this.diffuser(maintenant, true);

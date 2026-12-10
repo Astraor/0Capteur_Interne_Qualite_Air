@@ -29,7 +29,7 @@
  *     téléphone ne peut s'appairer que dans les 2 min qui suivent « bt appairer » tapé au câble USB (ou une mise sous
  *     tension, si « bt demarrage on ») ; les téléphones déjà appairés se reconnectent à tout moment.
  *   Par Bluetooth et à distance, SEULES les commandes sans secret, sans effacement et sans effet durable sont
- *   acceptées (aide, status, verbose, calib, correction, bt off, bt on, reboot, wifi scan, wifi connect, maj, diag tls, page ; Bluetooth : lum
+ *   acceptées (aide, status, verbose, correction, bt off, bt on, reboot, wifi scan, wifi connect, maj, diag, diag relais, diag tls, page ; Bluetooth : lum
  *   et nuit aussi), une par seconde au plus, sauf page et aide, exécutées dès réception (wifi scan / wifi connect /
  *   maj : une fois par 30 s ; reboot et diag tls : une fois par 5 min). Une commande refusée ou mal tapée affiche
  *   pourquoi, puis l'aide de cette commande (ou celle de la source : « aide » n'y montre que ce qui est possible) :
@@ -1577,9 +1577,10 @@ volatile bool scanFini = false;
 volatile esp_err_t erreurLancerScan = ESP_OK;
 void surFinScan(WiFiEvent_t, WiFiEventInfo_t) { scanFini = true; }
 
+volatile uint32_t nbDeconnexionsWifi = 0, tDerniereDecoWifi = 0;   // « diag relais » : coupures subies depuis le démarrage
 void surDeconnexion(WiFiEvent_t, WiFiEventInfo_t info) {
   uint8_t r = info.wifi_sta_disconnected.reason;
-  if (r != WIFI_REASON_ASSOC_LEAVE) raisonDeco = r;  // ASSOC_LEAVE = c'est nous qui avons coupé
+  if (r != WIFI_REASON_ASSOC_LEAVE) { raisonDeco = r; nbDeconnexionsWifi++; tDerniereDecoWifi = millis() | 1UL; }  // ASSOC_LEAVE = c'est nous qui avons coupé
 }
 
 // Raisons 208 / 209 (protection des trames de gestion : la box garde l'ancienne connexion de la carte) : en chiffres,
@@ -4388,6 +4389,224 @@ static void recevoirCalibrage(JsonVariantConst cal) {
   portEXIT_CRITICAL(&verrouCal);
 }
 
+// ---------- Diagnostic détaillé de la liaison avec le relais ----------
+// Tout ce qui sert à comprendre un échec est gardé ici et affiché par « diag relais » (aussi à distance, sans HTTPS) :
+// cause en clair, étape atteinte, durées, mémoire, Wi-Fi, compteurs par cause, derniers incidents, état de la connexion
+// gardée, dernière mise à jour. Jamais de jeton ni d'adresse complète dans ces textes.
+enum CauseRelais : uint8_t { CAUSE_CONNEXION, CAUSE_CERTIFICAT, CAUSE_MEMOIRE, CAUSE_DELAI, CAUSE_COUPEE, CAUSE_JETON, CAUSE_QUOTA,
+                             CAUSE_SERVEUR, CAUSE_AUTRE, CAUSE_NB };
+static const char* const NOMS_CAUSES[CAUSE_NB] = {"connexion impossible", "certificat / TLS", "mémoire", "délai dépassé",
+                                                  "connexion coupée", "jeton refusé", "quota / blocage", "erreur du relais", "autre"};
+static const char* const CONSEILS_CAUSES[CAUSE_NB] = {
+    "box ou Internet coupés, DNS en panne, adresse du relais fausse (set relais) : voir 'Diagnostic réseau' ci-dessus ou 'diag tls'",
+    "heure de la carte fausse, certificat du relais changé ou racine absente du bundle : 'diag tls' donne le détail",
+    "mémoire trop morcelée pour ouvrir une connexion chiffrée : 'reboot' la rend (si cela revient, copier ce diagnostic)",
+    "relais lent, liaison saturée ou Wi-Fi faible : voir le signal et la durée des échanges",
+    "le serveur ou la box a fermé la connexion en cours d'échange : surtout un problème de liaison",
+    "le jeton de la carte n'est pas celui du relais : 'set jeton <jeton>' au câble USB (même valeur que JETON_CARTE)",
+    "trop d'essais refusés (blocage de 15 min) ou quota Cloudflare du jour atteint : patienter, vérifier le jeton",
+    "le relais répond une erreur (GitHub injoignable, bogue) : voir son journal Cloudflare",
+    "cas non classé : copier ce diagnostic"};
+struct IncidentRelais {
+  uint32_t t;                 // secondes depuis le démarrage
+  int16_t code;               // < 0 : code HTTPClient ; > 0 : code HTTP
+  uint8_t cause, neuve;       // CauseRelais ; 1 = connexion neuve (poignée de main), 0 = connexion gardée réutilisée
+  uint16_t ms, ouvertureMs;   // durée de l'échange et de l'ouverture de la connexion (plafonnées à 65 s)
+  uint32_t memoire, bloc;     // mémoire libre et plus grand bloc au moment de l'échec
+  int8_t rssi;
+  char tls[44];               // dernière erreur TLS (texte de la bibliothèque)
+};
+static const uint8_t INCIDENTS_MAX = 12;
+static IncidentRelais incidentsRelais[INCIDENTS_MAX];
+static uint32_t nbIncidentsRelais = 0;
+static uint32_t nbParCause[CAUSE_NB];
+static uint32_t nbEchNeufs = 0, nbEchGardes = 0, sommeMsNeufs = 0, sommeMsGardes = 0, nbNonGardee = 0;
+static uint16_t msEchMax = 0;
+static char enteteConnexionRelais[24] = "";   // en-tête « Connection » de la dernière réponse du relais
+static int tailleReponseRelais = 0;           // taille annoncée de cette réponse (-1 : en morceaux)
+
+static const char* explicationCodeRelais(int code) {
+  switch (code) {
+    case -1:  return "impossible d'ouvrir la connexion (réseau, DNS ou poignée de main chiffrée : voir le détail TLS)";
+    case -2:  return "envoi de l'en-tête interrompu (connexion coupée pendant l'envoi)";
+    case -3:  return "envoi du paquet interrompu (connexion coupée pendant l'envoi)";
+    case -4:  return "connexion absente au moment d'envoyer (fermée entre deux échanges)";
+    case -5:  return "connexion perdue en attendant la réponse";
+    case -6:  return "pas de flux de réponse";
+    case -7:  return "le serveur ne parle pas HTTP";
+    case -8:  return "mémoire insuffisante pour la réponse";
+    case -9:  return "encodage de la réponse non géré";
+    case -10: return "écriture de la réponse impossible";
+    case -11: return "pas de réponse dans le délai (10 s)";
+    case 400: return "requête refusée par le relais (en-têtes ou paquet incorrects)";
+    case 401: return "jeton refusé par le relais";
+    case 403: return "accès interdit par le relais";
+    case 404: return "route inconnue : le relais est plus ancien que la carte (npx wrangler deploy)";
+    case 413: return "paquet trop gros pour le relais";
+    case 429: return "trop d'essais ou quota : le relais refuse temporairement";
+    case 500: return "erreur interne du relais";
+    case 502: return "le relais ne joint pas GitHub";
+    case 503: return "relais indisponible ou quota Cloudflare du jour atteint";
+    default:  return code >= 500 ? "erreur du relais" : code > 0 ? "réponse HTTP inattendue" : "erreur inconnue";
+  }
+}
+static const char* etapeCodeRelais(int code) {
+  if (code == -1) return "ouverture de la connexion";
+  if (code == -2 || code == -3) return "envoi";
+  if (code == -4) return "avant l'envoi (connexion déjà fermée)";
+  if (code == -5 || code == -11) return "attente de la réponse";
+  if (code > 0) return "réponse du relais";
+  return "lecture de la réponse";
+}
+static uint8_t causeRelais(int code, const char* tls) {
+  if (code == 401 || code == 403) return CAUSE_JETON;
+  if (code == 429 || code == 503) return CAUSE_QUOTA;
+  if (code >= 500) return CAUSE_SERVEUR;
+  if (code > 0) return CAUSE_AUTRE;
+  if (code == -8) return CAUSE_MEMOIRE;
+  if (code == -11) return CAUSE_DELAI;
+  if (code == -2 || code == -3 || code == -4 || code == -5) return CAUSE_COUPEE;
+  if (code == -1) {
+    if (strstr(tls, "X509") || strstr(tls, "ertificat") || strstr(tls, "ERTIFICATE") || strstr(tls, "vrfy") || strstr(tls, "VERIFY"))
+      return CAUSE_CERTIFICAT;
+    if (strstr(tls, "emory") || strstr(tls, "ALLOC") || strstr(tls, "BIGNUM")) return CAUSE_MEMOIRE;
+    return CAUSE_CONNEXION;
+  }
+  return CAUSE_AUTRE;
+}
+// Note un échange terminé (réussi ou non) : durées, connexion neuve ou gardée, et, en cas d'échec, l'incident complet.
+static void noterEchangeRelais(bool ok, int code, bool neuve, unsigned long ms, unsigned long msOuverture) {
+  const uint16_t ms16 = ms > 65535UL ? 65535 : (uint16_t)ms;
+  if (neuve) { nbEchNeufs++; sommeMsNeufs += ms16; } else { nbEchGardes++; sommeMsGardes += ms16; }
+  if (ms16 > msEchMax) msEchMax = ms16;
+  if (ok) return;
+  IncidentRelais& i = incidentsRelais[nbIncidentsRelais % INCIDENTS_MAX];
+  nbIncidentsRelais++;
+  i = IncidentRelais{};
+  if (code < 0) clientRelais.lastError(i.tls, sizeof(i.tls));
+  i.t = millis() / 1000UL;
+  i.code = (int16_t)code;
+  i.cause = causeRelais(code, i.tls);
+  i.neuve = neuve ? 1 : 0;
+  i.ms = ms16;
+  i.ouvertureMs = msOuverture > 65535UL ? 65535 : (uint16_t)msOuverture;
+  i.memoire = heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+  i.bloc = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+  i.rssi = (int8_t)WiFi.RSSI();
+  nbParCause[i.cause]++;
+}
+static const IncidentRelais* dernierIncidentRelais() {
+  return nbIncidentsRelais ? &incidentsRelais[(nbIncidentsRelais - 1) % INCIDENTS_MAX] : nullptr;
+}
+
+// Dernière tentative de mise à jour à distance : où elle s'est arrêtée et pourquoi.
+struct DiagMaj {
+  char etape[28];
+  char raison[140];
+  uint32_t t0, tFin;            // millis() au début et à la fin
+  uint32_t recu, total;         // octets écrits / attendus
+  uint16_t tranches, reprises;  // tranches demandées, tranches à refaire
+  uint16_t partie;              // dernière taille de tranche
+  uint8_t tentee;               // 1 : une tentative a eu lieu depuis le démarrage
+};
+static DiagMaj diagMaj;
+static void majEtape(const char* e) { snprintf(diagMaj.etape, sizeof(diagMaj.etape), "%s", e); }
+// Échec de la mise à jour : écrit la raison (journal, console) et la garde pour « diag relais ».
+static void majEchec(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+static void majEchec(const char* fmt, ...) {
+  va_list a;
+  va_start(a, fmt);
+  vsnprintf(diagMaj.raison, sizeof(diagMaj.raison), fmt, a);
+  va_end(a);
+  diagMaj.tFin = millis() | 1UL;
+  Console.println(diagMaj.raison);
+}
+
+static uint32_t moyenneMs(uint32_t somme, uint32_t n) { return n ? somme / n : 0; }
+
+// Rapport complet : « diag relais ». Aucune connexion HTTPS, donc utilisable même quand le relais ne répond plus (USB,
+// Bluetooth) ; à distance il part avec le prochain échange réussi.
+static void diagnosticRelais() {
+  Console.printf("=== Diagnostic de la liaison avec le relais | version %lu | en marche depuis %lu s ===\n",
+                 (unsigned long)FW_VERSION, (unsigned long)(millis() / 1000UL));
+  // 1. configuration, Wi-Fi, heure, mémoire
+  if (!relaisConfigure)
+    Console.printf("configuration : INCOMPLÈTE (%s)\n", cfgRelais.length() == 0 ? "adresse absente : set relais <url> au câble USB" : "jeton absent : set jeton <jeton> au câble USB");
+  else
+    Console.printf("configuration : adresse et jeton présents (jeton de %u caractères)\n", (unsigned)lireReglageRelais(cfgJeton).length());
+  Console.printf("Wi-Fi : %s | état %d | signal %d dBm | canal %d\n", reseauOK() ? "connecté" : "NON connecté", (int)WiFi.status(),
+                 (int)WiFi.RSSI(), (int)WiFi.channel());
+  if (nbDeconnexionsWifi)
+    Console.printf("Wi-Fi : %u coupure(s) subie(s) depuis le démarrage, la dernière il y a %lu s : raison %d (%s)\n", (unsigned)nbDeconnexionsWifi,
+                   (unsigned long)((millis() - tDerniereDecoWifi) / 1000UL), (int)raisonDeco, raisonLongue((uint8_t)raisonDeco));
+  else Console.println("Wi-Fi : aucune coupure subie depuis le démarrage");
+  Console.printf("heure : %s\n", heureValide() ? "réglée (les certificats peuvent être vérifiés)" : "NON RÉGLÉE (les certificats ne peuvent pas être vérifiés : tout échange chiffré échouera)");
+  Console.printf("mémoire : %u libres, plus grand bloc %u, minimum depuis le démarrage %u | pile de la tâche du relais : %u octets libres au pire\n",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL),
+                 (unsigned)esp_get_minimum_free_heap_size(), hTacheRelais ? (unsigned)uxTaskGetStackHighWaterMark(hTacheRelais) : 0u);
+  // 2. état de la tâche et compteurs
+  static const char* const ETATS_R[] = {"démarrage", "attend le Wi-Fi", "attend l'échange suivant", "attend le verrou HTTPS",
+                                        "attend de la mémoire", "échange en cours", "mise à jour en cours"};
+  Console.printf("tâche du relais : %s depuis %lu s | console %s | échanges toutes les %lu s\n",
+                 etatRelais < 7 ? ETATS_R[etatRelais] : "?", (unsigned long)((millis() - tEtatRelais) / 1000UL),
+                 consoleVite ? "ouverte (rapide)" : consoleLive ? "ouverte" : consoleVeille ? "en veille" : "fermée", (unsigned long)(attenteRelaisMs / 1000UL));
+  char dernier[28];
+  if (tDernierSyncOK) snprintf(dernier, sizeof(dernier), "il y a %lu s", (unsigned long)((millis() - tDernierSyncOK) / 1000UL));
+  else snprintf(dernier, sizeof(dernier), "jamais");
+  Console.printf("échanges : %u réussis, %u échoués, %u rattrapés au 2e essai | dernier réussi %s | dernier code %d (%s)\n",
+                 (unsigned)nbSyncOK, (unsigned)nbSyncEchecs, (unsigned)nbSyncRattrapes, dernier, dernierCodeRelais,
+                 (dernierCodeRelais == 200 || dernierCodeRelais == 0) ? "ok" : explicationCodeRelais(dernierCodeRelais));
+  // 3. connexion gardée
+  Console.printf("connexion gardée : %s | %u échanges sur connexion gardée (moyenne %lu ms), %u sur connexion neuve (moyenne %lu ms), plus long %u ms\n",
+                 RELAIS_CONNEXION_GARDEE ? "activée" : "désactivée", (unsigned)nbEchGardes, (unsigned long)moyenneMs(sommeMsGardes, nbEchGardes),
+                 (unsigned)nbEchNeufs, (unsigned long)moyenneMs(sommeMsNeufs, nbEchNeufs), (unsigned)msEchMax);
+  if (RELAIS_CONNEXION_GARDEE && nbEchGardes == 0 && nbEchNeufs > 3 && nbNonGardee > 0)
+    Console.printf("  -> la connexion n'est JAMAIS réutilisée (fermée %u fois juste après un échange) | en-tête Connection du relais : \"%s\" | taille annoncée %d\n",
+                   (unsigned)nbNonGardee, enteteConnexionRelais, tailleReponseRelais);
+  else if (nbNonGardee)
+    Console.printf("  -> connexion fermée juste après un échange %u fois | dernier en-tête Connection du relais : \"%s\"\n", (unsigned)nbNonGardee, enteteConnexionRelais);
+  // 4. échecs par cause, derniers incidents
+  uint32_t total = 0;
+  for (uint8_t c = 0; c < CAUSE_NB; c++) total += nbParCause[c];
+  if (total == 0) {
+    Console.println("incidents : aucun depuis le démarrage");
+  } else {
+    String parCause;
+    for (uint8_t c = 0; c < CAUSE_NB; c++)
+      if (nbParCause[c]) parCause += String(parCause.length() ? ", " : "") + NOMS_CAUSES[c] + " " + String((unsigned)nbParCause[c]);
+    Console.printf("incidents depuis le démarrage : %u au total (%s)\n", (unsigned)total, parCause.c_str());
+    const uint32_t maintenant = millis() / 1000UL;
+    uint8_t vus = 0;
+    for (uint32_t k = nbIncidentsRelais; k > 0 && vus < 5 && vus < INCIDENTS_MAX; k--, vus++) {
+      const IncidentRelais& i = incidentsRelais[(k - 1) % INCIDENTS_MAX];
+      Console.printf("  il y a %lu s : [%s] code %d (%s) | étape : %s | %u ms (ouverture %u ms, connexion %s) | mémoire %u, bloc %u | %d dBm%s%s\n",
+                     (unsigned long)(maintenant - i.t), NOMS_CAUSES[i.cause], (int)i.code, explicationCodeRelais(i.code), etapeCodeRelais(i.code),
+                     (unsigned)i.ms, (unsigned)i.ouvertureMs, i.neuve ? "neuve" : "gardée", (unsigned)i.memoire, (unsigned)i.bloc, (int)i.rssi,
+                     i.tls[0] ? " | TLS : " : "", i.tls);
+    }
+    const IncidentRelais* der = dernierIncidentRelais();
+    if (der) Console.printf("cause probable du dernier incident : %s\n", CONSEILS_CAUSES[der->cause]);
+  }
+  // 5. dernier redémarrage et plantages
+  Console.printf("dernier redémarrage : cause %d (%s)%s%s\n", (int)esp_reset_reason(), texteCauseRedemarrage(esp_reset_reason()),
+                 textePlantageDernier.length() ? " | " : "", textePlantageDernier.c_str());
+  historiquePlantagesAfficher(3);
+  // 6. dernière mise à jour
+  if (!diagMaj.tentee) {
+    Console.println("mise à jour : aucune tentative depuis le démarrage");
+  } else {
+    Console.printf("mise à jour : dernière tentative à l'étape « %s » | %lu / %lu octets | %u tranches (%u refaites, dernière de %u octets) | %lu s\n",
+                   diagMaj.etape, (unsigned long)diagMaj.recu, (unsigned long)diagMaj.total, (unsigned)diagMaj.tranches,
+                   (unsigned)diagMaj.reprises, (unsigned)diagMaj.partie,
+                   (unsigned long)(((diagMaj.tFin ? diagMaj.tFin : millis()) - diagMaj.t0) / 1000UL));
+    if (diagMaj.raison[0]) Console.printf("  raison : %s\n", diagMaj.raison);
+  }
+  Console.printf("vérifications de certificat par bundle depuis le démarrage : %lu ('diag tls' teste les connexions une par une)\n",
+                 (unsigned long)nbVerifsBundle);
+  Console.println("=== fin du diagnostic : copier toutes ces lignes ===");
+}
+
 // Un échange : envoie un paquet du journal, reçoit l'état de la console et les commandes en attente.
 static bool synchroniserRelais() {
   static char paquet[PAQUET_MAX_OCTETS];
@@ -4398,9 +4617,14 @@ static bool synchroniserRelais() {
   // la fin de chaque échange, fermait donc la connexion gardée à chaque fois : la poignée de main (6 à 7 s) était refaite
   // à chaque échange malgré setReuse(true). Seul http.end() décide maintenant (fermée si reutiliser est faux).
   static HTTPClient http;
+  const unsigned long ouvertureAvant = clientRelais.tOuverture;   // change si une connexion neuve s'ouvre (poignée de main)
   // Console ouverte (vue au dernier échange) : on garde la connexion pour le suivant (voir RELAIS_CONNEXION_GARDEE)
   const bool reutiliser = RELAIS_CONNEXION_GARDEE && (consoleLive || consoleVite);
-  if (!ouvrirRequete(http, "/carte/sync", reutiliser)) { dernierCodeRelais = HTTPC_ERROR_CONNECTION_REFUSED; return false; }
+  if (!ouvrirRequete(http, "/carte/sync", reutiliser)) {
+    dernierCodeRelais = HTTPC_ERROR_CONNECTION_REFUSED;
+    noterEchangeRelais(false, HTTPC_ERROR_CONNECTION_REFUSED, false, millis() - tDebutEchange, 0);
+    return false;
+  }
   http.addHeader("Content-Type", "text/plain; charset=utf-8");
   // X-Cal : version du calibrage de l'écran (le relais ne renvoie les coefficients que s'ils ont changé)
   // X-Proto : ce que cette carte sait faire (le relais en déduit le rythme qu'elle suit, affiché par la console)
@@ -4418,16 +4642,26 @@ static bool synchroniserRelais() {
     snprintf(v, sizeof(v), "%d", (int)WiFi.RSSI());
     http.addHeader("X-Rssi", v);
   }
+  static const char* CLES_REPONSE[] = {"Connection"};
+  http.collectHeaders(CLES_REPONSE, 1);
   int code = http.POST((uint8_t*)paquet, n);
   dernierCodeRelais = code;
+  if (code == 200) {
+    snprintf(enteteConnexionRelais, sizeof(enteteConnexionRelais), "%s", http.header("Connection").c_str());
+    tailleReponseRelais = http.getSize();
+  }
+  const bool neuve = clientRelais.tOuverture != ouvertureAvant;
+  const unsigned long msOuverture = neuve ? clientRelais.tOuverture - tDebutEchange : 0;
   if (code != 200) {
     http.end();
+    noterEchangeRelais(false, code, neuve, millis() - tDebutEchange, msOuverture);
     if (code == 401) LOG("Relais : jeton refusé (set jeton, au câble USB).\n");
     return false;
   }
   String rep = lireReponse(http, 8192);   // état de la console + commandes en attente : quelques centaines d'octets
   http.end();
   dureeEchangeMs = (uint32_t)(millis() - tDebutEchange);
+  noterEchangeRelais(true, code, neuve, dureeEchangeMs, msOuverture);
   journalRetirer(base, n);
   journalPerdues = 0;
   JsonDocument doc;
@@ -4496,19 +4730,30 @@ static void verifierMiseAJour(bool installer) {
   return;
 #else
   HTTPClient http;
+  diagMaj = DiagMaj{};       // dernière tentative, pour « diag relais » : étape atteinte et raison d'un arrêt
+  diagMaj.tentee = 1;
+  diagMaj.t0 = millis() | 1UL;
+  majEtape("manifeste");
   // Connexion gardée ouverte jusqu'au téléchargement (tacheRelais la ferme à la fin) : la poignée de main chiffrée
   // (6 à 7 s) n'est faite qu'une fois, et le relais est prévenu de l'avancement sans attendre.
-  if (!ouvrirRequete(http, "/carte/manifeste", true)) { Console.println("Mise à jour : relais injoignable."); return; }
+  if (!ouvrirRequete(http, "/carte/manifeste", true)) { majEchec("Mise à jour : relais injoignable (adresse du relais illisible)."); return; }
   int code = http.GET();
   if (code != 200) {
-    Console.printf("Mise à jour : pas de manifeste (code %d). Release GitHub publiée avec firmware.json ?\n", code);
+    char tls[44] = "";
+    if (code < 0) clientRelais.lastError(tls, sizeof(tls));
+    majEchec("Mise à jour : pas de manifeste (code %d : %s%s%s). Release GitHub publiée avec firmware.json ?", code,
+             explicationCodeRelais(code), tls[0] ? " | TLS : " : "", tls);
     http.end();
     return;
   }
   String rep = lireReponse(http, 4096);
   http.end();
   JsonDocument doc;
-  if (deserializeJson(doc, rep)) { Console.println("Mise à jour : manifeste illisible."); return; }
+  if (deserializeJson(doc, rep)) {
+    majEchec("Mise à jour : manifeste illisible (%u octets reçus, JSON invalide ou tronqué).", (unsigned)rep.length());
+    return;
+  }
+  majEtape("signature");
   uint32_t version = doc["version"] | 0UL;
   uint32_t taille  = doc["taille"] | 0UL;
   const char* sha = doc["sha256"] | "";   // (textes gardés dans doc jusqu'à la fin de la fonction : pas de copie)
@@ -4516,26 +4761,43 @@ static void verifierMiseAJour(bool installer) {
   const char* tag = doc["tag"] | "";
   char message[100];   // 95 caractères au plus quand sha en fait 64 (seul cas où la signature est vérifiée)
   snprintf(message, sizeof(message), "MAIR-OTA|%lu|%lu|%s", (unsigned long)version, (unsigned long)taille, sha);
-  if (strlen(sha) != 64 || *tag == 0 || !signatureValide(message, sig)) {
-    Console.println("Mise à jour REFUSÉE : signature invalide (ce programme n'est pas signé par la clé du projet).");
+  if (strlen(sha) != 64 || *tag == 0) {
+    majEchec("Mise à jour REFUSÉE : manifeste incomplet (empreinte de %u caractères au lieu de 64, étiquette %s).",
+             (unsigned)strlen(sha), *tag ? "présente" : "absente");
     return;
   }
+  if (!signatureValide(message, sig)) {
+    majEchec("Mise à jour REFUSÉE : signature invalide (ce programme n'est pas signé par la clé du projet).");
+    return;
+  }
+  diagMaj.total = taille;
   Console.printf("Version installée : %lu | dernière publiée : %lu (%s, %lu octets, signature OK)\n",
                  (unsigned long)FW_VERSION, (unsigned long)version, tag, (unsigned long)taille);
-  if (version <= (uint32_t)FW_VERSION) { Console.println("La carte est à jour."); return; }
+  if (version <= (uint32_t)FW_VERSION) {
+    Console.println("La carte est à jour.");
+    majEtape("terminée : déjà à jour"); diagMaj.tFin = millis() | 1UL;
+    return;
+  }
   // Une version qui a déjà échoué sur cette carte (retour automatique à l'ancienne) n'est pas réinstallée à distance :
   // sinon une console volée pourrait la réinstaller en boucle (« maj installer » puis « reboot »), en usant la flash.
   if (version == prefsOta.getULong("refusee", 0)) {
-    Console.printf("Mise à jour REFUSÉE : la version %lu a déjà échoué sur cette carte (redémarrages en boucle). Publiez "
-                   "une version corrigée, ou tapez 'maj oublier' au câble USB pour l'autoriser à nouveau.\n", (unsigned long)version);
+    majEchec("Mise à jour REFUSÉE : la version %lu a déjà échoué sur cette carte (redémarrages en boucle). Publiez "
+             "une version corrigée, ou tapez 'maj oublier' au câble USB pour l'autoriser à nouveau.", (unsigned long)version);
     return;
   }
-  if (!installer) { Console.println("Pour l'installer : maj installer"); return; }
+  if (!installer) {
+    Console.println("Pour l'installer : maj installer");
+    majEtape("terminée : nouvelle version disponible"); diagMaj.tFin = millis() | 1UL;
+    return;
+  }
+  majEtape("emplacement");
 
   const esp_partition_t* cible = esp_ota_get_next_update_partition(NULL);
   const esp_partition_t* actuelle = esp_ota_get_running_partition();
   if (cible == NULL || actuelle == NULL || taille > cible->size) {
-    Console.println("Mise à jour impossible : pas d'emplacement libre assez grand (table de partitions ?).");
+    majEchec("Mise à jour impossible : pas d'emplacement libre assez grand (%s, programme de %lu octets, emplacement de %lu octets : table de partitions ?).",
+             (cible == NULL || actuelle == NULL) ? "emplacement introuvable" : "trop petit", (unsigned long)taille,
+             cible ? (unsigned long)cible->size : 0UL);
     return;
   }
   // Effacement de l'emplacement en UNE fois, avant le téléchargement. Pendant un effacement, la mémoire flash est
@@ -4561,11 +4823,12 @@ static void verifierMiseAJour(bool installer) {
   if (err != ESP_OK) {
     majProgression = 0xFF;
     if (err == ESP_ERR_OTA_ROLLBACK_INVALID_STATE)
-      Console.println("Mise à jour : la version actuelle est encore en essai (validée 1 min après un échange avec le relais). Réessayez ensuite.");
+      majEchec("Mise à jour : préparation impossible, la version actuelle est encore en essai (validée 1 min après un échange avec le relais). Réessayez ensuite.");
     else
-      Console.printf("Mise à jour : préparation impossible (%s).\n", esp_err_to_name(err));
+      majEchec("Mise à jour : préparation impossible (%s : effacement de l'emplacement %s refusé).", esp_err_to_name(err), cible->label);
     return;
   }
+  majEtape("téléchargement");
   Console.printf("Téléchargement de %lu octets vers %s...\n", (unsigned long)taille, cible->label);
   FluxMaj flux(taille, ota);
   // Par tranches de PARTIE_OCTETS sur la connexion gardée ouverte : le relais ne donne la tranche suivante qu'une fois la
@@ -4587,12 +4850,15 @@ static void verifierMiseAJour(bool installer) {
     String chemin = String("/carte/firmware?tag=") + tag + plage;
     const size_t avant = flux.recu;
     const unsigned long tPartie = millis();
+    diagMaj.tranches++;
+    diagMaj.partie = (uint16_t)partie;
     if (ouvrirRequete(http, chemin.c_str(), true)) {
       http.setTimeout(20000);
       codePartie = http.GET();
       if (codePartie == 200) http.writeToStream(&flux);
       http.end();
     } else codePartie = HTTPC_ERROR_CONNECTION_REFUSED;
+    diagMaj.recu = flux.recu;
     if (flux.recu > avant) {
       echecsPartie = 0;
       const unsigned long ms = millis() - tPartie;
@@ -4600,23 +4866,30 @@ static void verifierMiseAJour(bool installer) {
       else if (ms < 250 && partie > PARTIE_MIN) partie /= 2;
       continue;
     }
+    diagMaj.reprises++;
     if (++echecsPartie >= 3) {
       esp_ota_abort(ota); majProgression = 0xFF;
-      Console.printf("Mise à jour : téléchargement interrompu à %lu / %lu octets (code %d).\n",
-                     (unsigned long)flux.recu, (unsigned long)taille, codePartie);
+      char tls[44] = "";
+      if (codePartie < 0) clientRelais.lastError(tls, sizeof(tls));
+      majEchec("Mise à jour : téléchargement interrompu à %lu / %lu octets (tranche de %u octets refusée 3 fois : code %d, %s%s%s).",
+               (unsigned long)flux.recu, (unsigned long)taille, (unsigned)partie, codePartie, explicationCodeRelais(codePartie),
+               tls[0] ? " | TLS : " : "", tls);
       return;
     }
     clientRelais.stop();       // nouvelle connexion pour le nouvel essai
     delay(500);
   }
-  int ecrits = (int)flux.recu;
+  majEtape("vérification de l'image");
+  diagMaj.recu = flux.recu;
   char empreinte[65];
   flux.empreinte(empreinte);
-  if (ecrits != (int)taille || !flux.ok || flux.recu != taille || strcmp(sha, empreinte) != 0) {
+  if (!flux.ok || flux.recu != taille || strcmp(sha, empreinte) != 0) {
     esp_ota_abort(ota);
     majProgression = 0xFF;
-    Console.printf("Mise à jour ANNULÉE : fichier incomplet ou modifié (%d / %lu octets). L'ancienne version reste.\n",
-                   ecrits, (unsigned long)taille);
+    majEchec("Mise à jour ANNULÉE : %s (%lu / %lu octets reçus). L'ancienne version reste.",
+             !flux.ok ? "écriture refusée (taille dépassée ou erreur de la mémoire flash)"
+                      : flux.recu != taille ? "fichier incomplet" : "empreinte différente de celle du manifeste (fichier modifié ou corrompu)",
+             (unsigned long)flux.recu, (unsigned long)taille);
     return;
   }
   // esp_ota_end vérifie aussi l'image écrite (en-tête, somme de contrôle, empreinte ajoutée à la compilation)
@@ -4624,9 +4897,11 @@ static void verifierMiseAJour(bool installer) {
   if (err == ESP_OK) err = esp_ota_set_boot_partition(cible);
   if (err != ESP_OK) {
     majProgression = 0xFF;
-    Console.printf("Mise à jour ANNULÉE : %s. L'ancienne version reste.\n", esp_err_to_name(err));
+    majEchec("Mise à jour ANNULÉE : %s (l'image écrite est refusée par le contrôle de la mémoire flash : en-tête, somme de contrôle ou signature de démarrage). L'ancienne version reste.",
+             esp_err_to_name(err));
     return;
   }
+  majEtape("installée"); diagMaj.tFin = millis() | 1UL;
   // Suivi de l'essai : la nouvelle version devra se valider (verifierDemarrageOta / surveillerOta).
   prefsOta.putString("anc", actuelle->label);
   prefsOta.putString("nouv", cible->label);
@@ -4844,7 +5119,9 @@ void tacheRelais(void* param) {
       }
       syncDemandee = true;
     }
-    bool presquePlein = journalLong > JOURNAL_TAILLE / 2;
+    // (journal à moitié plein : échange sans attendre, SAUF pendant une panne : les messages d'échec remplissent eux-mêmes le
+    // journal, ce qui relançait un essai toutes les 3 s malgré « nouvel essai dans 300 s »)
+    bool presquePlein = journalLong > JOURNAL_TAILLE / 2 && echecs == 0 && !secondEssai;
     attenteRelaisMs = attente;
     if (!syncDemandee && !presquePlein && now - tSync < attente) { changerEtatRelais(RELAIS_ATTENTE); continue; }
     syncDemandee = false;
@@ -4874,10 +5151,12 @@ void tacheRelais(void* param) {
                         clientRelais.connected();
     if (RELAIS_CONNEXION_GARDEE && syncOK && (consoleLive || consoleVite) && !garder && relaisSerie + 1 < RELAIS_SERIE_MAX) {
       // la connexion devait rester ouverte et ne l'est plus : le serveur l'a fermée (ou en-tête « Connection: close »)
+      nbNonGardee++;
       static unsigned long tMsgGarde = 0;
       if (tMsgGarde == 0 || millis() - tMsgGarde > 600000UL) {
         tMsgGarde = millis() | 1UL;
-        Console.println("Relais : connexion non gardée (fermée par le serveur) : un échange reste à ~6 s au lieu de ~1 s.");
+        Console.printf("Relais : connexion non gardée (en-tête Connection : \"%s\", taille annoncée %d) : un échange reste à ~6 s au lieu de ~1 s.\n",
+                       enteteConnexionRelais, tailleReponseRelais);
       }
     }
     if (garder) {
@@ -4913,13 +5192,14 @@ void tacheRelais(void* param) {
       attente = dernierCodeRelais < 0 ? SYNC_ERREUR_MIN_MS << (echecs - 1) : SYNC_REPOS_MS * echecs;
       if (attente > SYNC_ERREUR_MAX_MS) attente = SYNC_ERREUR_MAX_MS;
       // Visible (USB, Bluetooth, puis journal à distance dès que le relais répond) : sans ce message, un relais
-      // injoignable ressemblait à une console qui ignore les commandes.
-      char err[96] = "";
-      if (dernierCodeRelais < 0) clientRelais.lastError(err, sizeof(err));
-      Console.printf("Relais : échange échoué%s (%d : %s%s%s | mémoire avant : %u, plus grand bloc %u), nouvel essai dans %lu s.\n",
-                     apresDeuxEssais ? " deux fois de suite" : "", dernierCodeRelais,
-                     dernierCodeRelais < 0 ? HTTPClient::errorToString(dernierCodeRelais).c_str() : "réponse HTTP",
-                     err[0] ? " | TLS : " : "", err, (unsigned)memAvant, (unsigned)blocAvant, attente / 1000UL);
+      // injoignable ressemblait à une console qui ignore les commandes. Cause, étape, durées, mémoire, Wi-Fi : tout y est
+      // (« diag relais » donne en plus l'historique et les compteurs).
+      const IncidentRelais* inc = dernierIncidentRelais();
+      Console.printf("Relais : échange échoué%s | cause : %s | code %d : %s | étape : %s | %u ms (ouverture %u ms) | TLS : %s | mémoire avant %u (bloc %u) | %d dBm | nouvel essai dans %lu s ('diag relais' : conseil et détail).\n",
+                     apresDeuxEssais ? " deux fois de suite" : "", inc ? NOMS_CAUSES[inc->cause] : "?", dernierCodeRelais,
+                     explicationCodeRelais(dernierCodeRelais), etapeCodeRelais(dernierCodeRelais), inc ? (unsigned)inc->ms : 0u,
+                     inc ? (unsigned)inc->ouvertureMs : 0u, (inc && inc->tls[0]) ? inc->tls : "-", (unsigned)memAvant, (unsigned)blocAvant,
+                     (int)WiFi.RSSI(), attente / 1000UL);
       if (dernierCodeRelais < 0) diagnostiquerReseau();
     }
   }
@@ -7009,7 +7289,7 @@ void afficherAideDistante(uint8_t source) {
   Console.println("  Carte    status | verbose on | verbose off | reboot | plantages | plantages effacer");
   Console.println("  Calibrage (station de référence)   correction | correction on | correction off");
   Console.println("  Mémoire  bt off | bt on   (Bluetooth coupé / rallumé au prochain démarrage, puis reboot)");
-  Console.println("  Réseau   wifi scan | wifi connect | diag tls");
+  Console.println("  Réseau   wifi scan | wifi connect | diag relais | diag tls");
   Console.println("  Mise à jour   maj | maj installer");
   Console.printf("Câble USB seulement : ajout / suppression de Wi-Fi, clé, relais, jeton, Bluetooth, effacements%s.\n",
                  bt ? "" : " ; lum et nuit : câble USB ou Bluetooth");
@@ -7037,6 +7317,7 @@ void afficherAide(uint8_t source) {
     "  set cle <clé>         clé du groupe AirCarto (32 caractères)",
     "  set relais <url>      adresse du relais Cloudflare (https://...workers.dev)",
     "  set jeton <jeton>     jeton secret de la carte auprès du relais (16 caractères au moins)",
+    "  diag relais           (ou diag) rapport complet de la liaison avec le relais : cause des échecs, connexion gardée, mémoire, plantages, dernière mise à jour",
     "  diag tls              teste les connexions HTTPS (AirCarto, relais) et affiche la raison d'un échec",
     " Mise à jour",
     "  maj | maj installer   cherche | installe la dernière version publiée ; maj oublier : réautorise une version refusée",
@@ -7600,6 +7881,8 @@ void executerCommande(const String &cmd) {
     historiquePlantagesAfficher(HIST_PLANTAGES_MAX);
   } else if (bas == "plantages effacer") {   // câble USB / Bluetooth seulement (pas dans la liste blanche à distance)
     historiquePlantagesEffacer();
+  } else if (bas == "diag" || bas == "diag relais") {   // aussi à distance : lecture seule, sans HTTPS, aucun secret
+    diagnosticRelais();
   } else if (bas == "diag tls") {   // aussi à distance (lecture seule, aucun secret) : une fois par 5 min
     diagnosticTls();
   } else if (bas == "maj oublier") {   // câble USB seulement (pas dans la liste blanche)
@@ -7770,7 +8053,7 @@ void diagnosticTls() {
 bool commandeAutoriseeADistance(const String &bas) {
   static const char* const AUTORISEES[] = {
     "aide", "help", "status", "verbose on", "verbose off", "reboot",
-    "wifi scan", "wifi connect", "maj", "maj installer", "maj retour", "diag tls", "plantages",
+    "wifi scan", "wifi connect", "maj", "maj installer", "maj retour", "diag", "diag relais", "diag tls", "plantages",
     "correction", "correction on", "correction off",  // calibrage de l'ÉCRAN : sans effet sur les mesures envoyées
     "bt off", "bt on"   // Bluetooth coupé / rallumé au prochain démarrage (mémoire) ; il revient seul si le relais se tait
   };
