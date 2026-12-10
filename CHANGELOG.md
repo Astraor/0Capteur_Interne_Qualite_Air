@@ -86,7 +86,8 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
   en mémoire tampon en une seconde : la barre sautait à 100 %. La carte demande maintenant le programme par tranches de
   16 Ko sur la connexion gardée (`/carte/firmware?de=…&n=…`) ; chaque tranche n'est donnée qu'une fois la précédente reçue
   et écrite, donc la barre suit ce que la carte a réellement reçu. Le relais lit le fichier chez GitHub une seule fois. Une
-  tranche qui échoue est redemandée exactement où l'écriture s'est arrêtée (reprise sur coupure). Un ancien relais sans
+  tranche qui échoue est redemandée exactement où l'écriture s'est arrêtée (reprise sur coupure). La taille des tranches
+  s'adapte au débit (16 à 64 Ko) : chaque tranche coûte un aller-retour, qui dominait sur une liaison lente. Un ancien relais sans
   tranches reste compatible (un seul flux).
 - **Bandeau « Prochain en retard »** : ambre foncé en thème clair (le jaune de l'indice était illisible sur fond blanc).
 - **Page Réseau et bandeau : fin du faux « retard »** : le relais annonce le temps réel entre deux échanges (délai annoncé

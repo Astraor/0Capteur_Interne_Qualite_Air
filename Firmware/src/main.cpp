@@ -4573,22 +4573,33 @@ static void verifierMiseAJour(bool installer) {
   // Cloudflare met tout le fichier en mémoire tampon en une seconde et la barre sautait à 100 %). Coût : un aller-retour
   // (quelques centaines de ms) par tranche. Une tranche qui échoue est redemandée là où l'écriture s'est arrêtée
   // (l'empreinte est calculée au fil de l'eau, la reprise est exacte) ; 3 échecs de suite sans un octet : abandon.
-  static const size_t PARTIE_OCTETS = 16384;
+  // La taille de la tranche s'adapte au débit : chaque tranche coûte un aller-retour (poignée de main HTTP, relais, retour) ;
+  // si ce coût domine (tranche > 600 ms), on passe à la taille double (jusqu'à 64 Ko) ; sur un réseau rapide (< 250 ms) on
+  // revient vers 16 Ko, où la barre est la plus fine.
+  static const size_t PARTIE_MIN = 16384, PARTIE_MAX = 65536;
+  size_t partie = PARTIE_MIN;
   uint8_t echecsPartie = 0;
   int codePartie = 0;
   majTOctet = millis();        // l'effacement de l'emplacement a pris plusieurs secondes : le délai repart d'ici
   while (flux.ok && flux.recu < taille) {
     char plage[48];
-    snprintf(plage, sizeof(plage), "&de=%lu&n=%u", (unsigned long)flux.recu, (unsigned)PARTIE_OCTETS);
+    snprintf(plage, sizeof(plage), "&de=%lu&n=%u", (unsigned long)flux.recu, (unsigned)partie);
     String chemin = String("/carte/firmware?tag=") + tag + plage;
     const size_t avant = flux.recu;
+    const unsigned long tPartie = millis();
     if (ouvrirRequete(http, chemin.c_str(), true)) {
       http.setTimeout(20000);
       codePartie = http.GET();
       if (codePartie == 200) http.writeToStream(&flux);
       http.end();
     } else codePartie = HTTPC_ERROR_CONNECTION_REFUSED;
-    if (flux.recu > avant) { echecsPartie = 0; continue; }
+    if (flux.recu > avant) {
+      echecsPartie = 0;
+      const unsigned long ms = millis() - tPartie;
+      if (ms > 600 && partie < PARTIE_MAX) partie *= 2;
+      else if (ms < 250 && partie > PARTIE_MIN) partie /= 2;
+      continue;
+    }
     if (++echecsPartie >= 3) {
       esp_ota_abort(ota); majProgression = 0xFF;
       Console.printf("Mise à jour : téléchargement interrompu à %lu / %lu octets (code %d).\n",
