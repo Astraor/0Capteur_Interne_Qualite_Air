@@ -53,6 +53,8 @@ L'export CSV contient désormais, quand ils existent :
 - `station_<grandeur>_<unité>` : valeurs de la station de référence AtmoSud sur la période de colocalisation (intervalle qui contient
   la ligne, ou moyenne des intervalles de la case si le pas est plus large). Si AtmoSud ne répond pas, le fichier est fait sans ces colonnes.
 
+Une requête de l'export refusée par le serveur avec une erreur 5xx est refaite sur deux moitiés de la plage (8 échecs au plus) avant d'abandonner.
+
 La fiche de métrologie décrit ces colonnes. Fichiers : `js/station-calibrage.js` (classes conservées), `js/export-controles.js`, `lang/*.js`.
 
 ## 9 décembre 2026 (8e étape) : console en temps réel, outils et application installable

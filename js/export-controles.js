@@ -49,8 +49,27 @@ function horodatageFichier(t) {
 
 // minuit, jourDecale : js/logique/commun.mjs
 
+// Une requête du serveur qui répond par une erreur 5xx (surcharge, réponse trop lourde) est refaite sur deux moitiés de
+// la plage (jusqu'à 3 h), puis réessayée. Au plus 8 échecs par export : au-delà, l'erreur est remontée telle quelle.
+async function appelerPlageSure(a, b, freq, budget) {
+  try {
+    return await appelerApiPlage(a, b, freq);
+  } catch (e) {
+    if (!e || !e.serveur || !/\b5\d\d\b/.test(e.message || "") || budget.echecs >= 8) throw e;
+    budget.echecs++;
+    if (b - a > 3 * 3600000) {
+      const m = Math.floor((a + b) / 2);
+      const debutPlage = await appelerPlageSure(a, m, freq, budget);
+      return debutPlage.concat(await appelerPlageSure(m, b, freq, budget));
+    }
+    await new Promise(r => setTimeout(r, 1500 * budget.echecs));
+    return appelerPlageSure(a, b, freq, budget);
+  }
+}
+
 // Points bruts du serveur sur [debut, fin], tranche par tranche. progres(i, n) avant chaque requête.
 async function chargerPlage(debut, fin, freq, progres) {
+  const budget = { echecs: 0 };
   const tranche = freq ? TRANCHE_MOY_MS : TRANCHE_BRUTE_MS;
   const morceaux = [];
   for (let a = debut; a < fin; a += tranche) morceaux.push([a, Math.min(fin, a + tranche)]);
@@ -58,7 +77,7 @@ async function chargerPlage(debut, fin, freq, progres) {
   const points = [];
   for (let i = 0; i < morceaux.length; i++) {
     if (progres) progres(i, morceaux.length);
-    const recus = await appelerApiPlage(morceaux[i][0], morceaux[i][1], freq);
+    const recus = await appelerPlageSure(morceaux[i][0], morceaux[i][1], freq, budget);
     for (const p of recus) {
       const cle = p.time + "|" + (p.device_id || "");
       if (vus.has(cle)) continue;
