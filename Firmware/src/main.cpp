@@ -4291,8 +4291,37 @@ static uint32_t sommeCapture(const CaptureRtc &c) {
   for (size_t i = offsetof(CaptureRtc, bas); i < sizeof(CaptureRtc); i++) h = (h ^ b[i]) * 16777619UL;
   return h;
 }
+// Alerte de creux : préparée ici (copies seulement), AFFICHÉE plus tard par tacheSurveillanceMemoire quand la mémoire
+// est remontée (écrire dans le journal alloue : jamais pendant le creux). Une alerte au plus toutes les 30 s.
+struct AlerteCreux {
+  volatile bool enAttente;
+  uint32_t bas, bloc, secondes;
+  char tache[6];
+  GrosseDemande grosses[4];      // les 4 dernières demandes de 2 Ko ou plus
+  DemandeTls tls[3];             // les 3 dernières demandes de mbedTLS
+  uint32_t ignorees;             // creux survenus pendant l'attente ou le délai (non affichés)
+};
+static AlerteCreux alerteCreux;
+static void preparerAlerte(uint32_t libre) {
+  if (alerteCreux.enAttente) { alerteCreux.ignorees++; if (libre >= alerteCreux.bas) return; }
+  alerteCreux.bas = libre;
+  alerteCreux.bloc = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+  alerteCreux.secondes = millis() / 1000UL;
+  const char* t = pcTaskGetTaskName(NULL);
+  strncpy(alerteCreux.tache, t ? t : "?", sizeof(alerteCreux.tache) - 1);
+  alerteCreux.tache[sizeof(alerteCreux.tache) - 1] = 0;
+  portENTER_CRITICAL(&verrouGrosses);
+  for (uint8_t i = 0; i < 4; i++) alerteCreux.grosses[i] = anneauGrosses[(posGrosses + NB_GROSSES - 4 + i) % NB_GROSSES];
+  portEXIT_CRITICAL(&verrouGrosses);
+  portENTER_CRITICAL(&verrouAnneauTls);
+  for (uint8_t i = 0; i < 3; i++) alerteCreux.tls[i] = anneauTls[(posAnneauTls + NB_DEMANDES_TLS - 3 + i) % NB_DEMANDES_TLS];
+  portEXIT_CRITICAL(&verrouAnneauTls);
+  alerteCreux.enAttente = true;
+}
 static void sauverCaptureRtc(uint32_t libre) {   // (appelée sous un nouveau plus bas, hors section critique)
   if (libre >= SEUIL_CAPTURE_RTC) return;
+  if (xPortInIsrContext() || xTaskGetSchedulerState() != taskSCHEDULER_RUNNING) return;
+  preparerAlerte(libre);
   if (captureRtc.magie == 0xC4F7A11Eu && captureRtc.bas <= libre && captureRtc.secondes != 0xFFFFFFFFu) return;   // déjà plus profonde
   static CaptureRtc t;                      // (hors pile : 1 Ko)
   t.magie = 0xC4F7A11Eu; t.bas = libre; t.bloc = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
@@ -4351,6 +4380,26 @@ static void tacheSurveillanceMemoire(void*) {
   for (;;) {
     vTaskDelay(pdMS_TO_TICKS(20));
     const uint32_t l = heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+    // Alerte de creux en attente : affichée dès que la mémoire est remontée (> 25 Ko), au plus une fois par 30 s
+    static unsigned long tDerniereAlerte = 0;
+    if (alerteCreux.enAttente && l > 25000 && (tDerniereAlerte == 0 || millis() - tDerniereAlerte > 30000UL)) {
+      tDerniereAlerte = millis() | 1UL;
+      AlerteCreux a;
+      memcpy((void*)&a, (const void*)&alerteCreux, sizeof(a));   // copie : un autre creux peut survenir pendant l'affichage
+      alerteCreux.enAttente = false;
+      alerteCreux.ignorees = 0;
+      Console.printf("ALERTE MÉMOIRE : %s %u octets libres (plus grand bloc %u) à %lu s de fonctionnement, tâche %s%s",
+                     a.bas == 0 ? "demande refusée," : "creux à", (unsigned)a.bas, (unsigned)a.bloc, (unsigned long)a.secondes, a.tache,
+                     a.ignorees ? " (autres creux depuis)" : "");
+      Console.printf(" | grosses demandes :");
+      for (uint8_t i = 0; i < 4; i++)
+        if (a.grosses[i].taille) Console.printf(" [%s %u x%u -> %u]", a.grosses[i].tache, (unsigned)a.grosses[i].taille,
+                                                (unsigned)a.grosses[i].fois, (unsigned)a.grosses[i].libreApres);
+      Console.printf(" | mbedTLS :");
+      for (uint8_t i = 0; i < 3; i++)
+        if (a.tls[i].taille) Console.printf(" [%s %u -> %u]", a.tls[i].tache, (unsigned)a.tls[i].taille, (unsigned)a.tls[i].libreApres);
+      Console.println(" | détail : 'status'");
+    }
     if (l >= surveilleBas) continue;
     surveilleBas = l;
     copierGrosses();
@@ -8737,7 +8786,7 @@ void setup() {
   else
     LOG("HTTPS : %u tampon(s) de %u octets réservés.\n", (unsigned)nbTamponsTls, (unsigned)TAMPON_TLS_OCTETS);
   heap_caps_register_failed_alloc_callback(echecAllocation);
-  xTaskCreatePinnedToCore(tacheSurveillanceMemoire, "memo", 3072, NULL, 1, NULL, 0);
+  xTaskCreatePinnedToCore(tacheSurveillanceMemoire, "memo", 4096, NULL, 1, NULL, 0);
   lireCaptureRtc();   // creux sérieux du démarrage précédent (s'il y en a un) : affiché par status
   noterEtapeMem("après réserve");
   lireRebootDistant();                        // ce démarrage vient-il d'un « reboot » demandé à distance ?
