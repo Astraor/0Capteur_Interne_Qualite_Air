@@ -2009,7 +2009,7 @@ void finTentatives(unsigned long now) {
     Console.println("eduroam : test sans certificat impossible (réseau introuvable ou sans réponse). Réessayez à proximité d'une borne.");
   }
   if (rescannerApresEchec) { lancerScan(); return; }  // coupure : le même réseau ne répond plus, on cherche ailleurs
-  WiFi.disconnect(false, false);
+  coupureSure();
   if (wifiInteractif || verbose)
     Console.printf("Wi-Fi : aucun réseau connu joignable. Nouvel essai dans %lu s ('wifi scan' pour voir les réseaux).\n",
                   pauseWifiMs() / 1000UL);
@@ -2026,7 +2026,7 @@ void relancerWifi(bool interactif) {
   nbPausesWifi = 0;           // (pause de nouveau à 30 s)
   tVisibleDepuis = 0;         // le compte à rebours d'1 h repart (nouveau réseau, nouveau mot de passe : on lui laisse sa chance)
   if (nbReseaux == 0) {
-    WiFi.disconnect(false, false);
+    coupureSure();
     etatWifi = WIFI_INACTIF;
     reseauCourant = -1;
     aRedessiner = true;
