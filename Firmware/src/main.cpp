@@ -824,6 +824,7 @@ static uint8_t posAnneauTls = 0;
 static uint32_t blocAuCreux = 0;                 // plus grand bloc libre au plus bas
 static portMUX_TYPE verrouAnneauTls = portMUX_INITIALIZER_UNLOCKED;
 static void copierGrosses();   // (plus bas)
+static void sauverCaptureRtc(uint32_t libre);
 static inline void noterCreuxTls(size_t taille, bool reserve) {
   bool nouveauBasTls = false;
   uint32_t l = heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
@@ -840,7 +841,7 @@ static inline void noterCreuxTls(size_t taille, bool reserve) {
     nouveauBasTls = true;
   }
   portEXIT_CRITICAL(&verrouAnneauTls);
-  if (nouveauBasTls) copierGrosses();   // copie des grosses demandes juste avant ce plus bas
+  if (nouveauBasTls) { copierGrosses(); sauverCaptureRtc(l); }   // copie des grosses demandes juste avant ce plus bas
 }
 
 static void* tlsCalloc(size_t n, size_t taille) {
@@ -4228,7 +4229,7 @@ bool mesureDue(unsigned long now, unsigned long tDebut) {
 // font exactement le même travail, puis notent les demandes de 2 Ko ou plus (taille, mémoire libre ensuite, tâche, heure)
 // dans un anneau de 16 entrées. Au plus bas ou à une demande refusée, une copie est gardée : c'est ce qui dit QUI a pris
 // la mémoire. Sans effet si ces liens manquent.
-struct GrosseDemande { uint32_t taille, libreApres, ms; char tache[6]; };
+struct GrosseDemande { uint32_t taille, libreApres, ms; char tache[6]; uint8_t fois; };
 static const uint8_t NB_GROSSES = 16;
 static GrosseDemande anneauGrosses[NB_GROSSES], grossesAuCreux[NB_GROSSES];
 static uint8_t posGrosses = 0;
@@ -4240,10 +4241,16 @@ static void noterGrosse(size_t n) {
   const uint32_t l = heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
   const char* t = pcTaskGetTaskName(NULL);
   portENTER_CRITICAL(&verrouGrosses);
-  GrosseDemande &d = anneauGrosses[posGrosses];
-  d.taille = (uint32_t)n; d.libreApres = l; d.ms = millis();
-  strncpy(d.tache, t ? t : "?", sizeof(d.tache) - 1); d.tache[sizeof(d.tache) - 1] = 0;
-  posGrosses = (posGrosses + 1) % NB_GROSSES;
+  GrosseDemande &der = anneauGrosses[(posGrosses + NB_GROSSES - 1) % NB_GROSSES];
+  if (der.taille == (uint32_t)n && t && strncmp(der.tache, t, sizeof(der.tache) - 1) == 0) {
+    // même demande que la précédente (ex. tampon Wi-Fi chaque seconde) : on compte au lieu d'user l'anneau
+    der.libreApres = l; der.ms = millis(); if (der.fois < 250) der.fois++;
+  } else {
+    GrosseDemande &d = anneauGrosses[posGrosses];
+    d.taille = (uint32_t)n; d.libreApres = l; d.ms = millis(); d.fois = 1;
+    strncpy(d.tache, t ? t : "?", sizeof(d.tache) - 1); d.tache[sizeof(d.tache) - 1] = 0;
+    posGrosses = (posGrosses + 1) % NB_GROSSES;
+  }
   portEXIT_CRITICAL(&verrouGrosses);
 }
 static void copierGrosses() {   // (appelée au plus bas ou à un refus : anciennes -> récentes)
@@ -4253,6 +4260,59 @@ static void copierGrosses() {   // (appelée au plus bas ou à un refus : ancien
   grossesCopiees = true;
   grossesCopieesS = millis() / 1000UL;
   portEXIT_CRITICAL(&verrouGrosses);
+}
+// Capture gardée dans la mémoire RTC quand la mémoire libre passe sous SEUIL_CAPTURE_RTC : elle survit à un plantage ou
+// à un redémarrage (pas à une coupure de courant) et s'affiche dans « status » au démarrage suivant. Simple copie en
+// mémoire (jamais d'écriture en flash ici : on est dans une allocation).
+static const uint32_t SEUIL_CAPTURE_RTC = 5000;
+// Affichage : 3 demandes par ligne (la console coupe les lignes trop longues)
+static void afficherGrosses(const GrosseDemande* g) {
+  uint8_t n = 0;
+  for (uint8_t i = 0; i < NB_GROSSES; i++) {
+    if (!g[i].taille) continue;
+    if (n % 3 == 0) Console.print(n ? "\n  " : "  ");
+    Console.printf("[%s %u o x%u -> %u libres @%lu.%02lus] ", g[i].tache, (unsigned)g[i].taille, (unsigned)g[i].fois,
+                   (unsigned)g[i].libreApres, (unsigned long)(g[i].ms / 1000UL), (unsigned long)((g[i].ms % 1000UL) / 10UL));
+    n++;
+  }
+  if (n) Console.println();
+}
+struct CaptureRtc {
+  uint32_t magie, somme, bas, bloc, secondes;
+  GrosseDemande grosses[NB_GROSSES];
+  DemandeTls tls[NB_DEMANDES_TLS];
+};
+static RTC_NOINIT_ATTR CaptureRtc captureRtc;
+static CaptureRtc capturePrecedente;       // lue au démarrage (RAM)
+static bool aCapturePrecedente = false;
+static uint32_t sommeCapture(const CaptureRtc &c) {
+  const uint8_t* b = (const uint8_t*)&c;
+  uint32_t h = 2166136261UL;
+  for (size_t i = offsetof(CaptureRtc, bas); i < sizeof(CaptureRtc); i++) h = (h ^ b[i]) * 16777619UL;
+  return h;
+}
+static void sauverCaptureRtc(uint32_t libre) {   // (appelée sous un nouveau plus bas, hors section critique)
+  if (libre >= SEUIL_CAPTURE_RTC) return;
+  if (captureRtc.magie == 0xC4F7A11Eu && captureRtc.bas <= libre && captureRtc.secondes != 0xFFFFFFFFu) return;   // déjà plus profonde
+  static CaptureRtc t;                      // (hors pile : 1 Ko)
+  t.magie = 0xC4F7A11Eu; t.bas = libre; t.bloc = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+  t.secondes = millis() / 1000UL;
+  portENTER_CRITICAL(&verrouGrosses);
+  for (uint8_t i = 0; i < NB_GROSSES; i++) t.grosses[i] = anneauGrosses[(posGrosses + i) % NB_GROSSES];
+  portEXIT_CRITICAL(&verrouGrosses);
+  portENTER_CRITICAL(&verrouAnneauTls);
+  for (uint8_t i = 0; i < NB_DEMANDES_TLS; i++) t.tls[i] = anneauTls[(posAnneauTls + i) % NB_DEMANDES_TLS];
+  portEXIT_CRITICAL(&verrouAnneauTls);
+  t.somme = sommeCapture(t);
+  captureRtc = t;
+}
+// Au démarrage : reprend la capture du démarrage d'avant (si valide) et efface la zone.
+static void lireCaptureRtc() {
+  if (captureRtc.magie == 0xC4F7A11Eu && captureRtc.somme == sommeCapture(captureRtc)) {
+    capturePrecedente = captureRtc;
+    aCapturePrecedente = true;
+  }
+  captureRtc.magie = 0;
 }
 extern "C" {
 void* __real_malloc(size_t);
@@ -4280,6 +4340,7 @@ static char echecAllocFonction[28] = "", echecAllocTache[8] = "";
 static void echecAllocation(size_t taille, uint32_t, const char* fonction) {   // (appelée par le tas : rien d'autre que des copies)
   nbEchecsAlloc++;
   echecAllocTaille = (uint32_t)taille;
+  sauverCaptureRtc(0);   // un refus compte comme un creux : capture gardée (si aucune plus profonde)
   echecAllocS = millis() / 1000UL;
   strncpy(echecAllocFonction, fonction ? fonction : "?", sizeof(echecAllocFonction) - 1);
   const char* t = pcTaskGetTaskName(NULL);
@@ -4293,6 +4354,7 @@ static void tacheSurveillanceMemoire(void*) {
     if (l >= surveilleBas) continue;
     surveilleBas = l;
     copierGrosses();
+    sauverCaptureRtc(l);
     surveilleBloc = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
     surveilleS = millis() / 1000UL;
     surveilleFile = nbLignesAttente;
@@ -7719,11 +7781,18 @@ void afficherStatus() {
                                       echecAllocFonction, echecAllocTache, (unsigned long)echecAllocS);
     Console.println();
     if (grossesCopiees) {
-      Console.printf("demandes de 2 Ko ou plus avant le plus bas / le refus (copie à %lu s) :", (unsigned long)grossesCopieesS);
-      for (uint8_t i = 0; i < NB_GROSSES; i++)
-        if (grossesAuCreux[i].taille) Console.printf(" [%s %u o -> %u libres, %lu.%03lu s]", grossesAuCreux[i].tache,
-                                                     (unsigned)grossesAuCreux[i].taille, (unsigned)grossesAuCreux[i].libreApres,
-                                                     (unsigned long)(grossesAuCreux[i].ms / 1000UL), (unsigned long)(grossesAuCreux[i].ms % 1000UL));
+      Console.printf("demandes de 2 Ko ou plus avant le plus bas / le refus (copie à %lu s ; répétées = xN) :\n", (unsigned long)grossesCopieesS);
+      afficherGrosses(grossesAuCreux);
+    }
+    if (aCapturePrecedente) {
+      Console.printf("CAPTURE DU DÉMARRAGE PRÉCÉDENT : %s %u octets libres (plus grand bloc %u) à %lu s de fonctionnement\n",
+                     capturePrecedente.bas == 0 ? "demande de mémoire refusée, plus bas relevé :" : "creux de", (unsigned)capturePrecedente.bas,
+                     (unsigned)capturePrecedente.bloc, (unsigned long)capturePrecedente.secondes);
+      afficherGrosses(capturePrecedente.grosses);
+      Console.printf("  mbedTLS :");
+      for (uint8_t i = 0; i < NB_DEMANDES_TLS; i++)
+        if (capturePrecedente.tls[i].taille) Console.printf(" [%s%c %u -> %u]", capturePrecedente.tls[i].tache, capturePrecedente.tls[i].reserve,
+                                                            (unsigned)capturePrecedente.tls[i].taille, (unsigned)capturePrecedente.tls[i].libreApres);
       Console.println();
     }
     if (tlsMinLibre != UINT32_MAX) {
@@ -8661,6 +8730,7 @@ void setup() {
     LOG("HTTPS : %u tampon(s) de %u octets réservés.\n", (unsigned)nbTamponsTls, (unsigned)TAMPON_TLS_OCTETS);
   heap_caps_register_failed_alloc_callback(echecAllocation);
   xTaskCreatePinnedToCore(tacheSurveillanceMemoire, "memo", 3072, NULL, 1, NULL, 0);
+  lireCaptureRtc();   // creux sérieux du démarrage précédent (s'il y en a un) : affiché par status
   noterEtapeMem("après réserve");
   lireRebootDistant();                        // ce démarrage vient-il d'un « reboot » demandé à distance ?
 #if CONSOLE_DISTANTE
