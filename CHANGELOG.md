@@ -45,6 +45,13 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
   utilisé par la page doit être ajouté à cette ligne.
 - `.github/scripts/calibrer.mjs` et `surveiller-capteur.mjs` lisent `const URL_API = "…"` dans `js/config.js`.
 
+## 11 décembre 2026 : modèle expérimental à 0 quand l'air est très propre
+
+Cause : le modèle enrichi est une droite y = a·x + b + … ajustée sur la colocalisation. Quand les particules chutent sous le niveau
+où l'ordonnée à l'origine b (négative) l'emporte, la droite passe sous zéro : la valeur était ramenée à 0, ou le point supprimé si elle
+descendait sous −1 µg/m³. Correction : la valeur du modèle ne descend plus sous 20 % de la mesure brute (`PLANCHER_ENRICHI`, site et
+script de calibrage). Fichiers : `js/station-calibrage.js`, `.github/scripts/calibrage-calcul.mjs`.
+
 ## 10 décembre 2026 : export CSV complété pour recalculer l'étalonnage dans un tableur
 
 L'export CSV contient désormais, quand ils existent :

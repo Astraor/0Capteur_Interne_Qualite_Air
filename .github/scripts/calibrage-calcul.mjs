@@ -191,8 +191,10 @@ export function predireEnrichiBrut(coef, x, h, f, T) {
   const hh = dans(h, coef.h0, pl.h), ff = dans(f, coef.f0, pl.f), TT = dans(T, coef.T0, pl.T);
   return coef.a * x + coef.b + coef.c * (hh - coef.h0) + coef.d * x * (ff - coef.f0) + coef.e * (TT - coef.T0);
 }
+// Plancher relatif (air très propre : la droite ajustée passe sous zéro à faible concentration) : identique au site (PLANCHER_ENRICHI).
+export const PLANCHER_ENRICHI = 0.2;
 export function predireEnrichi(coef, x, h, f, T) {
-  return Math.max(0, predireEnrichiBrut(coef, x, h, f, T));
+  return Math.max(PLANCHER_ENRICHI * x, predireEnrichiBrut(coef, x, h, f, T));
 }
 function ajusterEnrichi(d) {
   const h0 = moyenne(d.h), f0 = moyenne(d.f), T0 = moyenne(d.T);

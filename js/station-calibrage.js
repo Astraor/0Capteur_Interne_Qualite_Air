@@ -129,16 +129,18 @@ function completerClasses(lus) {
 // Même formule que le script de calibrage (predireEnrichiBrut) : une variable absente prend sa valeur de référence, et
 // chaque variable est ramenée dans la plage vue à l'apprentissage (c.plage, absente des anciens fichiers). Sans cela, un modèle
 // appris sur quelques heures sortait des valeurs négatives dès que l'humidité ou la température changeait : ramenées à 0.
-// corrigerEnrichiBrut : valeur AVANT le plancher à 0.
+// corrigerEnrichiBrut : valeur AVANT le plancher.
 function corrigerEnrichiBrut(c, x, h, f, T) {
   const dans = (v, ref, p) => { const w = Number.isFinite(v) ? v : ref; return (p && p.length === 2) ? Math.min(p[1], Math.max(p[0], w)) : w; };
   const pl = c.plage || {};
   const hh = dans(h, c.h0, pl.h), ff = dans(f, c.f0, pl.f), TT = dans(T, c.T0, pl.T);
   return c.a * x + c.b + c.c * (hh - c.h0) + c.d * x * (ff - c.f0) + c.e * (TT - c.T0);
 }
-const corrigerEnrichi = (c, x, h, f, T) => Math.max(0, corrigerEnrichiBrut(c, x, h, f, T));
-// Un modèle expérimental qui sort plus bas que cela sous zéro (µg/m³) n'est plus fiable pour ce point : on ne trace rien.
-const EXP_NEGATIF_TOLERE = 1;
+// Plancher relatif : à faible concentration (air très propre), la droite ajustée sur des valeurs plus élevées passe sous zéro
+// (ordonnée à l'origine b < 0) : le modèle donnait 0, ou aucun point. La valeur corrigée ne descend donc plus sous cette
+// part de la mesure brute (à garder identique dans calibrage-calcul.mjs, PLANCHER_ENRICHI).
+const PLANCHER_ENRICHI = 0.2;
+const corrigerEnrichi = (c, x, h, f, T) => Math.max(PLANCHER_ENRICHI * x, corrigerEnrichiBrut(c, x, h, f, T));
 const coefsEnrichiOk = c => !!c && ["a", "b", "c", "d", "e", "h0", "f0", "T0"].every(k => estNombre(c[k]));   // (plage et fiable sont facultatifs)
 function experimentalDe(champ, p) {
   if (!calibrage || !calibrage.mesures) return null;
@@ -182,7 +184,7 @@ function predireExperimental(lus) {
       const coef = coefExperimental(x, l.t);
       if (!coef) return;   // trou dans la courbe plutôt qu'un faux 0
       const y = corrigerEnrichiBrut(coef, l.b[k], l.h, l.f, l.T);
-      if (y >= -EXP_NEGATIF_TOLERE) l.e[k] = Math.max(0, y);   // nettement négatif : le modèle sort de ce qu'il a appris
+      if (Number.isFinite(y)) l.e[k] = Math.max(PLANCHER_ENRICHI * l.b[k], y);   // faible concentration : repli proche de la mesure brute, jamais 0
     });
   }
 }
