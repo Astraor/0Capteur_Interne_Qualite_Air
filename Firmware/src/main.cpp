@@ -815,9 +815,28 @@ volatile uint32_t nbGrandsHorsReserve = 0;          // grands tampons servis par
 // Creux de mémoire libre vu à chaque demande de mbedTLS (poignée de main : certificats, calculs) : dit si le creux de
 // ESP.getMinFreeHeap() vient bien d'une connexion HTTPS. UINT32_MAX = aucune demande encore. Lecture seule ailleurs.
 static volatile uint32_t tlsMinLibre = UINT32_MAX;
-static inline void noterCreuxTls() {
+// Les dernières demandes de mbedTLS (taille, mémoire libre juste après, tâche, 'R' = servie par la réserve) : au moment d'un
+// nouveau plus bas, on en garde une copie = ce qui a mangé la mémoire juste avant. Affiché par « status ».
+struct DemandeTls { uint32_t taille, libreApres; char tache[6]; char reserve; };
+static const uint8_t NB_DEMANDES_TLS = 14;
+static DemandeTls anneauTls[NB_DEMANDES_TLS], demandesCreux[NB_DEMANDES_TLS];
+static uint8_t posAnneauTls = 0;
+static uint32_t blocAuCreux = 0;                 // plus grand bloc libre au plus bas
+static portMUX_TYPE verrouAnneauTls = portMUX_INITIALIZER_UNLOCKED;
+static inline void noterCreuxTls(size_t taille, bool reserve) {
   uint32_t l = heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
-  if (l < tlsMinLibre) tlsMinLibre = l;
+  const char* t = pcTaskGetTaskName(NULL);
+  portENTER_CRITICAL(&verrouAnneauTls);
+  DemandeTls &d = anneauTls[posAnneauTls];
+  d.taille = (uint32_t)taille; d.libreApres = l; d.reserve = reserve ? 'R' : '-';
+  strncpy(d.tache, t ? t : "?", sizeof(d.tache) - 1); d.tache[sizeof(d.tache) - 1] = 0;
+  posAnneauTls = (posAnneauTls + 1) % NB_DEMANDES_TLS;
+  if (l < tlsMinLibre) {
+    tlsMinLibre = l;
+    for (uint8_t i = 0; i < NB_DEMANDES_TLS; i++) demandesCreux[i] = anneauTls[(posAnneauTls + i) % NB_DEMANDES_TLS];  // anciennes -> récentes
+    blocAuCreux = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+  }
+  portEXIT_CRITICAL(&verrouAnneauTls);
 }
 
 static void* tlsCalloc(size_t n, size_t taille) {
@@ -829,12 +848,12 @@ static void* tlsCalloc(size_t n, size_t taille) {
       portENTER_CRITICAL(&verrouTamponsTls);
       if (!tamponTlsPris[i]) { tamponTlsPris[i] = true; libre = true; }
       portEXIT_CRITICAL(&verrouTamponsTls);
-      if (libre) { memset(tamponsTls[i], 0, total); return tamponsTls[i]; }
+      if (libre) { memset(tamponsTls[i], 0, total); noterCreuxTls(total, true); return tamponsTls[i]; }
     }
     if (nbTamponsTls > 0) nbGrandsHorsReserve++;
   }
   void* p = heap_caps_calloc(n, taille, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-  noterCreuxTls();
+  noterCreuxTls(total, false);
   return p;
 }
 
@@ -7540,6 +7559,13 @@ void afficherStatus() {
     for (uint8_t i = 0; i < nbEtapesMem; i++)
       Console.printf(" %s %u |", etapesMem[i].nom, (unsigned)etapesMem[i].plusBas);
     Console.printf(" maintenant %u\n", (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
+    if (tlsMinLibre != UINT32_MAX) {
+      Console.printf("demandes de mbedTLS menant au plus bas (plus grand bloc alors : %u) :", (unsigned)blocAuCreux);
+      for (uint8_t i = 0; i < NB_DEMANDES_TLS; i++)
+        if (demandesCreux[i].taille) Console.printf(" [%s%c %u -> %u]", demandesCreux[i].tache, demandesCreux[i].reserve,
+                                                    (unsigned)demandesCreux[i].taille, (unsigned)demandesCreux[i].libreApres);
+      Console.println();
+    }
     if (tlsMinLibre != UINT32_MAX)
       Console.printf("creux mémoire HTTPS : %u octets libres au plus bas pendant les poignées de main | échanges relais ayant créé un nouveau plus bas : %lu (dernier : %u octets à %lu s)\n",
                      (unsigned)tlsMinLibre, (unsigned long)nbCreuxRelais, (unsigned)creuxRelaisOctets, (unsigned long)creuxRelaisS);
