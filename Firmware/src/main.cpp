@@ -823,7 +823,9 @@ static DemandeTls anneauTls[NB_DEMANDES_TLS], demandesCreux[NB_DEMANDES_TLS];
 static uint8_t posAnneauTls = 0;
 static uint32_t blocAuCreux = 0;                 // plus grand bloc libre au plus bas
 static portMUX_TYPE verrouAnneauTls = portMUX_INITIALIZER_UNLOCKED;
+static void copierGrosses();   // (plus bas)
 static inline void noterCreuxTls(size_t taille, bool reserve) {
+  bool nouveauBasTls = false;
   uint32_t l = heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
   const char* t = pcTaskGetTaskName(NULL);
   portENTER_CRITICAL(&verrouAnneauTls);
@@ -835,8 +837,10 @@ static inline void noterCreuxTls(size_t taille, bool reserve) {
     tlsMinLibre = l;
     for (uint8_t i = 0; i < NB_DEMANDES_TLS; i++) demandesCreux[i] = anneauTls[(posAnneauTls + i) % NB_DEMANDES_TLS];  // anciennes -> récentes
     blocAuCreux = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+    nouveauBasTls = true;
   }
   portEXIT_CRITICAL(&verrouAnneauTls);
+  if (nouveauBasTls) copierGrosses();   // copie des grosses demandes juste avant ce plus bas
 }
 
 static void* tlsCalloc(size_t n, size_t taille) {
@@ -4288,7 +4292,7 @@ static void tacheSurveillanceMemoire(void*) {
     const uint32_t l = heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
     if (l >= surveilleBas) continue;
     surveilleBas = l;
-    if (l < 30000) copierGrosses();
+    copierGrosses();
     surveilleBloc = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
     surveilleS = millis() / 1000UL;
     surveilleFile = nbLignesAttente;
