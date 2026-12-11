@@ -4224,6 +4224,26 @@ bool mesureDue(unsigned long now, unsigned long tDebut) {
   return millis() - tDernierPush + 100UL >= ecartCourantMs();
 }
 
+// ---------- Plafond des tampons de réception Wi-Fi ----------
+// Mesuré (alertes mémoire) : la tâche « wifi » prend 27 à 31 tampons de 2308 octets d'affilée (~65-70 Ko, soit presque
+// toute la mémoire libre) sans les rendre, puis tout est refusé (tiT, mbedTLS...). Le pilote Wi-Fi en garde jusqu'à 32 en
+// « réception dynamique » par défaut. platformio.ini relie esp_wifi_init à cette version (--wrap) qui ramène ce nombre à
+// WIFI_RX_DYN_MAX avant d'appeler la vraie : au pire des paquets en trop sont perdus (TCP les renvoie), la mémoire
+// reste disponible. Sans ce lien, comportement d'avant.
+static const uint8_t WIFI_RX_DYN_MAX = 12;
+static volatile int wifiRxDynDemande = -1, wifiRxDynApplique = -1;   // affichés par status
+extern "C" {
+esp_err_t __real_esp_wifi_init(const wifi_init_config_t* cfg);
+esp_err_t __wrap_esp_wifi_init(const wifi_init_config_t* cfg) {
+  wifi_init_config_t c = *cfg;
+  wifiRxDynDemande = c.dynamic_rx_buf_num;
+  if (c.dynamic_rx_buf_num > (int)WIFI_RX_DYN_MAX) c.dynamic_rx_buf_num = WIFI_RX_DYN_MAX;
+  if (c.rx_ba_win > c.dynamic_rx_buf_num) c.rx_ba_win = c.dynamic_rx_buf_num;   // (règle du pilote : fenêtre <= tampons)
+  wifiRxDynApplique = c.dynamic_rx_buf_num;
+  return __real_esp_wifi_init(&c);
+}
+}
+
 // ---------- Grosses demandes de mémoire (diagnostic) ----------
 // platformio.ini relie malloc, calloc, realloc et heap_caps_malloc / calloc / realloc à ces versions (--wrap) : elles
 // font exactement le même travail, puis notent les demandes de 2 Ko ou plus (taille, mémoire libre ensuite, tâche, heure)
@@ -7833,6 +7853,8 @@ void afficherStatus() {
       Console.printf("plus bas relevé toutes les 20 ms : %u octets libres (plus grand bloc %u) à %lu s | verrou HTTPS tenu par : %s | %lu mesures en attente | lot visé %lu octets\n",
                      (unsigned)surveilleBas, (unsigned)surveilleBloc, (unsigned long)surveilleS, surveilleDetenteur,
                      (unsigned long)surveilleFile, (unsigned long)surveilleLot);
+    Console.printf("tampons de réception Wi-Fi : %d demandés par le programme, %d appliqués (plafond %u)\n", wifiRxDynDemande,
+                   wifiRxDynApplique, (unsigned)WIFI_RX_DYN_MAX);
     Console.printf("demandes de mémoire refusées (tout le tas) : %lu", (unsigned long)nbEchecsAlloc);
     if (nbEchecsAlloc) Console.printf(" | la dernière : %lu octets par %s dans la tâche %s à %lu s", (unsigned long)echecAllocTaille,
                                       echecAllocFonction, echecAllocTache, (unsigned long)echecAllocS);
