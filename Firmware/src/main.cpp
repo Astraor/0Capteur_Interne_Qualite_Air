@@ -2232,6 +2232,24 @@ struct TracePlantage {
   uint32_t appels[TRACE_NB_APPELS];
 };
 static RTC_NOINIT_ATTR TracePlantage tracePlantage;
+
+// Dernière heure connue, gardée en mémoire RTC (aucune écriture en flash). Après un plantage l'horloge repart de zéro
+// (elle ne revient qu'avec la réponse d'AirCarto) : la date du plantage se déduit de ce repère et de la durée de
+// fonctionnement notée dans la trace. Perdu à une coupure de courant (alors il n'y a pas de plantage à dater).
+static const uint32_t MARQUE_HEURE_RTC = 0x48455552UL;   // « HEUR »
+struct HeureRtc { uint32_t marque, epoch, secondes, somme; };
+static RTC_NOINIT_ATTR HeureRtc heureRtc;
+static uint32_t sommeHeureRtc(const HeureRtc& h) { return h.epoch ^ (h.secondes * 2654435761UL) ^ 0x7E4D1A55UL; }
+// Appelée toutes les 15 s depuis loop() : un simple repère (heure réelle, durée de fonctionnement)
+void memoriserHeureRtc() {
+  if (!heureValide()) return;
+  HeureRtc h;
+  h.marque = MARQUE_HEURE_RTC;
+  h.epoch = (uint32_t)time(nullptr);
+  h.secondes = (uint32_t)(esp_timer_get_time() / 1000000LL);
+  h.somme = sommeHeureRtc(h);
+  heureRtc = h;
+}
 String textePlantageDernier = "";   // la trace lue au démarrage (commande status)
 
 static uint32_t IRAM_ATTR sommeTrace(const TracePlantage* t) {
@@ -2307,7 +2325,7 @@ static const char* texteExceptionXtensa(uint32_t c) {
 // plantage est donc aussi recopié dans la mémoire permanente (NVS), dans un tampon circulaire des HIST_PLANTAGES_MAX
 // derniers : il survit aux redémarrages et aux mises à jour. Lecture : « plantages » (câble USB / Bluetooth) ou « status ».
 static const uint8_t HIST_PLANTAGES_MAX = 6;
-static const size_t  HIST_PLANTAGE_TAILLE = 320;
+static const size_t  HIST_PLANTAGE_TAILLE = 380;
 static void historiquePlantagesAjouter(const char* texte) {
   Preferences h;
   if (!h.begin("plantages", false)) return;
@@ -2344,19 +2362,41 @@ static void historiquePlantagesEffacer() {
   Console.println("historique des plantages effacé.");
 }
 
+// Date et heure (France) du plantage. secondesPlantage : durée de fonctionnement au moment du plantage (0 si inconnue :
+// on donne alors la dernière heure connue, signalée comme estimation).
+static void texteDatePlantage(char* sortie, size_t taille, const HeureRtc& h, bool repereValide, uint32_t secondesPlantage) {
+  if (!repereValide) { snprintf(sortie, taille, "date inconnue (horloge non réglée avant le plantage)"); return; }
+  int64_t epoch = h.epoch;
+  bool exacte = false;
+  if (secondesPlantage >= h.secondes) { epoch += (int64_t)(secondesPlantage - h.secondes); exacte = true; }
+  setenv("TZ", TZ_FRANCE, 1);
+  tzset();
+  time_t t = (time_t)epoch;
+  struct tm lt;
+  localtime_r(&t, &lt);
+  snprintf(sortie, taille, "%s%02d/%02d/%04d %02d:%02d:%02d", exacte ? "le " : "vers le ", lt.tm_mday, lt.tm_mon + 1, lt.tm_year + 1900,
+           lt.tm_hour, lt.tm_min, lt.tm_sec);
+  if (!exacte) { size_t l = strlen(sortie); snprintf(sortie + l, taille - l, " (estimation : dernière heure connue)"); }
+}
+
 void lireTracePlantage() {
   const esp_reset_reason_t r = esp_reset_reason();
   const bool plantage = (r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT);
   TracePlantage t = tracePlantage;
   tracePlantage.marque = 0;
+  const HeureRtc h = heureRtc;
+  heureRtc.marque = 0;   // repère de l'ancien démarrage : plus valable (la durée de fonctionnement repart de zéro)
+  const bool repereValide = (h.marque == MARQUE_HEURE_RTC && h.somme == sommeHeureRtc(h));
   textePlantageDernier = "";
   if (!plantage) return;
+  char date[96];
   if (t.marque != MARQUE_TRACE_PLANTAGE || t.somme != sommeTrace(&t) || t.nbAppels > TRACE_NB_APPELS) {
     textePlantageDernier = "plantage sans trace (il a eu lieu trop tôt, ou la mémoire n'a pas été conservée)";
-    Console.printf("Plantage précédent : %s.\n", textePlantageDernier.c_str());
+    texteDatePlantage(date, sizeof(date), h, repereValide, 0);   // sans trace : seule la dernière heure connue
+    Console.printf("Plantage précédent : %s | %s.\n", date, textePlantageDernier.c_str());
     {
       char c[HIST_PLANTAGE_TAILLE - 40];
-      snprintf(c, sizeof(c), "cause %d (%s) : %s", (int)r, texteCauseRedemarrage(r), textePlantageDernier.c_str());
+      snprintf(c, sizeof(c), "%s | cause %d (%s) : %s", date, (int)r, texteCauseRedemarrage(r), textePlantageDernier.c_str());
       historiquePlantagesAjouter(c);
     }
     return;
@@ -2369,10 +2409,11 @@ void lireTracePlantage() {
            t.tache, (unsigned long)t.coeur, (unsigned long)t.secondes, (unsigned long)t.exccause, texteExceptionXtensa(t.exccause),
            (unsigned long)t.excvaddr, (unsigned long)t.pc, appels);
   textePlantageDernier = texte;
-  Console.printf("Plantage précédent : %s\n", texte);
+  texteDatePlantage(date, sizeof(date), h, repereValide, t.secondes);
+  Console.printf("Plantage précédent : %s | %s\n", date, texte);
   {
     char c[HIST_PLANTAGE_TAILLE - 40];
-    snprintf(c, sizeof(c), "cause %d (%s) : %s", (int)r, texteCauseRedemarrage(r), texte);
+    snprintf(c, sizeof(c), "%s | cause %d (%s) : %s", date, (int)r, texteCauseRedemarrage(r), texte);
     historiquePlantagesAjouter(c);
   }
   Console.println("  Pour trouver la ligne : xtensa-esp32-elf-addr2line -pfiaC -e .pio/build/esp32dev/firmware.elf <adresses ci-dessus> (avec le firmware.elf de CETTE version)");
@@ -8521,6 +8562,7 @@ void loop() {
     surveillerWifiLongue(now);
     surveillerEnvois(now);
     verifierMemoire();
+    memoriserHeureRtc();   // repère de l'heure pour dater un éventuel plantage (mémoire RTC, pas de flash)
   }
 
   // Chaque seconde : lecture des capteurs, puis mise à jour des moyennes et des pics.
