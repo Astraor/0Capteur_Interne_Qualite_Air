@@ -4332,6 +4332,31 @@ String otaAncienne;                      // emplacement (app0 / app1) de la vers
 
 void retourAncienneVersion(const char* raison, bool marquer);
 
+// Numéro de version du programme resté dans l'AUTRE emplacement. L'en-tête de l'image (esp_app_desc) ne donne que la date
+// de fabrication de la bibliothèque Arduino précompilée, pas celle de notre programme : on note donc le numéro de version
+// (FW_VERSION) du programme qu'on est sur le point de quitter, avec l'empreinte (date + heure) de son en-tête pour être sûr
+// que l'emplacement n'a pas été réécrit depuis (flash USB). Sans note valable : « version inconnue ».
+static String empreinteProgramme(const esp_partition_t* p) {
+  esp_app_desc_t desc;
+  if (p == NULL || esp_ota_get_partition_description(p, &desc) != ESP_OK) return "";
+  return String(desc.date) + " " + String(desc.time) + " " + String(desc.app_elf_sha256[0], HEX) + String(desc.app_elf_sha256[1], HEX)
+         + String(desc.app_elf_sha256[2], HEX) + String(desc.app_elf_sha256[3], HEX);
+}
+// À appeler juste avant de quitter le programme tournant dans « actuel » (mise à jour, retour manuel ou automatique).
+static void noterProgrammeQuitte(const esp_partition_t* actuel) {
+  if (actuel == NULL || (uint32_t)FW_VERSION == 0) return;
+  prefsOta.putString("ps", actuel->label);
+  prefsOta.putString("pd", empreinteProgramme(actuel));
+  prefsOta.putULong("pv", (uint32_t)FW_VERSION);
+}
+// Texte pour la console : « version 2612102020 » ou « version inconnue ».
+static String versionProgrammeAutre(const esp_partition_t* autre) {
+  if (autre != NULL && prefsOta.getULong("pv", 0) != 0 && prefsOta.getString("ps", "") == autre->label
+      && prefsOta.getString("pd", "x") == empreinteProgramme(autre))
+    return "version " + String(prefsOta.getULong("pv", 0));
+  return "version inconnue";
+}
+
 // Arduino valide d'office une nouvelle version dès son démarrage : on préfère la valider nous-mêmes (surveillerOta).
 extern "C" bool verifyRollbackLater() { return true; }
 
@@ -5099,6 +5124,7 @@ static void verifierMiseAJour(bool installer) {
   }
   majEtape("installée"); diagMaj.tFin = millis() | 1UL;
   // Suivi de l'essai : la nouvelle version devra se valider (verifierDemarrageOta / surveillerOta).
+  noterProgrammeQuitte(actuelle);
   prefsOta.putString("anc", actuelle->label);
   prefsOta.putString("nouv", cible->label);
   prefsOta.putULong("vers", version);
@@ -5178,6 +5204,7 @@ void retourAncienneVersion(const char* raison, bool marquer) {
     return;
   }
   if (marquer) prefsOta.putULong("refusee", (uint32_t)FW_VERSION);   // pas de réinstallation à distance de cette version
+  noterProgrammeQuitte(esp_ota_get_running_partition());
   Console.printf("Nouvelle version en échec (%s) : retour à l'ancienne (%s), redémarrage.\n", raison, otaAncienne.c_str());
   viderJournalDepuisTacheRelais();   // le journal part avant le redémarrage (sans effet au démarrage : pas encore de réseau)
   delay(300);
@@ -5199,9 +5226,11 @@ void retourManuelAncienneVersion() {
   if (valable && esp_ota_get_state_partition(autre, &etat) == ESP_OK && (etat == ESP_OTA_IMG_INVALID || etat == ESP_OTA_IMG_ABORTED)) valable = false;
   if (!valable) { Console.println("Retour impossible : l'autre emplacement ne contient pas de programme valable."); return; }
   if (esp_ota_set_boot_partition(autre) != ESP_OK) { Console.println("Retour impossible : emplacement refusé."); return; }
+  String vAvant = versionProgrammeAutre(autre);   // lu avant d'être remplacé par la version quittée
+  noterProgrammeQuitte(actuelle);
   oublierEssaiOta();
   prefsOta.putULong("refusee", (uint32_t)FW_VERSION);
-  Console.printf("Retour à la version précédente (emplacement %s, programme du %s %s) : redémarrage en cours.\n", autre->label, desc.date, desc.time);
+  Console.printf("Retour à la version précédente (emplacement %s, %s) : redémarrage en cours.\n", autre->label, vAvant.c_str());
   viderJournalAvantRedemarrage();   // le journal part avant le redémarrage
   delay(300);
   ESP.restart();
@@ -7727,7 +7756,7 @@ void afficherStatus() {
     const esp_partition_t* autre = esp_ota_get_next_update_partition(NULL);
     esp_app_desc_t descAutre;
     if (autre != NULL && esp_ota_get_partition_description(autre, &descAutre) == ESP_OK)
-      Console.printf("emplacement précédent : %s | programme du %s %s ('maj retour' pour y revenir)\n", autre->label, descAutre.date, descAutre.time);
+      Console.printf("emplacement précédent : %s | %s ('maj retour' pour y revenir)\n", autre->label, versionProgrammeAutre(autre).c_str());
     else Console.println("emplacement précédent : aucun programme (retour impossible)");
     unsigned long refusee = prefsOta.getULong("refusee", 0);
     if (refusee) Console.printf("version refusée à distance : %lu ('maj oublier' au câble USB pour l'autoriser)\n", refusee);
