@@ -62,6 +62,9 @@
 .barre-pliage { position: absolute; z-index: 2; top: calc(100% + 2px); right: clamp(12px, 3vw, 32px); display: none; width: 56px; height: 28px; padding: 0; cursor: pointer;
   border: 2px solid var(--encre); border-top: 0; border-radius: 0 0 9px 9px; background: var(--fond); color: var(--encre); }
 .barre.barre-collee .barre-pliage { display: block; }
+/* Filet de sécurité : si la barre dépasse quand même la fenêtre (très petit écran, zoom), la languette remonte dans la fenêtre
+   au lieu de sortir de l'écran. Barre rangée : elle reste accrochée sous le filet, sans ce plafond. */
+.barre.barre-collee:not(.barre-rangee) .barre-pliage { top: min(calc(100% + 2px), calc(100vh - 36px)); top: min(calc(100% + 2px), calc(100svh - 36px)); }
 .barre-pliage::before { content: ""; position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; border-left: 2.5px solid currentColor; border-top: 2.5px solid currentColor;
   transform: translate(-50%, -25%) rotate(45deg); transition: transform .25s var(--courbe); }
 .barre.barre-rangee .barre-pliage::before { transform: translate(-50%, -75%) rotate(225deg); }
@@ -71,7 +74,9 @@
 html.mouvement-reduit .barre-pliage::before { transition: none; }
 @media print { .barre-pliage { display: none !important; } }
 html.mouvement-reduit .barre { transition: none; }
-.barre > .export { max-height: calc(100vh - 120px); max-height: calc(100svh - 120px); overflow-y: auto; overscroll-behavior: contain; }
+/* Un panneau ouvert (export, durée personnalisée) défile sur lui-même : la barre entière, languette comprise (≈ 215 px pour la
+   barre et la languette sur téléphone), doit toujours tenir dans la fenêtre, sinon la languette sortait de l'écran. */
+.barre > .export, .barre > .perso { max-height: max(120px, calc(100vh - 215px)); max-height: max(120px, calc(100svh - 215px)); overflow-y: auto; overscroll-behavior: contain; }
 
 .outils-graphe { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 16px; margin: 0 0 12px; }
 .outils-graphe .puces { flex: 1 1 auto; margin: 0; }
