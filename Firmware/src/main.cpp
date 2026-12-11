@@ -4219,6 +4219,52 @@ bool mesureDue(unsigned long now, unsigned long tDebut) {
   return millis() - tDernierPush + 100UL >= ecartCourantMs();
 }
 
+// ---------- Grosses demandes de mémoire (diagnostic) ----------
+// platformio.ini relie malloc, calloc, realloc et heap_caps_malloc / calloc / realloc à ces versions (--wrap) : elles
+// font exactement le même travail, puis notent les demandes de 2 Ko ou plus (taille, mémoire libre ensuite, tâche, heure)
+// dans un anneau de 16 entrées. Au plus bas ou à une demande refusée, une copie est gardée : c'est ce qui dit QUI a pris
+// la mémoire. Sans effet si ces liens manquent.
+struct GrosseDemande { uint32_t taille, libreApres, ms; char tache[6]; };
+static const uint8_t NB_GROSSES = 16;
+static GrosseDemande anneauGrosses[NB_GROSSES], grossesAuCreux[NB_GROSSES];
+static uint8_t posGrosses = 0;
+static bool grossesCopiees = false;
+static uint32_t grossesCopieesS = 0;
+static portMUX_TYPE verrouGrosses = portMUX_INITIALIZER_UNLOCKED;
+static void noterGrosse(size_t n) {
+  if (xPortInIsrContext() || xTaskGetSchedulerState() != taskSCHEDULER_RUNNING) return;
+  const uint32_t l = heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+  const char* t = pcTaskGetTaskName(NULL);
+  portENTER_CRITICAL(&verrouGrosses);
+  GrosseDemande &d = anneauGrosses[posGrosses];
+  d.taille = (uint32_t)n; d.libreApres = l; d.ms = millis();
+  strncpy(d.tache, t ? t : "?", sizeof(d.tache) - 1); d.tache[sizeof(d.tache) - 1] = 0;
+  posGrosses = (posGrosses + 1) % NB_GROSSES;
+  portEXIT_CRITICAL(&verrouGrosses);
+}
+static void copierGrosses() {   // (appelée au plus bas ou à un refus : anciennes -> récentes)
+  if (xPortInIsrContext() || xTaskGetSchedulerState() != taskSCHEDULER_RUNNING) return;
+  portENTER_CRITICAL(&verrouGrosses);
+  for (uint8_t i = 0; i < NB_GROSSES; i++) grossesAuCreux[i] = anneauGrosses[(posGrosses + i) % NB_GROSSES];
+  grossesCopiees = true;
+  grossesCopieesS = millis() / 1000UL;
+  portEXIT_CRITICAL(&verrouGrosses);
+}
+extern "C" {
+void* __real_malloc(size_t);
+void* __real_calloc(size_t, size_t);
+void* __real_realloc(void*, size_t);
+void* __real_heap_caps_malloc(size_t, uint32_t);
+void* __real_heap_caps_calloc(size_t, size_t, uint32_t);
+void* __real_heap_caps_realloc(void*, size_t, uint32_t);
+void* __wrap_malloc(size_t n) { void* p = __real_malloc(n); if (n >= 2048) noterGrosse(n); return p; }
+void* __wrap_calloc(size_t a, size_t b) { void* p = __real_calloc(a, b); if (a * b >= 2048) noterGrosse(a * b); return p; }
+void* __wrap_realloc(void* q, size_t n) { void* p = __real_realloc(q, n); if (n >= 2048) noterGrosse(n); return p; }
+void* __wrap_heap_caps_malloc(size_t n, uint32_t c) { void* p = __real_heap_caps_malloc(n, c); if (n >= 2048) noterGrosse(n); return p; }
+void* __wrap_heap_caps_calloc(size_t a, size_t b, uint32_t c) { void* p = __real_heap_caps_calloc(a, b, c); if (a * b >= 2048) noterGrosse(a * b); return p; }
+void* __wrap_heap_caps_realloc(void* q, size_t n, uint32_t c) { void* p = __real_heap_caps_realloc(q, n, c); if (n >= 2048) noterGrosse(n); return p; }
+}
+
 // ---------- Surveillance de la mémoire libre (diagnostic du plus bas niveau) ----------
 // 1) Une tâche légère relève la mémoire libre toutes les 20 ms et, à chaque nouveau plus bas, garde le contexte : plus
 //    grand bloc, qui tient le verrou HTTPS, mesures en attente, taille de lot. 2) Toute demande de mémoire REFUSÉE
@@ -4234,6 +4280,7 @@ static void echecAllocation(size_t taille, uint32_t, const char* fonction) {   /
   strncpy(echecAllocFonction, fonction ? fonction : "?", sizeof(echecAllocFonction) - 1);
   const char* t = pcTaskGetTaskName(NULL);
   strncpy(echecAllocTache, t ? t : "?", sizeof(echecAllocTache) - 1);
+  copierGrosses();
 }
 static void tacheSurveillanceMemoire(void*) {
   for (;;) {
@@ -4241,6 +4288,7 @@ static void tacheSurveillanceMemoire(void*) {
     const uint32_t l = heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
     if (l >= surveilleBas) continue;
     surveilleBas = l;
+    if (l < 30000) copierGrosses();
     surveilleBloc = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
     surveilleS = millis() / 1000UL;
     surveilleFile = nbLignesAttente;
@@ -7638,6 +7686,14 @@ void afficherStatus() {
     if (nbEchecsAlloc) Console.printf(" | la dernière : %lu octets par %s dans la tâche %s à %lu s", (unsigned long)echecAllocTaille,
                                       echecAllocFonction, echecAllocTache, (unsigned long)echecAllocS);
     Console.println();
+    if (grossesCopiees) {
+      Console.printf("demandes de 2 Ko ou plus avant le plus bas / le refus (copie à %lu s) :", (unsigned long)grossesCopieesS);
+      for (uint8_t i = 0; i < NB_GROSSES; i++)
+        if (grossesAuCreux[i].taille) Console.printf(" [%s %u o -> %u libres, %lu.%03lu s]", grossesAuCreux[i].tache,
+                                                     (unsigned)grossesAuCreux[i].taille, (unsigned)grossesAuCreux[i].libreApres,
+                                                     (unsigned long)(grossesAuCreux[i].ms / 1000UL), (unsigned long)(grossesAuCreux[i].ms % 1000UL));
+      Console.println();
+    }
     if (tlsMinLibre != UINT32_MAX) {
       Console.printf("demandes de mbedTLS menant au plus bas (plus grand bloc alors : %u) :", (unsigned)blocAuCreux);
       for (uint8_t i = 0; i < NB_DEMANDES_TLS; i++)
