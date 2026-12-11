@@ -142,6 +142,9 @@ La fiche de métrologie décrit ces colonnes. Fichiers : `js/station-calibrage.j
   débit) et cesse d'annoncer sa présence en Bluetooth (radio partagée) ; tout est remis à la fin. Si un téléphone est connecté
   en Bluetooth, le Wi-Fi garde son économie d'énergie. Un résumé (débit, tranches, connexions neuves, temps d'écriture en flash)
   est écrit dans le journal à la fin du téléchargement, car `diag relais` est effacé par le redémarrage.
+- **Téléchargement de la mise à jour : lecture par blocs** : la carte lisait la réponse HTTPS octet par octet (chaque octet
+  coûtait un contrôle et une lecture chiffrée), ce qui plafonnait le débit vers 20 Ko/s même avec un bon signal Wi-Fi. Elle lit
+  maintenant des blocs de 1460 octets (même mémoire temporaire qu'avant) ; l'ancienne méthode reste en secours.
 - **Messages de commande plus sobres** : le préfixe « Bien reçu : » est retiré ; le message d'accusé (redémarrage, recherche ou
   installation de mise à jour, retour arrière) est conservé, sans ce préfixe.
 - **Bandeau « Prochain en retard »** : ambre foncé en thème clair (le jaune de l'indice était illisible sur fond blanc).

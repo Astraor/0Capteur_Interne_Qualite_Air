@@ -4953,6 +4953,34 @@ class FluxMaj : public Stream {
   mbedtls_md_context_t ctx;
 };
 
+// Lit le corps de la réponse (taille annoncée) par blocs et le confie à flux. HTTPClient::writeToStream demande les octets
+// à WiFiClientSecure via Stream::readBytes, qui les lit UN PAR UN : chaque octet coûte un available() et un mbedtls_ssl_read
+// (des dizaines de µs), soit ~20 Ko/s au maximum quelle que soit la qualité du Wi-Fi. Ici, un seul read() par bloc de
+// 1460 octets (même mémoire temporaire que writeToStream). Sans taille annoncée (réponse « chunked ») ou sans mémoire :
+// l'ancienne méthode.
+static void lireCorpsEnBloc(HTTPClient& http, FluxMaj& flux) {
+  int restant = http.getSize();
+  uint8_t* tampon = restant > 0 ? (uint8_t*)heap_caps_malloc(1460, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL) : nullptr;
+  if (tampon == nullptr) { http.writeToStream(&flux); return; }
+  unsigned long tDonnee = millis();
+  while (flux.ok && restant > 0) {
+    int dispo = clientRelais.available();
+    if (dispo <= 0) {
+      if (!clientRelais.connected() || millis() - tDonnee > 20000UL) break;   // coupée, ou plus rien depuis 20 s
+      delay(1);
+      continue;
+    }
+    if (dispo > restant) dispo = restant;
+    if (dispo > 1460) dispo = 1460;
+    int lu = clientRelais.read(tampon, dispo);
+    if (lu <= 0) continue;
+    tDonnee = millis();
+    if (flux.write(tampon, lu) != (size_t)lu) break;
+    restant -= lu;
+  }
+  heap_caps_free(tampon);
+}
+
 // Commande « maj » : cherche la dernière version publiée ; installer = true : la télécharge et l'installe.
 static void verifierMiseAJour(bool installer) {
 #if !OTA_POSSIBLE
@@ -5106,7 +5134,7 @@ static void verifierMiseAJour(bool installer) {
       codePartie = http.GET();
       if (codePartie == 200) {
         snprintf(diagMaj.connexion, sizeof(diagMaj.connexion), "%s", http.header("Connection").c_str());
-        http.writeToStream(&flux);
+        lireCorpsEnBloc(http, flux);
       }
       http.end();
     } else codePartie = HTTPC_ERROR_CONNECTION_REFUSED;
