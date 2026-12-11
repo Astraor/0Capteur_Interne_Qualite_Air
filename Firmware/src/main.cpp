@@ -4210,6 +4210,38 @@ bool mesureDue(unsigned long now, unsigned long tDebut) {
   return millis() - tDernierPush + 100UL >= ecartCourantMs();
 }
 
+// ---------- Surveillance de la mémoire libre (diagnostic du plus bas niveau) ----------
+// 1) Une tâche légère relève la mémoire libre toutes les 20 ms et, à chaque nouveau plus bas, garde le contexte : plus
+//    grand bloc, qui tient le verrou HTTPS, mesures en attente, taille de lot. 2) Toute demande de mémoire REFUSÉE
+//    (tout le tas, pas seulement mbedTLS) est notée : taille, fonction, tâche. Affiché par « status ».
+static volatile uint32_t surveilleBas = UINT32_MAX, surveilleBloc = 0, surveilleS = 0, surveilleFile = 0, surveilleLot = 0;
+static char surveilleDetenteur[8] = "-";
+static volatile uint32_t nbEchecsAlloc = 0, echecAllocTaille = 0, echecAllocS = 0;
+static char echecAllocFonction[28] = "", echecAllocTache[8] = "";
+static void echecAllocation(size_t taille, uint32_t, const char* fonction) {   // (appelée par le tas : rien d'autre que des copies)
+  nbEchecsAlloc++;
+  echecAllocTaille = (uint32_t)taille;
+  echecAllocS = millis() / 1000UL;
+  strncpy(echecAllocFonction, fonction ? fonction : "?", sizeof(echecAllocFonction) - 1);
+  const char* t = pcTaskGetTaskName(NULL);
+  strncpy(echecAllocTache, t ? t : "?", sizeof(echecAllocTache) - 1);
+}
+static void tacheSurveillanceMemoire(void*) {
+  for (;;) {
+    vTaskDelay(pdMS_TO_TICKS(20));
+    const uint32_t l = heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+    if (l >= surveilleBas) continue;
+    surveilleBas = l;
+    surveilleBloc = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+    surveilleS = millis() / 1000UL;
+    surveilleFile = nbLignesAttente;
+    surveilleLot = (uint32_t)lotOctets;
+    TaskHandle_t h = mutexTls ? xSemaphoreGetMutexHolder(mutexTls) : NULL;
+    const char* n = h ? pcTaskGetTaskName(h) : "-";
+    strncpy(surveilleDetenteur, n ? n : "?", sizeof(surveilleDetenteur) - 1);
+  }
+}
+
 // Tâche d'envoi : un POST qui traîne (jusqu'à ~5 s) ne bloque plus l'écran ni les capteurs.
 // Réveil toutes les 50 ms : le créneau suivant est pris au plus près des 10 s.
 void tacheEnvoi(void* param) {
@@ -7559,6 +7591,14 @@ void afficherStatus() {
     for (uint8_t i = 0; i < nbEtapesMem; i++)
       Console.printf(" %s %u |", etapesMem[i].nom, (unsigned)etapesMem[i].plusBas);
     Console.printf(" maintenant %u\n", (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
+    if (surveilleBas != UINT32_MAX)
+      Console.printf("plus bas relevé toutes les 20 ms : %u octets libres (plus grand bloc %u) à %lu s | verrou HTTPS tenu par : %s | %lu mesures en attente | lot visé %lu octets\n",
+                     (unsigned)surveilleBas, (unsigned)surveilleBloc, (unsigned long)surveilleS, surveilleDetenteur,
+                     (unsigned long)surveilleFile, (unsigned long)surveilleLot);
+    Console.printf("demandes de mémoire refusées (tout le tas) : %lu", (unsigned long)nbEchecsAlloc);
+    if (nbEchecsAlloc) Console.printf(" | la dernière : %lu octets par %s dans la tâche %s à %lu s", (unsigned long)echecAllocTaille,
+                                      echecAllocFonction, echecAllocTache, (unsigned long)echecAllocS);
+    Console.println();
     if (tlsMinLibre != UINT32_MAX) {
       Console.printf("demandes de mbedTLS menant au plus bas (plus grand bloc alors : %u) :", (unsigned)blocAuCreux);
       for (uint8_t i = 0; i < NB_DEMANDES_TLS; i++)
@@ -8472,6 +8512,8 @@ void setup() {
     Console.println("HTTPS : réserve mémoire impossible avec cette version de mbedTLS (fonctionnement d'avant).");
   else
     LOG("HTTPS : %u tampon(s) de %u octets réservés.\n", (unsigned)nbTamponsTls, (unsigned)TAMPON_TLS_OCTETS);
+  heap_caps_register_failed_alloc_callback(echecAllocation);
+  xTaskCreatePinnedToCore(tacheSurveillanceMemoire, "memo", 3072, NULL, 1, NULL, 0);
   noterEtapeMem("après réserve");
   lireRebootDistant();                        // ce démarrage vient-il d'un « reboot » demandé à distance ?
 #if CONSOLE_DISTANTE
