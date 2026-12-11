@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#0f1c2b" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#e9eff0" media="(prefers-color-scheme: light)">
@@ -42,7 +42,7 @@
       --atmo-degrade-texte: #7a5800; }   /* le jaune de l'indice, trop pâle pour du texte sur fond clair : ambre foncé */
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; min-height: 100%; background: var(--encre); color: var(--texte); font: 15px/1.5 var(--texte-police); }
+  html, body { margin: 0; min-height: 100%; max-width: 100%; overflow-x: hidden; background: var(--encre); color: var(--texte); font: 15px/1.5 var(--texte-police); }
   button, input { font: inherit; color: inherit; }
   button { cursor: pointer; }
   :focus-visible { outline: 3px solid var(--led); outline-offset: 2px; }
@@ -208,8 +208,9 @@
   .ecran .case input { accent-color: #00ffe6; width: 15px; height: 15px; }
   .outil { padding: 5px 11px; border-radius: 8px; border: 1px solid #ffffff24; background: transparent; color: var(--ecran-discret); font-size: 13px; }
   .outil:hover { color: #eef4f3; }
-  #journal { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 8px 0 16px; font: 12.5px/1.6 var(--mono); }
-  .l { display: grid; grid-template-columns: 9ch 1fr; gap: 12px; padding: 0 14px; white-space: pre-wrap; word-break: break-word; }
+  #journal { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding: 8px 0 16px; font: 12.5px/1.6 var(--mono); }
+  .l { display: grid; grid-template-columns: 9ch minmax(0, 1fr); gap: 12px; padding: 0 14px; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; min-width: 0; }
+  .l span { min-width: 0; }
   .l:hover { background: #ffffff07; }
   .l time { color: var(--ecran-discret); }
   .l.cmd span { color: #7fe8f0; }
@@ -236,23 +237,32 @@
   @media (max-width: 860px) {
     .accueil { grid-template-columns: minmax(0, 1fr); gap: 22px; max-width: 460px; }
     #formConnexion h1 { font-size: 28px; }
-    #console { --nav: 66px; height: auto; display: block;
-      padding-bottom: calc(var(--nav) + env(safe-area-inset-bottom)); }
-    .bandeau { position: sticky; top: 0; z-index: 10; padding: 10px max(14px, env(safe-area-inset-right)) 12px max(14px, env(safe-area-inset-left)); gap: 10px 14px; }
+    /* fenêtre fixe : la page ne défile jamais, seuls le pupitre et le journal défilent (--hv : hauteur réellement visible,
+       clavier compris, posée par le script via visualViewport) */
+    html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+    #console { --nav: 66px; position: fixed; left: 0; right: 0; top: var(--hy, 0px); width: 100%;
+      height: var(--hv, 100dvh); display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; }
+    .bandeau { position: relative; z-index: 10; padding: 10px max(14px, env(safe-area-inset-right)) 12px max(14px, env(safe-area-inset-left)); gap: 10px 14px; min-width: 0; }
     #ledMarque { display: none; }
     #etatMot { font-size: 21px; }
-    .plan { display: block; }
-    .pupitre { border: 0; overflow: visible; padding: 14px max(14px, env(safe-area-inset-right)) 18px max(14px, env(safe-area-inset-left)); }
-    .droite { padding: 12px max(10px, env(safe-area-inset-right)) 12px max(10px, env(safe-area-inset-left)); }
+    .plan { display: block; min-height: 0; min-width: 0; position: relative; overflow: hidden; }
+    .pupitre { height: 100%; border: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+      padding: 14px max(14px, env(safe-area-inset-right)) 18px max(14px, env(safe-area-inset-left)); }
+    .droite { height: 100%; min-width: 0; overflow: hidden; grid-template-rows: auto minmax(0, 1fr);
+      padding: 12px max(10px, env(safe-area-inset-right)) 12px max(10px, env(safe-area-inset-left)); }
     #console[data-vue="commandes"] .droite, #console[data-vue="journal"] .pupitre { display: none; }
-    .ecran { height: calc(100dvh - var(--nav) - var(--bandeau, 120px) - 24px - env(safe-area-inset-bottom)); min-height: 300px; }
+    .maj { max-height: 45%; overflow-y: auto; overscroll-behavior: contain; }
+    .ecran { height: 100%; min-height: 0; min-width: 0; }
+    .l { grid-template-columns: 8ch minmax(0, 1fr); gap: 8px; padding: 0 10px; }
+    .jour { padding-left: 10px; padding-right: 10px; }
+    .touche code, .touche b, .touche small, #etatDetail { overflow-wrap: anywhere; }
     .etapes { grid-template-columns: minmax(0, 1fr); gap: 4px; }
     .etapes li { grid-template-columns: 26px 1fr; align-items: center; }
     .etapes li::before { height: 5px; }
     #filtre { width: 100%; order: 9; }
     .ecran-outils { margin-left: 0; width: 100%; }
     .menu-corps { position: fixed; left: 12px; right: 12px; top: auto; width: auto; }
-    .onglets { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; position: fixed; left: 0; right: 0; bottom: 0; z-index: 15;
+    .onglets { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; position: relative; z-index: 15;
       padding: 8px max(12px, env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
       background: var(--plaque); border-top: 1px solid var(--trait); }
     .onglets button { min-height: 50px; border-radius: 11px; border: 1px solid var(--trait); background: var(--encre);
@@ -337,7 +347,7 @@
   #paletteListe code { font: 12px var(--mono); color: var(--led); margin-left: 8px; }
   #paletteVide { padding: 16px 18px; color: var(--brume); }
   @media (max-width: 860px) {
-    #outils { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; border-radius: 0; border: 0; }
+    #outils { width: 100%; max-width: none; height: var(--hv, 100dvh); max-height: none; margin: 0; border-radius: 0; border: 0; }
     #outilsOnglets { order: 3; flex-basis: 100%; flex-wrap: nowrap; overflow-x: auto; }
     #outilsOnglets button { flex: none; }
     #palette { margin-top: 6vh; }
@@ -877,6 +887,20 @@ function majNonLues() {
 }
 for (const b of document.querySelectorAll(".onglets button")) b.addEventListener("click", () => montrerVue(b.dataset.vue));
 // hauteur du bandeau (collé en haut sur téléphone) : l'écran du journal prend exactement le reste
+// téléphone : la fenêtre suit exactement la zone visible (le clavier la réduit, la barre d'adresse aussi) et ne bouge jamais
+{
+  const vv = window.visualViewport;
+  const ajuster = () => {
+    const r = document.documentElement.style;
+    if (!vv) return;
+    r.setProperty("--hv", Math.round(vv.height) + "px");
+    r.setProperty("--hy", Math.round(vv.offsetTop) + "px");
+    if (window.scrollY || window.scrollX) window.scrollTo(0, 0);
+  };
+  if (vv) { vv.addEventListener("resize", ajuster); vv.addEventListener("scroll", ajuster); }
+  window.addEventListener("scroll", () => { if (window.matchMedia("(max-width: 860px)").matches && (window.scrollY || window.scrollX)) window.scrollTo(0, 0); }, { passive: true });
+  ajuster();
+}
 new ResizeObserver(() => $("console").style.setProperty("--bandeau", $("bandeau").offsetHeight + "px")).observe($("bandeau"));
 
 function majJourVu() {
