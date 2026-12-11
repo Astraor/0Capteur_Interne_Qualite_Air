@@ -156,6 +156,9 @@
   .touche small { color: var(--brume); font-size: 12.5px; line-height: 1.35; }
   .touche small:empty { display: none; }
   .touche code { justify-self: start; margin-top: 4px; font: 12px/1.4 var(--mono); color: color-mix(in srgb, var(--led) 72%, var(--brume)); }
+  .duree { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13.5px; color: var(--brume); }
+  .duree input { width: 76px; min-height: 36px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--touche-bord);
+    background: var(--touche); color: var(--texte); text-align: center; }
   .touche.large { grid-column: 1 / -1; }
   .touches.compact .touche { min-height: 0; padding: 9px 10px; }
   .touche:disabled { cursor: default; opacity: .5; }
@@ -363,7 +366,7 @@
 
   @media (pointer: coarse) {
     .outil, .menu > summary, .lien-bouton, .bouton-haut, .petit-bouton { min-height: 44px; }
-    .case { min-height: 44px; }
+    .case, .duree input { min-height: 44px; }
     .touches.compact .touche { min-height: 52px; }
     .alerte button { min-height: 44px; }
   }
@@ -574,6 +577,11 @@ const GROUPES = [
     { c: "bt off", nom: "Couper le Bluetooth", aide: "Au prochain démarrage : sa mémoire va aux connexions HTTPS" },
     { c: "bt on", nom: "Rallumer le Bluetooth", aide: "Au prochain démarrage" },
   ] },
+  { titre: "Envoi des mesures", duree: true, touches: [
+    { c: "envoi pause 10", nom: "Pause envoi", aide: "Suspend l'envoi vers AirCarto, mesures gardées", pause: true },
+    { c: "envoi reprise", nom: "Reprise envoi", aide: "Relance l'envoi tout de suite" },
+    { c: "envoi", nom: "État envoi", aide: "Pause en cours, mesures en attente", large: true },
+  ] },
   { titre: "Calibrage (station de référence)", touches: [
     { c: "correction", nom: "État du calibrage", aide: "Coefficients reçus, brut → affiché", large: true },
     { c: "correction on", nom: "Écran corrigé", aide: "Valeurs calibrées à l'écran" },
@@ -693,9 +701,32 @@ function construireTouches() {
       b.addEventListener("click", () => appui(t));
       grille.append(b);
     }
-    s.append(h, grille);
+    s.append(h);
+    if (g.duree) s.append(champDuree(g));
+    s.append(grille);
     zone.append(s);
   }
+}
+// Durée de la pause d'envoi (1 à 30 min, bornes de la carte) : la touche « Pause envoi » envoie « envoi pause N ».
+function champDuree(g) {
+  const t = g.touches.find((x) => x.pause);
+  const lab = document.createElement("label"); lab.className = "duree";
+  const txt = document.createElement("span"); txt.textContent = "Durée de la pause";
+  const champ = document.createElement("input");
+  champ.type = "number"; champ.min = "1"; champ.max = "30"; champ.step = "1"; champ.value = "10"; champ.inputMode = "numeric";
+  champ.setAttribute("aria-label", "Durée de la pause d'envoi en minutes (1 à 30)");
+  const unite = document.createElement("span"); unite.textContent = "min (1 à 30)";
+  champ.addEventListener("input", () => {
+    const n = Math.min(30, Math.max(1, Math.round(Number(champ.value)) || 10));
+    delete toucheDe[t.c];
+    t.c = "envoi pause " + n;
+    toucheDe[t.c] = t;
+    t.bouton.querySelector("code").textContent = t.c;
+    t.bouton.title = "Envoie « " + t.c + " » à la carte";
+  });
+  champ.addEventListener("change", () => { champ.value = String(Math.min(30, Math.max(1, Math.round(Number(champ.value)) || 10))); });
+  lab.append(txt, champ, unite);
+  return lab;
 }
 // Commande « prudente » : premier appui = demande de confirmation sur la touche elle-même (4 s), second = envoi.
 function appui(t) {

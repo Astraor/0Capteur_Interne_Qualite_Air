@@ -29,6 +29,7 @@ export const COMMANDES_AUTORISEES = [
   "aide", "help", "status", "verbose on", "verbose off", "reboot",
   "wifi scan", "wifi connect", "maj", "maj installer", "maj retour", "diag", "diag relais", "diag tls", "plantages",   // plantages : historique en lecture seule ; diag : liaison avec le relais
   "correction", "correction on", "correction off",   // calibrage de l'écran (station de référence) : sans effet sur les envois
+  "envoi", "envoi reprise",   // état / reprise de l'envoi vers AirCarto (« envoi pause N », 1 à 30 min : voir refusCommande)
   "bt off", "bt on",   // Bluetooth coupé / rallumé au prochain démarrage (mémoire) ; revient seul si le relais se tait 30 min
   "page", ...["suivante", "+", "precedente", "précédente", "-", "fixe", "auto", ...NOMS_PAGES].map((m) => "page " + m),
   ...SUJETS_AIDE.flatMap((s) => ["aide " + s, "help " + s]),
@@ -65,6 +66,7 @@ export function normaliser(cmd) {
 export function refusCommande(texte) {
   if (!texte || texte.length > 100) return { erreur: "commande vide ou trop longue", statut: 400 };
   if (COMMANDES_AUTORISEES.includes(texte)) return null;
+  if (/^envoi pause (?:[1-9]|[12]\d|30)$/.test(texte)) return null;   // pause d'envoi bornée à 30 min (comme la carte)
   const mot = texte.split(" ")[0];
   if (MOTS_USB.includes(mot)) {
     return { erreur: `« ${mot} … » : réservée au câble USB (Wi-Fi, clé, relais, jeton, Bluetooth, effacements). ` +
