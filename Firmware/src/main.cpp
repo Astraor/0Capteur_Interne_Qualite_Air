@@ -4788,6 +4788,8 @@ struct DiagMaj {
   uint16_t tranches, reprises;  // tranches demandées, tranches à refaire
   uint32_t partie;              // dernière taille de tranche
   uint16_t neuves;              // tranches qui ont dû ouvrir une connexion neuve (poignée de main ~6 s)
+  uint32_t msEntete, msCorps;   // temps à attendre la réponse (requête -> en-têtes) et à lire son corps
+  uint16_t enBloc;              // tranches lues par blocs (le reste : ancienne lecture octet par octet)
   uint32_t msTranches, msFlash; // temps passé sur les tranches (réseau + relais + écriture) et, dedans, à écrire en flash
   char connexion[16];           // en-tête « Connection » de la dernière tranche
   uint8_t tentee;               // 1 : une tentative a eu lieu depuis le démarrage
@@ -5024,10 +5026,10 @@ class FluxMaj : public Stream {
 // (des dizaines de µs), soit ~20 Ko/s au maximum quelle que soit la qualité du Wi-Fi. Ici, un seul read() par bloc de
 // 1460 octets (même mémoire temporaire que writeToStream). Sans taille annoncée (réponse « chunked ») ou sans mémoire :
 // l'ancienne méthode.
-static void lireCorpsEnBloc(HTTPClient& http, FluxMaj& flux) {
+static bool lireCorpsEnBloc(HTTPClient& http, FluxMaj& flux) {
   int restant = http.getSize();
   uint8_t* tampon = restant > 0 ? (uint8_t*)heap_caps_malloc(1460, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL) : nullptr;
-  if (tampon == nullptr) { http.writeToStream(&flux); return; }
+  if (tampon == nullptr) { http.writeToStream(&flux); return false; }
   unsigned long tDonnee = millis();
   while (flux.ok && restant > 0) {
     int dispo = clientRelais.available();
@@ -5045,6 +5047,7 @@ static void lireCorpsEnBloc(HTTPClient& http, FluxMaj& flux) {
     restant -= lu;
   }
   heap_caps_free(tampon);
+  return true;
 }
 
 // Commande « maj » : cherche la dernière version publiée ; installer = true : la télécharge et l'installe.
@@ -5197,10 +5200,14 @@ static void verifierMiseAJour(bool installer) {
     if (ouvrirRequete(http, chemin.c_str(), true)) {
       http.setTimeout(20000);
       http.collectHeaders(CLES_TRANCHE, 1);
+      const unsigned long tGet = millis();
       codePartie = http.GET();
+      diagMaj.msEntete += millis() - tGet;
       if (codePartie == 200) {
         snprintf(diagMaj.connexion, sizeof(diagMaj.connexion), "%s", http.header("Connection").c_str());
-        lireCorpsEnBloc(http, flux);
+        const unsigned long tCorps = millis();
+        if (lireCorpsEnBloc(http, flux)) diagMaj.enBloc++;
+        diagMaj.msCorps += millis() - tCorps;
       }
       http.end();
     } else codePartie = HTTPC_ERROR_CONNECTION_REFUSED;
@@ -5237,10 +5244,11 @@ static void verifierMiseAJour(bool installer) {
     // Résumé gardé dans le journal : montre où part le temps (réseau, relais, flash) sans attendre « diag relais »
     // (effacé par le redémarrage qui suit une mise à jour réussie).
     const unsigned long ms = millis() - tTelechargement;
-    Console.printf("Téléchargement terminé : %lu octets en %lu s (%lu Ko/s) | %u tranches, %u connexions neuves, %u refaites | flash %lu s | Wi-Fi sans veille : %s\n",
+    Console.printf("Téléchargement terminé : %lu octets en %lu s (%lu Ko/s) | %u tranches, %u connexions neuves, %u refaites | flash %lu s | attente des réponses %lu s, lecture des corps %lu s (%u tranches par blocs) | Wi-Fi sans veille : %s\n",
                    (unsigned long)flux.recu, ms / 1000UL, ms ? (unsigned long)(flux.recu * 1000ULL / 1024ULL / ms) : 0UL,
                    (unsigned)diagMaj.tranches, (unsigned)diagMaj.neuves, (unsigned)diagMaj.reprises,
-                   (unsigned long)(diagMaj.msFlash / 1000UL), wifiSansVeille.change ? "oui" : "non");
+                   (unsigned long)(diagMaj.msFlash / 1000UL), (unsigned long)(diagMaj.msEntete / 1000UL), (unsigned long)(diagMaj.msCorps / 1000UL),
+                   (unsigned)diagMaj.enBloc, wifiSansVeille.change ? "oui" : "non");
   }
   majEtape("vérification de l'image");
   diagMaj.recu = flux.recu;
