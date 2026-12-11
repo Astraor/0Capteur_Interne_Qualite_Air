@@ -4774,6 +4774,9 @@ static bool synchroniserRelais() {
   return true;
 }
 
+#if BLUETOOTH_ACTIF
+extern volatile bool btConnecte;   // (section BLUETOOTH, plus bas)
+#endif
 // Reçoit le programme téléchargé morceau par morceau : calcule son empreinte et l'écrit dans l'autre emplacement.
 class FluxMaj : public Stream {
  public:
@@ -4925,6 +4928,22 @@ static void verifierMiseAJour(bool installer) {
   majEtape("téléchargement");
   Console.printf("Téléchargement de %lu octets vers %s...\n", (unsigned long)taille, cible->label);
   FluxMaj flux(taille, ota);
+  // Pendant le téléchargement seulement : Wi-Fi sans économie d'énergie. En veille modem, le point d'accès garde les
+  // paquets jusqu'à la balise suivante (~100 ms) : avec la petite fenêtre TCP de la carte, chaque aller-retour d'acquittement
+  // attend ce réveil et le débit s'effondre. Remis comme avant à la sortie de la fonction (quelle qu'en soit la cause).
+  // Gardé tel quel si un téléphone est connecté en Bluetooth (la radio partagée a besoin de l'économie d'énergie).
+  struct WifiSansVeille {
+    wifi_ps_type_t avant = WIFI_PS_MIN_MODEM;
+    bool change = false;
+    WifiSansVeille() {
+#if BLUETOOTH_ACTIF
+      if (btConnecte) return;
+#endif
+      if (esp_wifi_get_ps(&avant) == ESP_OK && avant != WIFI_PS_NONE && esp_wifi_set_ps(WIFI_PS_NONE) == ESP_OK) change = true;
+    }
+    ~WifiSansVeille() { if (change) esp_wifi_set_ps(avant); }
+  } wifiSansVeille;
+  const unsigned long tTelechargement = millis();
   // Par tranches de PARTIE_OCTETS sur la connexion gardée ouverte : le relais ne donne la tranche suivante qu'une fois la
   // précédente reçue et écrite ici, donc la barre de la console suit ce que la carte a vraiment reçu (en un seul flux,
   // Cloudflare met tout le fichier en mémoire tampon en une seconde et la barre sautait à 100 %). Coût : un aller-retour
@@ -4986,6 +5005,15 @@ static void verifierMiseAJour(bool installer) {
     }
     clientRelais.stop();       // nouvelle connexion pour le nouvel essai
     delay(500);
+  }
+  {
+    // Résumé gardé dans le journal : montre où part le temps (réseau, relais, flash) sans attendre « diag relais »
+    // (effacé par le redémarrage qui suit une mise à jour réussie).
+    const unsigned long ms = millis() - tTelechargement;
+    Console.printf("Téléchargement terminé : %lu octets en %lu s (%lu Ko/s) | %u tranches, %u connexions neuves, %u refaites | flash %lu s | Wi-Fi sans veille : %s\n",
+                   (unsigned long)flux.recu, ms / 1000UL, ms ? (unsigned long)(flux.recu * 1000ULL / 1024ULL / ms) : 0UL,
+                   (unsigned)diagMaj.tranches, (unsigned)diagMaj.neuves, (unsigned)diagMaj.reprises,
+                   (unsigned long)(diagMaj.msFlash / 1000UL), wifiSansVeille.change ? "oui" : "non");
   }
   majEtape("vérification de l'image");
   diagMaj.recu = flux.recu;
@@ -5457,7 +5485,11 @@ void btEnvoyer(unsigned long now) {
         codeAppairage = 0;
         LOG("Bluetooth : connexion fantôme effacée.\n");
       }
-      if (!btConnecte && !NimBLEDevice::getAdvertising()->isAdvertising() && NimBLEDevice::startAdvertising())
+      // Téléchargement d'une mise à jour en cours : pas de diffusion (la radio est partagée avec le Wi-Fi, chaque annonce
+      // Bluetooth lui prend du temps) ; elle reprend toute seule à la fin (majProgression repasse à 0xFF).
+      if (majProgression <= 100) {
+        if (!btConnecte && NimBLEDevice::getAdvertising()->isAdvertising()) NimBLEDevice::getAdvertising()->stop();
+      } else if (!btConnecte && !NimBLEDevice::getAdvertising()->isAdvertising() && NimBLEDevice::startAdvertising())
         LOG("Bluetooth : diffusion relancée.\n");
     } else {
       incoherences = 0;

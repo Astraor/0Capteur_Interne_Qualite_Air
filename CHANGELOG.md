@@ -137,6 +137,11 @@ La fiche de métrologie décrit ces colonnes. Fichiers : `js/station-calibrage.j
   doit rouvrir une connexion, 64 Ko sinon) et `diag relais` détaille le téléchargement : débit moyen, nombre de connexions
   neuves, en-tête `Connection` de la dernière tranche, temps passé sur les tranches et temps passé à écrire en flash, pour
   savoir si le temps part dans la poignée de main, le réseau ou l'écriture.
+- **Téléchargement de la mise à jour : Wi-Fi sans veille et Bluetooth au repos** : pendant le téléchargement seulement, la carte
+  coupe l'économie d'énergie du Wi-Fi (le point d'accès retenait chaque paquet jusqu'à la balise suivante, ce qui bridait le
+  débit) et cesse d'annoncer sa présence en Bluetooth (radio partagée) ; tout est remis à la fin. Si un téléphone est connecté
+  en Bluetooth, le Wi-Fi garde son économie d'énergie. Un résumé (débit, tranches, connexions neuves, temps d'écriture en flash)
+  est écrit dans le journal à la fin du téléchargement, car `diag relais` est effacé par le redémarrage.
 - **Messages de commande plus sobres** : le préfixe « Bien reçu : » est retiré ; le message d'accusé (redémarrage, recherche ou
   installation de mise à jour, retour arrière) est conservé, sans ce préfixe.
 - **Bandeau « Prochain en retard »** : ambre foncé en thème clair (le jaune de l'indice était illisible sur fond blanc).
