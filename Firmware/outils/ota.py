@@ -10,11 +10,17 @@
 #     avec l'outil « gh » (GitHub CLI). La clé privée reste sur le poste de développement : volontairement, elle n'est pas confiée à GitHub Actions.
 #  4. « pio run -t cles » (une seule fois) : crée la paire de clés. La clé PRIVÉE reste sur le poste de développement
 #     (jamais dans git, en conserver une copie de sauvegarde) ; la clé PUBLIQUE va dans src/cle_ota.h, compilée dans le programme de la carte.
+#  5. ARCHIVE DES PROGRAMMES : après chaque compilation, une copie de firmware.elf est rangée dans Firmware/elf/
+#     (<version>_<empreinte>.elf, hors git, les ELF_GARDES plus récents). C'est le seul fichier qui traduit les adresses
+#     d'un plantage en lignes de code, et il change à chaque compilation : la carte affiche l'empreinte du sien
+#     (« status », détail des plantages), outils/plantage.py retrouve le bon fichier avec.
+#  6. « pio run -t plantage » : lit par le câble USB le vidage mémoire complet du dernier plantage (outils/plantage.py vidage).
 #
 # Signature : ECDSA P-256 + SHA-256, écrite ici en Python pur (aucun paquet à installer), vérifiée sur la carte par
 # mbedtls. Message signé : "MAIR-OTA|<version>|<taille>|<sha256>".
 import base64
 import datetime
+import glob
 import hashlib
 import hmac
 import json
@@ -243,9 +249,31 @@ if env is not None:
 
     VERSION = ecrire_version_si_besoin(SRC)
 
+    ELF_GARDES = 20   # (un firmware.elf fait plusieurs Mo : les plus anciens sont supprimés)
+
+    def archiver_elf(version):
+        elf = env.subst("$BUILD_DIR/${PROGNAME}.elf")
+        if not os.path.isfile(elf):
+            return
+        # même empreinte que celle qu'ESP-IDF grave dans le programme (esptool elf2image --elf-sha256-offset) : SHA-256 du .elf
+        sha = hashlib.sha256(open(elf, "rb").read()).hexdigest()
+        dossier = os.path.join(PROJET, "elf")
+        os.makedirs(dossier, exist_ok=True)
+        cible = os.path.join(dossier, "%d_%s.elf" % (version, sha[:16]))
+        if not os.path.exists(cible):
+            shutil.copyfile(elf, cible)
+        anciens = sorted(glob.glob(os.path.join(dossier, "*.elf")), key=os.path.getmtime)
+        for f in anciens[:-ELF_GARDES]:
+            os.remove(f)
+        print("Plantages : firmware.elf archivé -> Firmware/elf/%s (empreinte affichée par la carte : %s)" % (os.path.basename(cible), sha[:16]))
+
     def apres_compilation(source, target, env):
         binaire = str(target[0])
         version = lire_version(os.path.join(SRC, "version_fw.h"))
+        try:
+            archiver_elf(version)
+        except OSError as e:
+            print("Plantages : archive de firmware.elf impossible (%s)." % e)
         if not os.path.exists(CLE_PRIVEE):
             print("OTA : pas de clé privée (pio run -t cles) : programme NON signé, mise à jour à distance impossible.")
             return
@@ -295,6 +323,21 @@ if env is not None:
 
     env.AddCustomTarget("publier", "$BUILD_DIR/${PROGNAME}.bin", publier, title="Publier la release",
                         description="Compile, signe et publie la release GitHub (outil gh requis)")
+
+    def lire_plantage(*args, **kwargs):
+        import subprocess
+        port = env.subst("$UPLOAD_PORT")
+        cmd = [env.subst("$PYTHONEXE"), os.path.join(PROJET, "outils", "plantage.py"), "vidage"]
+        if port:
+            cmd += ["--port", port]
+        try:
+            cmd += ["--outils", os.path.join(env.PioPlatform().get_package_dir("toolchain-xtensa-esp32"), "bin")]
+        except Exception:
+            pass
+        subprocess.run(cmd)
+
+    env.AddCustomTarget("plantage", None, lire_plantage, title="Lire le dernier plantage",
+                        description="Lit par USB le vidage mémoire complet du dernier plantage et l'analyse (outils/plantage.py)")
 
     env.AddCustomTarget("cles", None, generer_cles, title="Clés OTA",
                         description="Crée la clé de signature des mises à jour (une seule fois)")

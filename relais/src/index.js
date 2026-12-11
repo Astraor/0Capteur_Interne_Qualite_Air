@@ -28,6 +28,7 @@ export const SUJETS_AIDE = ["page", "pages", "ecran", "écran", "lum", "nuit", "
 export const COMMANDES_AUTORISEES = [
   "aide", "help", "status", "verbose on", "verbose off", "reboot",
   "wifi scan", "wifi connect", "maj", "maj installer", "maj retour", "diag", "diag relais", "diag tls", "plantages",   // plantages : historique en lecture seule ; diag : liaison avec le relais
+  "plantages detail", "plantages reseau", "plantages journal", "diag lwip",   // diagnostic détaillé des plantages : lecture seule
   "correction", "correction on", "correction off",   // calibrage de l'écran (station de référence) : sans effet sur les envois
   "envoi", "envoi reprise",   // état / reprise de l'envoi vers AirCarto (« envoi pause N », 1 à 30 min : voir refusCommande)
   "bt off", "bt on",   // Bluetooth coupé / rallumé au prochain démarrage (mémoire) ; revient seul si le relais se tait 30 min

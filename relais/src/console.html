@@ -591,7 +591,11 @@ const GROUPES = [
     { c: "diag relais", nom: "Diagnostic de la liaison", aide: "Cause des échecs, connexion gardée, mémoire, plantages, dernière mise à jour", large: true },
     { c: "diag tls", nom: "Tester les connexions chiffrées", aide: "AirCarto et relais : certificats, mémoire (~20 s)",
       attente: 300, large: true },
-    { c: "plantages", nom: "Historique des plantages", aide: "Les 6 derniers : tâche, adresse, durée avant le plantage", large: true },
+    { c: "plantages", nom: "Historique des plantages", aide: "Les 6 derniers, et le résumé détaillé du dernier", large: true },
+    { c: "plantages detail", nom: "Détail du dernier plantage", aide: "Registres, pile, appels de chaque tâche, interface réseau" },
+    { c: "plantages reseau", nom: "Réseau au plantage", aide: "Envoi UDP et DNS en cours, appels lwIP hors tiT" },
+    { c: "plantages journal", nom: "Journal réseau avant le plantage", aide: "Wi-Fi, coupures, DHCP, DNS, UDP, à la milliseconde" },
+    { c: "diag lwip", nom: "Réseau en direct", aide: "Journal réseau de ce démarrage, appels lwIP hors de la tâche tiT", large: true },
   ] },
   { titre: "Programme", touches: [
     { c: "maj", nom: "Chercher une mise à jour", aide: "Compare avec la dernière version publiée", attente: 30 },

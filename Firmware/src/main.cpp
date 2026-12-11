@@ -252,6 +252,7 @@
 #if __has_include("version_fw.h")
 #include "version_fw.h"
 #endif
+#include "diag_plantage.h"    // diagnostic détaillé des plantages (registres, tâches, journal réseau lwIP, core dump)
 #ifndef FW_VERSION
 #define FW_VERSION 0UL
 #endif
@@ -1698,13 +1699,18 @@ unsigned long delaiConnexion(int8_t i) {
 static bool prendreVerrouTls(uint32_t ms);
 static void rendreVerrouTls();
 #endif
-static void coupureSure() {
+// appelant : qui demande la coupure (noté dans le journal réseau du diagnostic des plantages, diag_plantage.h)
+static void coupureSure(uint8_t appelant) {
 #if WIFI_ACTIVE
 #if AIRCARTO_HTTPS || CONSOLE_DISTANTE
   const bool pris = prendreVerrouTls(2000);
+#else
+  const bool pris = true;
 #endif
+  diagNoterCoupure(true, appelant, pris);
   WiFi.disconnect(false, false);
   delay(300);
+  diagNoterCoupure(false, appelant, pris);
 #if AIRCARTO_HTTPS || CONSOLE_DISTANTE
   if (pris) rendreVerrouTls();
 #endif
@@ -1723,7 +1729,7 @@ void lancerConnexion(int8_t i) {
   if (avecBssid) apCourant = candidats[idxCandidat];
   else apCourant.bssidOk = false;
   reseauCourant = i;
-  coupureSure();
+  coupureSure(COUPURE_LANCER_CONNEXION);
   raisonDeco = 0;
   bool entreprise = r.eapId.length() > 0;
   if (entreprise) {
@@ -1759,6 +1765,7 @@ void lancerConnexion(int8_t i) {
     esp_wifi_sta_wpa2_ent_disable();
   }
   // (mot de passe donné ici seulement pour un Wi-Fi classique : celui de l'ENT est déjà passé au mode entreprise)
+  diagNoterAction(ACTION_WIFI_BEGIN, avecBssid ? apCourant.canal : 0);
   WiFi.begin(r.ssid.c_str(), (!entreprise && r.mdp.length()) ? r.mdp.c_str() : nullptr,
              avecBssid ? apCourant.canal : 0, avecBssid ? apCourant.bssid : nullptr);
   etatWifi = WIFI_CONNEXION;
@@ -1793,7 +1800,7 @@ void journaliserEchecWifi(uint8_t r) {
 // Lance une recherche des réseaux visibles (asynchrone : la carte continue de tourner)
 void lancerScan() {
 #if WIFI_ACTIVE
-  coupureSure();
+  coupureSure(COUPURE_LANCER_SCAN);
   WiFi.scanDelete();
   WiFi.enableSTA(true);
   // Le scan est lancé directement dans le pilote (et non par WiFi.scanNetworks) : la bibliothèque abandonne sa propre
@@ -1807,6 +1814,7 @@ void lancerScan() {
   cfg.scan_time.active.max = WIFI_SCAN_MS_CANAL;
   scanFini = false;
   erreurLancerScan = esp_wifi_scan_start(&cfg, false);
+  diagNoterAction(ACTION_SCAN_LANCE, (int32_t)erreurLancerScan);
   if (erreurLancerScan != ESP_OK) scanFini = true;   // pas de scan en cours : la machine à états passe aussitôt à la suite
   etatWifi = WIFI_SCAN;
   tEtatWifi = millis();
@@ -2015,6 +2023,7 @@ bool eapEnPause(uint8_t i) {
 
 void connexionReussie() {
   etatWifi = WIFI_CONNECTE;
+  diagNoterAction(ACTION_CONNEXION_REUSSIE, WiFi.RSSI());
   if (reseauCourant >= 0) { refusEap[reseauCourant] = 0; tBlocageEap[reseauCourant] = 0; }
   if (essaiSansCert && reseauCourant >= 0 && estEntreprise(reseauCourant)) {
     Console.println("eduroam : connecté SANS vérifier le certificat. C'est donc ca_eduroam.h qui bloque (l'université a "
@@ -2042,7 +2051,7 @@ void finTentatives(unsigned long now) {
     Console.println("eduroam : test sans certificat impossible (réseau introuvable ou sans réponse). Réessayez à proximité d'une borne.");
   }
   if (rescannerApresEchec) { lancerScan(); return; }  // coupure : le même réseau ne répond plus, on cherche ailleurs
-  coupureSure();
+  coupureSure(COUPURE_FIN_TENTATIVES);
   if (wifiInteractif || verbose)
     Console.printf("Wi-Fi : aucun réseau connu joignable. Nouvel essai dans %lu s ('wifi scan' pour voir les réseaux).\n",
                   pauseWifiMs() / 1000UL);
@@ -2059,7 +2068,7 @@ void relancerWifi(bool interactif) {
   nbPausesWifi = 0;           // (pause de nouveau à 30 s)
   tVisibleDepuis = 0;         // le compte à rebours d'1 h repart (nouveau réseau, nouveau mot de passe : on lui laisse sa chance)
   if (nbReseaux == 0) {
-    coupureSure();
+    coupureSure(COUPURE_AUCUN_RESEAU);
     etatWifi = WIFI_INACTIF;
     reseauCourant = -1;
     aRedessiner = true;
@@ -2145,7 +2154,7 @@ void gererWiFi(unsigned long now) {
       // encore l'ancienne connexion ouverte et refuse souvent le 1er essai (délai, « occupé »), le 2e passe. C'est
       // ce que faisait à la main « wifi connect » ; avant, la carte attendait 30 s, puis ne refaisait qu'UN essai,
       // refusé à son tour (le pilote ne retente plus seul : reconnexion automatique coupée).
-      coupureSure();
+      coupureSure(COUPURE_ECHEC_CONNEXION);
       // (sauf réseau introuvable alors qu'il n'avait pas été vu au scan : essai « à l'aveugle », inutile de doubler)
       if (essaiCandidat == 0 && !(r == WIFI_REASON_NO_AP_FOUND && !apCourant.bssidOk)) {
         etatWifi = WIFI_REESSAI;
@@ -2169,12 +2178,14 @@ void gererWiFi(unsigned long now) {
       if (demandeReconnexion) {   // connecté en apparence, mais plus rien ne passe : on refait la connexion
         demandeReconnexion = false;
         nbCoupuresWifi++;
+        diagNoterAction(ACTION_RECONNEXION_SERVEUR, 0);
         Console.println("Wi-Fi connecté mais le serveur ne répond plus : reconnexion...");
         relancerWifi(false);
         return;
       }
       if (WiFi.status() == WL_CONNECTED) return;
       nbCoupuresWifi++;
+      diagNoterAction(ACTION_WIFI_PERDU, raisonDeco);
       Console.printf("Wi-Fi perdu (%s) : reconnexion...\n", raisonLongue(raisonDeco));
       // on retente d'abord le même réseau ; s'il ne revient pas, on rescanne
       nbCandidats = 1;
@@ -2310,9 +2321,12 @@ static void IRAM_ATTR noterPlantage(void* frame) {
   t->appels[n++] = t->pc;
   while (n < TRACE_NB_APPELS) {
     uint32_t pc = (suivant & 0x3FFFFFFFUL) | 0x40000000UL;
-    if (pc < 0x40080000UL || pc >= 0x400C0000UL + 0x40000UL) break;      // hors du programme
+    // hors du programme (ROM, IRAM, puis flash jusqu'à 0x40400000 : l'ancienne limite à 0x40100000 coupait la pile des
+    // appels dès le premier appel situé dans la flash au-delà du 1er Mo, là où se trouvent lwIP et notre programme)
+    if (pc < 0x40000000UL || pc >= 0x40400000UL) break;
     t->appels[n++] = pc;
-    if (sp < 0x3FFA0000UL || sp >= 0x40000000UL || (sp & 3) || sp < 16) break;   // pile hors de la mémoire
+    // pile hors de la mémoire de données (même contrôle qu'esp_backtrace : une lecture ailleurs referait un plantage)
+    if (sp < 0x3FFAE010UL || sp > 0x3FFFFFF0UL || (sp & 0xF)) break;
     uint32_t sp2 = *(volatile uint32_t*)(sp - 12);
     suivant = *(volatile uint32_t*)(sp - 16);
     if (sp2 <= sp) break;                                                    // la pile doit monter
@@ -2326,13 +2340,16 @@ static void IRAM_ATTR noterPlantage(void* frame) {
 extern "C" {
 void __real_panicHandler(void*) __attribute__((weak));
 void __real_xt_unhandled_exception(void*) __attribute__((weak));
+// Un plantage pendant la capture elle-même (ou les deux cœurs à la fois) ne refait pas la capture : ESP-IDF prend la
+// main tout de suite (rapport sur le câble, vidage mémoire complet en flash, redémarrage).
+static DRAM_ATTR volatile bool captureEnCours = false;
 void IRAM_ATTR __wrap_panicHandler(void* frame) {
-  noterPlantage(frame);
+  if (!captureEnCours) { captureEnCours = true; noterPlantage(frame); diagIramPanique(frame); }
   if (__real_panicHandler) __real_panicHandler(frame);
   for (;;) {}
 }
 void IRAM_ATTR __wrap_xt_unhandled_exception(void* frame) {
-  noterPlantage(frame);
+  if (!captureEnCours) { captureEnCours = true; noterPlantage(frame); diagIramPanique(frame); }
   if (__real_xt_unhandled_exception) __real_xt_unhandled_exception(frame);
   for (;;) {}
 }
@@ -3332,9 +3349,14 @@ static bool prendreVerrouTls(uint32_t ms) {
   verrouTlsDemande = true;
   const bool pris = xSemaphoreTake(mutexTls, pdMS_TO_TICKS(ms)) == pdTRUE;
   verrouTlsDemande = false;
+  if (pris) diagNoterAction(ACTION_VERROU_TLS_PRIS, 0);
   return pris;
 }
-static void rendreVerrouTls() { if (mutexTls) xSemaphoreGive(mutexTls); }
+static void rendreVerrouTls() {
+  if (!mutexTls) return;
+  diagNoterAction(ACTION_VERROU_TLS_RENDU, 0);
+  xSemaphoreGive(mutexTls);
+}
 // Échange HTTPS reporté faute de mémoire : message commun à AirCarto et au relais (debut = qui reporte quoi).
 static void signalerMemoireTls(const char* debut) {
   Console.printf("%smémoire insuffisante pour HTTPS (libre %u, plus grand bloc %u octets, réserve %u/%u).\n", debut,
@@ -4946,6 +4968,7 @@ static void diagnosticRelais() {
   Console.printf("dernier redémarrage : cause %d (%s)%s%s\n", (int)esp_reset_reason(), texteCauseRedemarrage(esp_reset_reason()),
                  textePlantageDernier.length() ? " | " : "", textePlantageDernier.c_str());
   historiquePlantagesAfficher(3);
+  Console.println("détail du dernier plantage : « plantages detail », « plantages reseau », « plantages journal » ; réseau en direct : « diag lwip »");
   // 6. dernière mise à jour
   if (!diagMaj.tentee) {
     Console.println("mise à jour : aucune tentative depuis le démarrage");
@@ -7739,6 +7762,7 @@ void afficherAideDistante(uint8_t source) {
   Console.println("           page co2 | aerer | pm1 | pm2.5 | pm10 | atmo | courbe | wifi | etat");
   if (bt) Console.println("           lum | lum + | lum - | lum jour|nuit <1..10> | lum defaut | nuit <début> <fin> | nuit off");
   Console.println("  Carte    status | verbose on | verbose off | reboot | plantages | plantages effacer");
+  Console.println("           plantages detail | plantages reseau | plantages journal | diag lwip   (diagnostic des plantages)");
   Console.println("  Calibrage (station de référence)   correction | correction on | correction off");
   Console.println("  Mémoire  bt off | bt on   (Bluetooth coupé / rallumé au prochain démarrage, puis reboot)");
   Console.println("  Réseau   wifi scan | wifi connect | diag relais | diag tls");
@@ -7761,6 +7785,12 @@ void afficherAide(uint8_t source) {
     "  status                état de la carte (réseau, file d'attente, clé...)",
     "  verbose on|off        active / coupe l'affichage automatique des mesures",
     "  reboot                redémarre la carte",
+    "  plantages             historique des plantages + résumé détaillé du dernier (tâche, registres, réseau)",
+    "  plantages detail      dernier plantage : registres, pile, appels de chaque tâche, interface réseau, core dump",
+    "  plantages reseau      dernier plantage : envoi UDP et résolution DNS en cours, appels lwIP hors tiT, derniers événements",
+    "  plantages journal     dernier plantage : journal réseau d'avant (Wi-Fi, coupures, DHCP, DNS, UDP, à la ms)",
+    "  plantages effacer     efface l'historique et le détail (câble USB / Bluetooth)",
+    "  diag lwip             journal réseau du démarrage en cours, envois UDP / DNS, appels lwIP hors de la tâche tiT",
     "  correction [on|off]   calibrage de l'écran (station de référence, reçu par le relais) : état | active | coupe",
     "  bt off | bt on        Bluetooth coupé (mémoire rendue) / rallumé, au prochain démarrage ; aussi à distance",
     " Réseau",
@@ -7983,6 +8013,8 @@ void afficherStatus() {
                 : nbLignesAttente == 0 ? " (en direct)" : lotsUtilisables() ? " (en direct, retard renvoyé par lots)" : " (rattrapage du retard)");
   Console.printf("alimentation : %s\n", estSurSecteur ? "secteur" : "batterie");
   Console.printf("affichage détaillé : %s\n", verbose ? "oui" : "non");
+  Console.printf("empreinte du programme (ELF SHA256) : %s | fichier pour traduire les adresses : Firmware/elf/%lu_%s.elf\n",
+                 diagElfSha(), (unsigned long)FW_VERSION, diagElfSha());
   Console.printf("version du programme : %lu", (unsigned long)FW_VERSION);
 #if CONSOLE_DISTANTE
   const esp_partition_t* part = esp_ota_get_running_partition();
@@ -8391,8 +8423,18 @@ void executerCommande(const String &cmd) {
 #endif
   } else if (bas == "plantages") {
     historiquePlantagesAfficher(HIST_PLANTAGES_MAX);
+    diagAfficherResume(Console);
+  } else if (bas == "plantages detail") {   // aussi à distance (lecture seule)
+    diagAfficherDetail(Console);
+  } else if (bas == "plantages reseau") {   // aussi à distance (lecture seule)
+    diagAfficherReseauPlantage(Console);
+  } else if (bas == "plantages journal") {  // aussi à distance (lecture seule)
+    diagAfficherJournalPlantage(Console);
+  } else if (bas == "diag lwip") {          // aussi à distance (lecture seule)
+    diagAfficherLwipEnCours(Console);
   } else if (bas == "plantages effacer") {   // câble USB / Bluetooth seulement (pas dans la liste blanche à distance)
     historiquePlantagesEffacer();
+    diagEffacer();
   } else if (bas == "diag" || bas == "diag relais") {   // aussi à distance : lecture seule, sans HTTPS, aucun secret
     diagnosticRelais();
   } else if (bas == "diag tls") {   // aussi à distance (lecture seule, aucun secret) : une fois par 5 min
@@ -8566,6 +8608,7 @@ bool commandeAutoriseeADistance(const String &bas) {
   static const char* const AUTORISEES[] = {
     "aide", "help", "status", "verbose on", "verbose off", "reboot",
     "wifi scan", "wifi connect", "maj", "maj installer", "maj retour", "diag", "diag relais", "diag tls", "plantages",
+    "plantages detail", "plantages reseau", "plantages journal", "diag lwip",   // diagnostic des plantages : lecture seule
     "envoi", "envoi reprise",
     "correction", "correction on", "correction off",  // calibrage de l'ÉCRAN : sans effet sur les mesures envoyées
     "bt off", "bt on"   // Bluetooth coupé / rallumé au prochain démarrage (mémoire) ; il revient seul si le relais se tait
@@ -8797,6 +8840,12 @@ void setup() {
   Console.printf("\n=== La Bonne M'Air | démarrage : %s (cause %d) ===\n", texteCauseRedemarrage(esp_reset_reason()),
                  (int)esp_reset_reason());
   lireTracePlantage();   // cause 4 (plantage) : où, dans quelle tâche, avec quels appels
+  {
+    const esp_reset_reason_t r = esp_reset_reason();
+    // détail du plantage (registres, tâches, journal réseau) : enregistré en NVS, écrit sur le câble USB ; puis le
+    // journal réseau repart de zéro pour ce démarrage
+    diagDemarrage(r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT, Console);
+  }
 
   mutexEnvoi = xSemaphoreCreateMutex();  // avant tout : loop() et la tâche d'envoi s'en servent
   mutexCommandes = xSemaphoreCreateMutex();   // commandes reçues par Bluetooth / relais
@@ -8832,6 +8881,7 @@ void setup() {
 #if CONSOLE_DISTANTE
   majRelaisConfigure();
   Console.printf("Version du programme : %lu%s\n", (unsigned long)FW_VERSION, otaEnEssai ? " (nouvelle, en essai)" : "");
+  Console.printf("Empreinte du programme (ELF SHA256) : %s\n", diagElfSha());
 #endif
 
   // Monte la mémoire flash comme un petit disque (true = la formate si c'est le premier démarrage).
@@ -8885,6 +8935,7 @@ void setup() {
   // AVANT l'animation de démarrage, qui la fait avancer (attendreSplash) ; l'écran montre ensuite le résultat.
   noterEtapeMem("après Bluetooth");
   initialiserWiFi();
+  diagApresWifiInit();   // journal réseau du diagnostic : événements Wi-Fi
   if (!cleOK()) Console.println("Clé du groupe absente : les mesures seront gardées en mémoire. Tapez 'aide'.");
 
   noterEtapeMem("après Wi-Fi");
@@ -8959,6 +9010,11 @@ void loop() {
     surveillerEnvois(now);
     verifierMemoire();
     memoriserHeureRtc();   // repère de l'heure pour dater un éventuel plantage (mémoire RTC, pas de flash)
+#if CONSOLE_DISTANTE
+    // résumé du plantage précédent, une fois, dans la console à distance (au démarrage, seul le câble USB l'a reçu) :
+    // après 1 min, quand le journal à distance a de la place
+    diagSurveiller(relaisConfigure && now > 60000UL && journalLong < JOURNAL_TAILLE / 3, Console);
+#endif
   }
 
   // Chaque seconde : lecture des capteurs, puis mise à jour des moyennes et des pics.

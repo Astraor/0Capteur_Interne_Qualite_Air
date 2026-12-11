@@ -28,6 +28,8 @@ Firmware/.vscode/
 Firmware/src/version_fw.h
 # Programme signé prêt à publier (firmware.bin + firmware.json : à joindre à une release GitHub)
 Firmware/ota/
+# Copies de firmware.elf (une par version, pour traduire les adresses d'un plantage) et vidages mémoire lus par USB
+Firmware/elf/
 __pycache__/
 *.pyc
 .venv/
