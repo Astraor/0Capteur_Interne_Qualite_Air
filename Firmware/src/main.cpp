@@ -1156,6 +1156,15 @@ Releve pendantes[NB_PENDANTES];
 uint8_t nbPendantes = 0;
 SemaphoreHandle_t mutexEnvoi = NULL;
 volatile bool demandeVider = false;  // commande "vider_file" : la tâche d'envoi s'en charge
+// Commande « envoi pause N » : l'envoi vers AirCarto est suspendu N minutes (30 au plus), les mesures vont en flash puis
+// repartent en lot à la reprise : sert à reproduire le renvoi d'une file à distance. Jamais gardée au redémarrage.
+volatile unsigned long pauseEnvoiJusqua = 0;   // millis() de la reprise ; 0 = pas de pause
+static inline bool envoiEnPause() {
+  unsigned long j = pauseEnvoiJusqua;
+  if (j == 0) return false;
+  if ((long)(millis() - j) >= 0) { pauseEnvoiJusqua = 0; return false; }
+  return true;
+}
 unsigned long tAttenteHeure = 0;     // depuis quand une mesure attend l'heure NTP (0 = personne n'attend)
 unsigned long tEssaiNtp = 0;         // dernier essai d'une mesure qui attend l'heure NTP
 unsigned long tDernierPush = 0;      // dernier POST : fin de sa poignée de main HTTPS (= son arrivée au serveur)
@@ -4138,7 +4147,7 @@ void gererEnvois(unsigned long now) {
     Console.println("File d'attente vidée.");
   }
 
-  bool enLigne = reseauOK() && cleOK() && (!cleInvalide || now - tCleRefusee >= ESSAI_CLE_MS);   // clé refusée : un essai / 15 min
+  bool enLigne = reseauOK() && cleOK() && !envoiEnPause() && (!cleInvalide || now - tCleRefusee >= ESSAI_CLE_MS);   // clé refusée : un essai / 15 min
 
   Releve m;
   // Pas de réseau (ou pas de clé valide) : tout ce qui attend en RAM est mis de côté en flash
@@ -7513,6 +7522,7 @@ void afficherAide(uint8_t source) {
     "  set relais <url>      adresse du relais Cloudflare (https://...workers.dev)",
     "  set jeton <jeton>     jeton secret de la carte auprès du relais (16 caractères au moins)",
     "  diag relais           (ou diag) rapport complet de la liaison avec le relais : cause des échecs, connexion gardée, mémoire, plantages, dernière mise à jour",
+    "  envoi pause <min>     suspend l'envoi 1 à 30 min (mesures gardées en flash) ; envoi reprise : relance",
     "  diag tls              teste les connexions HTTPS (AirCarto, relais) et affiche la raison d'un échec",
     " Mise à jour",
     "  maj | maj installer   cherche | installe la dernière version publiée ; maj oublier : réautorise une version refusée",
@@ -8037,6 +8047,24 @@ void executerCommande(const String &cmd) {
       Console.printf("Pas d'aide sur « %s » : voici l'aide générale.\n", sujet.substring(0, 20).c_str());
       afficherAide(sourceCommande);
     }
+  } else if (bas == "envoi" || bas == "envoi reprise" || bas.startsWith("envoi pause ")) {
+    // Pause de l'envoi : aussi à distance (bornée à 30 min, effacée au redémarrage, les mesures sont gardées en flash)
+    if (bas == "envoi reprise") {
+      pauseEnvoiJusqua = 0;
+      Console.println("Envoi repris : les mesures en attente repartent en lots.");
+    } else if (bas.startsWith("envoi pause ")) {
+      long n = bas.substring(12).toInt();
+      if (n < 1 || n > 30) {
+        Console.println("Usage : envoi pause <minutes de 1 à 30> | envoi reprise");
+      } else {
+        pauseEnvoiJusqua = (millis() + (unsigned long)n * 60000UL) | 1UL;
+        Console.printf("Envoi suspendu %ld min : les mesures sont gardées en flash puis repartent en lots ('envoi reprise' pour reprendre tout de suite).\n", n);
+      }
+    } else if (envoiEnPause()) {
+      Console.printf("Envoi suspendu encore %lu s (%u mesures en attente).\n", (pauseEnvoiJusqua - millis()) / 1000UL, (unsigned)nbLignesAttente);
+    } else {
+      Console.println("Envoi actif. 'envoi pause <minutes>' (1 à 30) le suspend, 'envoi reprise' le relance.");
+    }
   } else if (bas == "status") {
     afficherStatus();
   } else if (bas == "reboot") {
@@ -8273,11 +8301,13 @@ bool commandeAutoriseeADistance(const String &bas) {
   static const char* const AUTORISEES[] = {
     "aide", "help", "status", "verbose on", "verbose off", "reboot",
     "wifi scan", "wifi connect", "maj", "maj installer", "maj retour", "diag", "diag relais", "diag tls", "plantages",
+    "envoi", "envoi reprise",
     "correction", "correction on", "correction off",  // calibrage de l'ÉCRAN : sans effet sur les mesures envoyées
     "bt off", "bt on"   // Bluetooth coupé / rallumé au prochain démarrage (mémoire) ; il revient seul si le relais se tait
   };
   for (const char* a : AUTORISEES) if (bas == a) return true;
   if (bas.startsWith("aide ") || bas.startsWith("help ")) return bas.length() <= 30;   // aide d'un sujet (lecture seule)
+  if (bas.startsWith("envoi pause ")) return bas.length() <= 15;   // pause bornée à 30 min (voir executerCommande)
   return commandePage(bas, false);
 }
 
