@@ -177,7 +177,7 @@ export function predire(coef, x, h, f, T) {
   if (coef.modele === "enrichi") return predireEnrichi(coef, x, h, f, T);
   const hh = Number.isFinite(h) ? h : coef.h0;
   const y = coef.a * sec(x, hh, coef.k || 0) + coef.b + (coef.c || 0) * (hh - coef.h0);
-  return Math.max(0, y);
+  return Math.max(PLANCHER_ENRICHI * x, y);   // plancher relatif (voir PLANCHER_ENRICHI)
 }
 
 // Modèle enrichi (voir 8.) : une variable manquante prend sa valeur de référence (son terme vaut alors 0).

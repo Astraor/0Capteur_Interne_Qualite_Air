@@ -46,11 +46,11 @@ test("correction CO₂ : y = a·x + b", () => {
   calibrer({ co2: { a: 1.1, b: -20, applique: true } });
   assert.ok(Math.abs(corrigerMesureAvec(etat, "co2", 500, {}) - 530) < 1e-9);
 });
-test("correction PM : y = a·x + b, jamais négative ; k = 0 sans effet de l'humidité", () => {
+test("correction PM : y = a·x + b, plancher à 20 % de la brute ; k = 0 sans effet de l'humidité", () => {
   calibrer({ pm25: { a: 0.8, b: 1, h0: 50, k: 0, c: 0, applique: true } });
   assert.ok(Math.abs(corrigerMesureAvec(etat, "pm25", 10, { x_hum_pm: 70 }) - 9) < 1e-9);
   calibrer({ pm25: { a: 0.8, b: -10, h0: 50, k: 0, c: 0, applique: true } });
-  assert.equal(corrigerMesureAvec(etat, "pm25", 5, {}), 0, "plancher à 0");
+  assert.equal(corrigerMesureAvec(etat, "pm25", 5, {}), 1, "plancher à 20 % de la mesure brute (jamais 0)");
 });
 test("correction PM : l'humidité du NextPM sèche la mesure (k > 0)", () => {
   calibrer({ pm25: { a: 1, b: 0, h0: 50, k: 0.5, c: 0, applique: true } });

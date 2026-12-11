@@ -23,7 +23,7 @@ export function corrigerMesureAvec(etat, champ, x, p, force) {
   const h = Number.isFinite(hum) && hum >= 0 && hum <= 100 ? hum : h0;
   let xs = x;
   if (m.k > 0) { const aw = Math.min(Math.max(h, 0), 95) / 100; xs = x / (1 + m.k * aw / (1 - aw)); }
-  return Math.max(0, m.a * xs + m.b + (m.c || 0) * (h - h0));
+  return Math.max(0.2 * x, m.a * xs + m.b + (m.c || 0) * (h - h0));   // plancher : 20 % de la brute (PLANCHER_ENRICHI, carte : PLANCHER_PM)
 }
 
 export function incertitudeDisponibleAvec(etat, champ) {

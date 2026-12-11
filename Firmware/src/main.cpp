@@ -1012,6 +1012,7 @@ bool calibrageValide(const CalibrageCarte &k) {
          (!k.co2Actif || (dansBornes(k.co2B, -300, 300) && dansBornes(k.co2A, 0.5f, 2)));
 }
 
+const float PLANCHER_PM = 0.2f;
 float corrigerPM(const CoefPM &c, float x) {
   if (!c.actif || correctionCoupee) return x;
   float h = (!isnan(humPM) && humPM >= 0 && humPM <= 100) ? humPM : c.h0;
@@ -1021,7 +1022,9 @@ float corrigerPM(const CoefPM &c, float x) {
     xs = x / (1.0f + c.k * aw / (1.0f - aw));
   }
   float y = c.a * xs + c.b + c.c * (h - c.h0);
-  return y > 0 ? y : 0;
+  // plancher : 20 % de la mesure brute (air très propre : la droite passe sous zéro), comme PLANCHER_ENRICHI du site
+  float plancher = PLANCHER_PM * x;
+  return y > plancher ? y : plancher;
 }
 float corrigerCO2(float x) {
   if (!calEcran.co2Actif || correctionCoupee || x <= 0) return x;   // 0 = « pas de mesure » (courbe) : reste 0
