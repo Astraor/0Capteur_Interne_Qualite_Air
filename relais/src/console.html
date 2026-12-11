@@ -756,9 +756,17 @@ function delaiPriseMs() {
   if (!carte.vue || !carte.rythme) return 8000;
   return Math.max(1500, carte.vue + delaiCarte() + 1500 - maintenantRelais());
 }
+// Une touche = une commande : pendant que la requête part, et un court instant après, un 2e appui sur la même commande
+// (double clic, Entrée + clic dans la palette) est ignoré. Chaque appui porte aussi un identifiant unique (« rid »)
+// que le relais retient : une requête rejouée (nouvelle tentative du navigateur, réseau instable) n'est jamais exécutée deux fois.
+const envoiEnCours = new Set();
+const ANTI_REBOND_MS = 700;
 async function envoyer(t) {
+  if (envoiEnCours.has(t.c)) return;
+  envoiEnCours.add(t.c);
+  const rid = (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2)).replace(/[^\w-]/g, "").slice(0, 40);
   try {
-    await poster("/api/commande", { texte: t.c });
+    await poster("/api/commande", { texte: t.c, rid });
     if (t.attente) bloqueeJusqua[t.c] = Date.now() + t.attente * 1000;
     if (t.c === "maj") verifierPubliee();   // la carte va comparer avec la release : la console aussi, tout de suite
     if (t.c === "maj installer") majLocale = { debut: maintenantRelais() };
@@ -774,6 +782,7 @@ async function envoyer(t) {
     majTouches();
     rafraichir();
   } catch (e) { if (e.message !== "401") retour(e.message, "err"); }
+  finally { setTimeout(() => envoiEnCours.delete(t.c), ANTI_REBOND_MS); }
 }
 function dansEnviron(ms) {
   const s = Math.round(ms / 1000);
@@ -969,6 +978,9 @@ function ajouterLignes(lignes) {
   if (lignes.length && vide) vide.remove();
   const premierChargement = chargementInitial;
   chargementInitial = false;
+  // Une ligne n'est affichée qu'une fois : le relevé régulier, le WebSocket et plusieurs relevés qui se chevauchent
+  // peuvent rendre les mêmes lignes (identifiants croissants : tout identifiant déjà vu est ignoré).
+  lignes = lignes.filter((l) => l.id > dernierId);
   if (!lignes.length) return;
   const enBas = !j.clientHeight || auBas(j);   // journal caché (onglet Commandes) : ramené en bas à l'ouverture
   const frag = document.createDocumentFragment();
@@ -1314,9 +1326,12 @@ function afficherMaj() {
 $("majFermer").addEventListener("click", () => { if (majCourante) majMasquee = majCourante.debut; afficherMaj(); });
 
 // ---------------- relevés
+let releveEnCours = false, releveRelance = false;
 async function rafraichir() {
   clearTimeout(minuterie);
   if (!jeton || tempsReel) return;   // le WebSocket pousse tout : plus de relevé régulier
+  if (releveEnCours) { releveRelance = true; return; }   // un seul relevé à la fois ; un nouveau suivra tout de suite
+  releveEnCours = true; releveRelance = false;
   try {
     const rep = await api("/api/journal?apres=" + dernierId + (reseauOuvert ? "&reseau=1" : ""));
     recevoir(rep);
@@ -1328,8 +1343,9 @@ async function rafraichir() {
     alerteRelais = "Relais injoignable (" + e.message + ")" +
       (/ 50[03]$|quota/.test(e.message) ? " : quota Cloudflare du jour peut-être atteint, retour à " + heureRemise() : "") + ". Nouvel essai bientôt.";
     $("voyant").className = "absente"; $("etatMot").textContent = "Relais ?";
-  }
+  } finally { releveEnCours = false; }
   majAlerte();
+  if (releveRelance) { rafraichir(); return; }
   if (document.hidden || enPause) return;
   if (Date.now() - derniereActivite >= PAUSE_INACTIF_MS && !majEnCours()) { mettreEnPause(); return; }
   minuterie = setTimeout(rafraichir, Math.max(rythme, Math.min(2000 * Math.pow(2, echecs), 60000)));

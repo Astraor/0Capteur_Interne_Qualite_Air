@@ -819,6 +819,18 @@ export class Relais {
         const texte = normaliser((corps && corps.texte) || "");
         const refus = refusCommande(texte);
         if (refus) return json({ erreur: refus.erreur }, refus.statut);
+        // Jamais deux exécutions pour un seul appui : (1) une requête rejouée (même « rid » : nouvelle tentative du navigateur,
+        // réseau instable) est acquittée sans rien refaire ; (2) une commande identique déjà en attente (double clic) n'est pas
+        // empilée une 2e fois, sauf le changement de page, où plusieurs appuis rapides sont voulus.
+        const rid = typeof corps.rid === "string" && /^[\w-]{8,40}$/.test(corps.rid) ? corps.rid : "";
+        this.ridsVus ||= new Map();
+        for (const [r, t] of this.ridsVus) if (maintenant - t > 120000) this.ridsVus.delete(r);
+        if (rid && this.ridsVus.has(rid)) return json({ ok: true, doublon: true });
+        if (!/^page (suivante|precedente)$/.test(texte) && this.q("SELECT COUNT(*) AS n FROM commandes WHERE texte = ?", texte)[0].n > 0) {
+          if (rid) this.ridsVus.set(rid, maintenant);
+          return json({ ok: true, doublon: true });
+        }
+        if (rid) this.ridsVus.set(rid, maintenant);
         const n = this.q("SELECT COUNT(*) AS n FROM commandes")[0].n;
         if (n >= MAX_COMMANDES_ATTENTE) return json({ erreur: "déjà trop de commandes en attente" }, 429);
         const idCmd = this.q("INSERT INTO commandes (texte, cree) VALUES (?, ?) RETURNING id", texte, maintenant)[0].id;
