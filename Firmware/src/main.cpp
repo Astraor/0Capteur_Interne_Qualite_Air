@@ -4377,7 +4377,15 @@ esp_err_t __real_esp_wifi_init(const wifi_init_config_t* cfg);
 esp_err_t __wrap_esp_wifi_init(const wifi_init_config_t* cfg) {
   wifi_init_config_t c = *cfg;
   wifiRxDynDemande = c.dynamic_rx_buf_num;
-  if (c.dynamic_rx_buf_num > (int)WIFI_RX_DYN_MAX) c.dynamic_rx_buf_num = WIFI_RX_DYN_MAX;
+  // Plafond réglable (commande « wifi rx <6 à 32> », effective au démarrage suivant) : sert à tester si ce plafond limite le débit.
+  uint8_t plafond = WIFI_RX_DYN_MAX;
+  nvs_handle_t h;
+  if (nvs_open("mairwifi", NVS_READONLY, &h) == ESP_OK) {
+    uint8_t v = 0;
+    if (nvs_get_u8(h, "rxdyn", &v) == ESP_OK && v >= 6 && v <= 32) plafond = v;
+    nvs_close(h);
+  }
+  if (c.dynamic_rx_buf_num > (int)plafond) c.dynamic_rx_buf_num = plafond;
   if (c.rx_ba_win > c.dynamic_rx_buf_num) c.rx_ba_win = c.dynamic_rx_buf_num;   // (règle du pilote : fenêtre <= tampons)
   wifiRxDynApplique = c.dynamic_rx_buf_num;
   return __real_esp_wifi_init(&c);
@@ -8571,6 +8579,18 @@ void executerCommande(const String &cmd) {
     verbose = (bas == "verbose on");
     prefs.putBool("verbose", verbose);
     Console.printf("Affichage détaillé : %s\n", verbose ? "activé" : "désactivé");
+  } else if (bas == "wifi rx" || bas.startsWith("wifi rx ")) {   // aussi à distance : plafond des tampons de réception Wi-Fi
+    const int n = bas.length() > 8 ? bas.substring(8).toInt() : 0;
+    if (n == 0) {
+      Console.printf("Tampons de réception Wi-Fi : %d demandés par le programme, %d appliqués. Changer : 'wifi rx <6 à 32>' puis reboot (défaut %u).\n",
+                     wifiRxDynDemande, wifiRxDynApplique, (unsigned)WIFI_RX_DYN_MAX);
+    } else if (n < 6 || n > 32) {
+      Console.println("wifi rx : valeur entre 6 et 32.");
+    } else {
+      Preferences pw;
+      if (pw.begin("mairwifi", false)) { pw.putUChar("rxdyn", (uint8_t)n); pw.end(); }
+      Console.printf("Tampons de réception Wi-Fi : %d au prochain démarrage (reboot). Plus de tampons = moins de paquets perdus, mais plus de mémoire prise en rafale.\n", n);
+    }
   } else if (bas == "wifi" || bas.startsWith("wifi ")) {
     commandeWifi(cmd);
   } else if (bas.startsWith("set ")) {
@@ -8796,7 +8816,7 @@ void diagnosticTls() {
 bool commandeAutoriseeADistance(const String &bas) {
   static const char* const AUTORISEES[] = {
     "aide", "help", "status", "verbose on", "verbose off", "reboot",
-    "wifi scan", "wifi connect", "maj", "maj installer", "maj debit", "maj retour", "diag", "diag relais", "diag tls", "plantages",
+    "wifi scan", "wifi connect", "wifi rx", "wifi rx 12", "wifi rx 24", "wifi rx 32", "maj", "maj installer", "maj debit", "maj retour", "diag", "diag relais", "diag tls", "plantages",
     "plantages detail", "plantages reseau", "plantages journal", "diag lwip",   // diagnostic des plantages : lecture seule
     "envoi", "envoi reprise",
     "correction", "correction on", "correction off",  // calibrage de l'ÉCRAN : sans effet sur les mesures envoyées

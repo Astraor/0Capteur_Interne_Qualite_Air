@@ -27,7 +27,7 @@ export const NOMS_PAGES = ["co2", "aerer", "aérer", "pm1", "pm2.5", "pm25", "pm
 export const SUJETS_AIDE = ["page", "pages", "ecran", "écran", "lum", "nuit", "wifi", "maj", "bt", "bluetooth"];
 export const COMMANDES_AUTORISEES = [
   "aide", "help", "status", "verbose on", "verbose off", "reboot",
-  "wifi scan", "wifi connect", "maj", "maj installer", "maj debit", "maj retour", "diag", "diag relais", "diag tls", "plantages",   // plantages : historique en lecture seule ; diag : liaison avec le relais
+  "wifi scan", "wifi connect", "wifi rx", "wifi rx 12", "wifi rx 24", "wifi rx 32", "maj", "maj installer", "maj debit", "maj retour", "diag", "diag relais", "diag tls", "plantages",   // plantages : historique en lecture seule ; diag : liaison avec le relais
   "plantages detail", "plantages reseau", "plantages journal", "diag lwip",   // diagnostic détaillé des plantages : lecture seule
   "correction", "correction on", "correction off",   // calibrage de l'écran (station de référence) : sans effet sur les envois
   "envoi", "envoi reprise",   // état / reprise de l'envoi vers AirCarto (« envoi pause N », 1 à 30 min : voir refusCommande)

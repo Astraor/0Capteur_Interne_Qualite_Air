@@ -152,6 +152,8 @@ La fiche de métrologie décrit ces colonnes. Fichiers : `js/station-calibrage.j
   presque instantanément alors que des tranches de 16 à 64 Ko restaient à ~20 Ko/s (chaque tranche repart d'un débit TCP
   lent). La tranche double à chaque fois (16, 32, 64... 512 Ko) ; la barre de l'écran de la carte suit toujours les octets écrits.
   Un relais plus ancien (limite de 128 Ko) est détecté : la taille retombe à 64 Ko.
+- **Commande `wifi rx`** (aussi à distance) : règle le plafond des tampons de réception Wi-Fi (6 à 32, 12 par défaut), effectif
+  au redémarrage suivant, pour tester s'il limite le débit du téléchargement. Sans argument : affiche la valeur appliquée.
 - **Messages de commande plus sobres** : le préfixe « Bien reçu : » est retiré ; le message d'accusé (redémarrage, recherche ou
   installation de mise à jour, retour arrière) est conservé, sans ce préfixe.
 - **Bandeau « Prochain en retard »** : ambre foncé en thème clair (le jaune de l'indice était illisible sur fond blanc).
