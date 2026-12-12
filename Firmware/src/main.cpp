@@ -2479,6 +2479,56 @@ static int64_t texteDatePlantage(char* sortie, size_t taille, const HeureRtc& h,
   return epoch;
 }
 
+// ---------- Horloge reprise au redémarrage ----------
+// Après un redémarrage logiciel (commande, mise à jour, plantage, chien de garde), ESP-IDF ne remet PAS l'horloge à
+// zéro : il la recalcule à partir de deux registres RTC (heure du démarrage) et d'un compteur gardé en mémoire RTC
+// « non initialisée » (s_esp_rtc_time_us, s_rtc_last_ticks, sans somme de contrôle dans ESP-IDF 4.4). Ce compteur n'a
+// pas d'adresse fixe : elle dépend des autres variables RTC du programme. Une mise à jour qui en ajoute ou en retire
+// (journal des plantages, repère d'heure…) le déplace : le nouveau programme lit alors à sa place des octets que
+// l'ancien utilisait pour autre chose, et l'horloge repart avec un décalage quelconque (2 ans d'avance vus le
+// 12/12/2026, corrigés 15 s plus tard par le relais). Entre-temps, heureValide() croyait cette heure : mesures,
+// repère RTC et date d'un plantage pouvaient en hériter.
+// Contrôle au démarrage : l'heure reprise n'est gardée que si elle suit le repère RTC du démarrage précédent (somme de
+// contrôle correcte, écrit toutes les 15 s) à une marge près. Sinon elle est effacée (horloge à zéro, heureValide()
+// faux) : elle revient quelques secondes plus tard par AirCarto ou le relais (reglerHeureDepuisServeur), et les
+// mesures prises entre-temps sont datées par la durée de fonctionnement, comme après une coupure de courant.
+static const int64_t HORLOGE_RECUL_MAX_S = 120;     // dérive de l'horloge RTC (oscillateur interne ±5 %) et arrondis
+static const int64_t HORLOGE_AVANCE_MAX_S = 3600;   // dernier repère → redémarrage : loop() bloquée (mise à jour ~1-2 min), chien de garde
+static void verifierHorlogeReprise(const HeureRtc& h, bool repereValide) {
+  const int64_t maintenant = (int64_t)time(nullptr);
+  if (maintenant <= 1700000000LL) return;   // horloge pas réglée (mise sous tension) : rien à contrôler
+  const int64_t depuisDemarrage = esp_timer_get_time() / 1000000LL;
+  const int64_t auDemarrage = maintenant - depuisDemarrage;   // heure indiquée pour ce démarrage
+  int64_t ref = secondesCompilation();
+  if (ref < 1700000000LL) ref = 1700000000LL;
+  const char* raison = nullptr;
+  if (maintenant < ref || maintenant > 4102444800LL)
+    raison = "hors bornes (avant la compilation ou après 2100)";
+  else if (!repereValide)
+    raison = "aucun repère valable du démarrage précédent (mise à jour qui a déplacé la mémoire RTC ?)";
+  else if (auDemarrage < (int64_t)h.epoch - HORLOGE_RECUL_MAX_S)
+    raison = "en retard sur le repère du démarrage précédent";
+  else if (auDemarrage > (int64_t)h.epoch + HORLOGE_AVANCE_MAX_S)
+    raison = "en avance sur le repère du démarrage précédent";
+  if (raison == nullptr) return;   // horloge cohérente : gardée (heure disponible dès le démarrage)
+  char d[24];
+  texteEpochFrance(d, sizeof(d), maintenant);
+  struct timeval tv;
+  tv.tv_sec = 0;
+  tv.tv_usec = 0;
+  settimeofday(&tv, nullptr);
+  if (repereValide) {
+    char r[24];
+    texteEpochFrance(r, sizeof(r), (int64_t)h.epoch);
+    int64_t ecart = auDemarrage - (int64_t)h.epoch;
+    ecart = constrain(ecart, (int64_t)-2000000000LL, (int64_t)2000000000LL);   // %ld (32 bits) : valeur bornée
+    Console.printf("Horloge reprise au redémarrage ignorée (%s, %s ; dernier repère %s, écart %ld s) : réglage attendu d'AirCarto ou du relais.\n",
+                   d, raison, r, (long)ecart);
+  } else {
+    Console.printf("Horloge reprise au redémarrage ignorée (%s, %s) : réglage attendu d'AirCarto ou du relais.\n", d, raison);
+  }
+}
+
 void lireTracePlantage() {
   const esp_reset_reason_t r = esp_reset_reason();
   const bool plantage = (r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT);
@@ -2487,6 +2537,8 @@ void lireTracePlantage() {
   const HeureRtc h = heureRtc;
   heureRtc.marque = 0;   // repère de l'ancien démarrage : plus valable (la durée de fonctionnement repart de zéro)
   const bool repereValide = (h.marque == MARQUE_HEURE_RTC && h.somme == sommeHeureRtc(h));
+  // Avant toute utilisation de l'heure (dates, mesures, repère) : l'horloge reprise par ESP-IDF est-elle crédible ?
+  verifierHorlogeReprise(h, repereValide);
   textePlantageDernier = "";
   datePlantageTexte[0] = 0;
   datePlantageEnAttente = false;
