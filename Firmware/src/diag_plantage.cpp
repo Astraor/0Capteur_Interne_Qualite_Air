@@ -594,6 +594,13 @@ static bool lireDetail(DetailPlantage* d) {
 }
 
 static void afficherDetailComplet(Print& out, const DetailPlantage& d, bool resume);
+static void afficherDate(Print& out);
+static bool detailEnregistreCeDemarrage = false;
+void diagMajDate(const char* date) {
+  if (!detailEnregistreCeDemarrage) return;
+  Preferences p;
+  if (p.begin(NVS_ESPACE, false)) { p.putString("date", date); p.end(); }
+}
 static void afficherJournal(Print& out, const JournalRtc& j, uint64_t finUs, bool toutLeJournal);
 static void afficherVidageFlash(Print& out);
 
@@ -615,9 +622,12 @@ void diagDemarrage(bool apresPlantage, Print& out) {
       bool enregistre = false;
       if (p.begin(NVS_ESPACE, false)) {
         enregistre = p.putBytes("dernier", d, sizeof(DetailPlantage)) == sizeof(DetailPlantage);
+        if (enregistre) p.putString("date", datePlantageActuelle());
         p.end();
+        detailEnregistreCeDemarrage = enregistre;
       }
       out.println("---------- Détail du plantage précédent (aussi : « plantages detail », « plantages reseau », « plantages journal ») ----------");
+      out.printf("[diag] date du plantage : %s\n", datePlantageActuelle()[0] ? datePlantageActuelle() : "inconnue");
       afficherDetailComplet(out, *d, false);
       if (journalValide) afficherJournal(out, d->journal, paniqueValide ? d->panique.us : 0, true);
       afficherVidageFlash(out);
@@ -902,6 +912,15 @@ static void afficherVidageFlash(Print& out) {
 #endif
 }
 
+// Date du plantage détaillé enregistré (NVS). Pas de date : détail enregistré par une version qui ne la notait pas.
+static void afficherDate(Print& out) {
+  Preferences p;
+  String date = "";
+  if (p.begin(NVS_ESPACE, true)) { date = p.getString("date", ""); p.end(); }
+  if (date.length() > 0) out.printf("[diag] date du plantage : %s\n", date.c_str());
+  else out.println("[diag] date du plantage : non enregistrée (détail enregistré avant la mise à jour qui date les plantages)");
+}
+
 static DetailPlantage* chargerDetail(Print& out) {
   DetailPlantage* d = (DetailPlantage*)malloc(sizeof(DetailPlantage));
   if (d == nullptr) { out.println("[diag] mémoire insuffisante pour relire le détail."); return nullptr; }
@@ -913,6 +932,7 @@ void diagAfficherResume(Print& out) {
   if (d == nullptr) return;
   out.printf("[diag] dernier plantage détaillé (cause %u au redémarrage, relu par la version %lu) :\n", (unsigned)d->raison,
              (unsigned long)d->fwVersionDemarrage);
+  afficherDate(out);
   afficherDetailComplet(out, *d, true);
   free(d);
 }
@@ -920,6 +940,7 @@ void diagAfficherDetail(Print& out) {
   DetailPlantage* d = chargerDetail(out);
   if (d == nullptr) return;
   d->journalValide = false;   // (le journal : « plantages reseau »)
+  afficherDate(out);
   afficherDetailComplet(out, *d, false);
   free(d);
   afficherVidageFlash(out);
@@ -928,6 +949,7 @@ void diagAfficherDetail(Print& out) {
 void diagAfficherReseauPlantage(Print& out) {
   DetailPlantage* d = chargerDetail(out);
   if (d == nullptr) return;
+  afficherDate(out);
   if (!d->journalValide) out.println("[diag] pas de journal réseau pour ce plantage.");
   else afficherReseauDetail(out, d->journal, d->paniqueValide ? (uint32_t)(d->panique.us / 1000ULL) : 0, true);
   free(d);
@@ -935,6 +957,7 @@ void diagAfficherReseauPlantage(Print& out) {
 void diagAfficherJournalPlantage(Print& out) {
   DetailPlantage* d = chargerDetail(out);
   if (d == nullptr) return;
+  afficherDate(out);
   if (!d->journalValide) out.println("[diag] pas de journal réseau pour ce plantage.");
   else afficherJournal(out, d->journal, d->paniqueValide ? d->panique.us : 0, true);
   free(d);

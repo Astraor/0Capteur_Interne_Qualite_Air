@@ -2284,13 +2284,44 @@ static const uint32_t MARQUE_HEURE_RTC = 0x48455552UL;   // « HEUR »
 struct HeureRtc { uint32_t marque, epoch, secondes, somme; };
 static RTC_NOINIT_ATTR HeureRtc heureRtc;
 static uint32_t sommeHeureRtc(const HeureRtc& h) { return h.epoch ^ (h.secondes * 2654435761UL) ^ 0x7E4D1A55UL; }
+// Date du plantage de ce démarrage (texte). Vide : le dernier démarrage n'a pas suivi un plantage.
+static char datePlantageTexte[112] = "";
+// Plantage dont la date n'a pas pu être déduite du repère (horloge pas encore réglée avant le plantage) : elle est
+// calculée dès que l'horloge est réglée (heure du redémarrage = heure actuelle moins la durée de fonctionnement).
+static bool datePlantageEnAttente = false;
+static int32_t numeroPlantageEnAttente = -1;   // numéro (n) de l'entrée de l'historique à compléter
+static void historiquePlantagesDater(int32_t numero, const char* date);   // plus bas
+
+const char* datePlantageActuelle() { return datePlantageTexte; }
+
+// Date « jj/mm/aaaa hh:mm:ss » (France) d'un instant
+static void texteEpochFrance(char* sortie, size_t taille, int64_t epoch) {
+  setenv("TZ", TZ_FRANCE, 1);
+  tzset();
+  time_t t = (time_t)epoch;
+  struct tm lt;
+  localtime_r(&t, &lt);
+  snprintf(sortie, taille, "%02d/%02d/%04d %02d:%02d:%02d", lt.tm_mday, lt.tm_mon + 1, lt.tm_year + 1900, lt.tm_hour, lt.tm_min, lt.tm_sec);
+}
+
 // Appelée toutes les 15 s depuis loop() : un simple repère (heure réelle, durée de fonctionnement)
 void memoriserHeureRtc() {
   if (!heureValide()) return;
+  const uint32_t secondes = (uint32_t)(esp_timer_get_time() / 1000000LL);
+  if (datePlantageEnAttente) {
+    // L'horloge vient d'être réglée : le plantage a eu lieu juste avant ce démarrage (quelques secondes avant)
+    datePlantageEnAttente = false;
+    char d[24];
+    texteEpochFrance(d, sizeof(d), (int64_t)time(nullptr) - (int64_t)secondes);
+    snprintf(datePlantageTexte, sizeof(datePlantageTexte), "vers le %s (heure du redémarrage : l'horloge n'était pas réglée avant le plantage)", d);
+    historiquePlantagesDater(numeroPlantageEnAttente, datePlantageTexte);
+    diagMajDate(datePlantageTexte);
+    Console.printf("Plantage précédent daté après coup : %s\n", datePlantageTexte);
+  }
   HeureRtc h;
   h.marque = MARQUE_HEURE_RTC;
   h.epoch = (uint32_t)time(nullptr);
-  h.secondes = (uint32_t)(esp_timer_get_time() / 1000000LL);
+  h.secondes = secondes;
   h.somme = sommeHeureRtc(h);
   heureRtc = h;
 }
@@ -2376,15 +2407,30 @@ static const char* texteExceptionXtensa(uint32_t c) {
 // derniers : il survit aux redémarrages et aux mises à jour. Lecture : « plantages » (câble USB / Bluetooth) ou « status ».
 static const uint8_t HIST_PLANTAGES_MAX = 6;
 static const size_t  HIST_PLANTAGE_TAILLE = 380;
-static void historiquePlantagesAjouter(const char* texte) {
+// Ajoute un plantage : « date » (texte) et « texte » (le reste) sont gardés séparément (clés « d.. » et « e.. »), pour
+// pouvoir compléter la date plus tard si l'horloge n'était pas encore réglée. Renvoie le numéro de l'entrée (n).
+static int32_t historiquePlantagesAjouter(const char* date, const char* texte) {
   Preferences h;
-  if (!h.begin("plantages", false)) return;
+  if (!h.begin("plantages", false)) return -1;
   uint32_t n = h.getUInt("n", 0);
   char cle[4], ligne[HIST_PLANTAGE_TAILLE];
   snprintf(cle, sizeof(cle), "e%u", (unsigned)(n % HIST_PLANTAGES_MAX));
   snprintf(ligne, sizeof(ligne), "version %lu au redémarrage | %s", (unsigned long)FW_VERSION, texte);
   h.putString(cle, ligne);
+  snprintf(cle, sizeof(cle), "d%u", (unsigned)(n % HIST_PLANTAGES_MAX));
+  h.putString(cle, date);
   h.putUInt("n", n + 1);
+  h.end();
+  return (int32_t)n;
+}
+// Complète la date de l'entrée « numero » (numérotée depuis 0) si elle est toujours la même
+static void historiquePlantagesDater(int32_t numero, const char* date) {
+  if (numero < 0) return;
+  Preferences h;
+  if (!h.begin("plantages", false)) return;
+  char cle[4];
+  snprintf(cle, sizeof(cle), "d%u", (unsigned)((uint32_t)numero % HIST_PLANTAGES_MAX));
+  if (h.getUInt("n", 0) > (uint32_t)numero && (h.getUInt("n", 0) - (uint32_t)numero) <= HIST_PLANTAGES_MAX) h.putString(cle, date);
   h.end();
 }
 // Affiche les plus récents d'abord (au plus « combien »)
@@ -2402,7 +2448,14 @@ static void historiquePlantagesAfficher(uint8_t combien) {
     char cle[4];
     snprintf(cle, sizeof(cle), "e%u", (unsigned)((k - 1) % HIST_PLANTAGES_MAX));
     String ligne = h.getString(cle, "");
-    Console.printf("  #%lu : %s\n", (unsigned long)k, ligne.c_str());
+    snprintf(cle, sizeof(cle), "d%u", (unsigned)((k - 1) % HIST_PLANTAGES_MAX));
+    String date = h.getString(cle, "");
+    if (date.length() > 0)
+      Console.printf("  #%lu : DATE %s | %s\n", (unsigned long)k, date.c_str(), ligne.c_str());
+    else if (ligne.indexOf("redémarrage | cause") >= 0)   // enregistré avant que les plantages soient datés
+      Console.printf("  #%lu : DATE non enregistrée (plantage antérieur à la mise à jour qui date les plantages) | %s\n", (unsigned long)k, ligne.c_str());
+    else
+      Console.printf("  #%lu : %s\n", (unsigned long)k, ligne.c_str());
   }
   h.end();
 }
@@ -2413,20 +2466,17 @@ static void historiquePlantagesEffacer() {
 }
 
 // Date et heure (France) du plantage. secondesPlantage : durée de fonctionnement au moment du plantage (0 si inconnue :
-// on donne alors la dernière heure connue, signalée comme estimation).
-static void texteDatePlantage(char* sortie, size_t taille, const HeureRtc& h, bool repereValide, uint32_t secondesPlantage) {
-  if (!repereValide) { snprintf(sortie, taille, "date inconnue (horloge non réglée avant le plantage)"); return; }
+// on donne alors la dernière heure connue, signalée comme estimation). Renvoie l'instant calculé (0 si inconnu).
+static int64_t texteDatePlantage(char* sortie, size_t taille, const HeureRtc& h, bool repereValide, uint32_t secondesPlantage) {
+  if (!repereValide) { snprintf(sortie, taille, "date en attente (horloge pas encore réglée depuis le redémarrage)"); return 0; }
   int64_t epoch = h.epoch;
   bool exacte = false;
   if (secondesPlantage >= h.secondes) { epoch += (int64_t)(secondesPlantage - h.secondes); exacte = true; }
-  setenv("TZ", TZ_FRANCE, 1);
-  tzset();
-  time_t t = (time_t)epoch;
-  struct tm lt;
-  localtime_r(&t, &lt);
-  snprintf(sortie, taille, "%s%02d/%02d/%04d %02d:%02d:%02d", exacte ? "le " : "vers le ", lt.tm_mday, lt.tm_mon + 1, lt.tm_year + 1900,
-           lt.tm_hour, lt.tm_min, lt.tm_sec);
+  char d[24];
+  texteEpochFrance(d, sizeof(d), epoch);
+  snprintf(sortie, taille, "%s%s", exacte ? "le " : "vers le ", d);
   if (!exacte) { size_t l = strlen(sortie); snprintf(sortie + l, taille - l, " (estimation : dernière heure connue)"); }
+  return epoch;
 }
 
 void lireTracePlantage() {
@@ -2438,16 +2488,32 @@ void lireTracePlantage() {
   heureRtc.marque = 0;   // repère de l'ancien démarrage : plus valable (la durée de fonctionnement repart de zéro)
   const bool repereValide = (h.marque == MARQUE_HEURE_RTC && h.somme == sommeHeureRtc(h));
   textePlantageDernier = "";
+  datePlantageTexte[0] = 0;
+  datePlantageEnAttente = false;
   if (!plantage) return;
-  char date[96];
-  if (t.marque != MARQUE_TRACE_PLANTAGE || t.somme != sommeTrace(&t) || t.nbAppels > TRACE_NB_APPELS) {
+  const bool traceValide = !(t.marque != MARQUE_TRACE_PLANTAGE || t.somme != sommeTrace(&t) || t.nbAppels > TRACE_NB_APPELS);
+  char date[112];
+  // sans trace : seule la dernière heure connue
+  const int64_t epochPlantage = texteDatePlantage(date, sizeof(date), h, repereValide, traceValide ? t.secondes : 0);
+  strlcpy(datePlantageTexte, date, sizeof(datePlantageTexte));
+  datePlantageEnAttente = (epochPlantage == 0);
+  if (epochPlantage != 0) {
+    // Le repère est conservé pour le démarrage qui vient (plantages en série avant que l'horloge soit réglée) : l'heure du
+    // plantage, rapportée à la durée de fonctionnement actuelle (quasi nulle)
+    HeureRtc n;
+    n.marque = MARQUE_HEURE_RTC;
+    n.epoch = (uint32_t)epochPlantage;
+    n.secondes = (uint32_t)(esp_timer_get_time() / 1000000LL);
+    n.somme = sommeHeureRtc(n);
+    heureRtc = n;
+  }
+  if (!traceValide) {
     textePlantageDernier = "plantage sans trace (il a eu lieu trop tôt, ou la mémoire n'a pas été conservée)";
-    texteDatePlantage(date, sizeof(date), h, repereValide, 0);   // sans trace : seule la dernière heure connue
     Console.printf("Plantage précédent : %s | %s.\n", date, textePlantageDernier.c_str());
     {
       char c[HIST_PLANTAGE_TAILLE - 40];
-      snprintf(c, sizeof(c), "%s | cause %d (%s) : %s", date, (int)r, texteCauseRedemarrage(r), textePlantageDernier.c_str());
-      historiquePlantagesAjouter(c);
+      snprintf(c, sizeof(c), "cause %d (%s) : %s", (int)r, texteCauseRedemarrage(r), textePlantageDernier.c_str());
+      numeroPlantageEnAttente = historiquePlantagesAjouter(date, c);
     }
     return;
   }
@@ -2459,12 +2525,11 @@ void lireTracePlantage() {
            t.tache, (unsigned long)t.coeur, (unsigned long)t.secondes, (unsigned long)t.exccause, texteExceptionXtensa(t.exccause),
            (unsigned long)t.excvaddr, (unsigned long)t.pc, appels);
   textePlantageDernier = texte;
-  texteDatePlantage(date, sizeof(date), h, repereValide, t.secondes);
   Console.printf("Plantage précédent : %s | %s\n", date, texte);
   {
     char c[HIST_PLANTAGE_TAILLE - 40];
-    snprintf(c, sizeof(c), "%s | cause %d (%s) : %s", date, (int)r, texteCauseRedemarrage(r), texte);
-    historiquePlantagesAjouter(c);
+    snprintf(c, sizeof(c), "cause %d (%s) : %s", (int)r, texteCauseRedemarrage(r), texte);
+    numeroPlantageEnAttente = historiquePlantagesAjouter(date, c);
   }
   Console.println("  Pour trouver la ligne : xtensa-esp32-elf-addr2line -pfiaC -e .pio/build/esp32dev/firmware.elf <adresses ci-dessus> (avec le firmware.elf de CETTE version)");
 }

@@ -63,5 +63,9 @@ void diagAfficherDetail(Print& out);          // « plantages detail » : regist
 void diagAfficherReseauPlantage(Print& out);  // « plantages reseau » : UDP / DNS en cours, appels hors tiT, derniers événements
 void diagAfficherJournalPlantage(Print& out); // « plantages journal » : journal réseau d'avant le dernier plantage (48 derniers)
 void diagAfficherLwipEnCours(Print& out);     // « diag lwip » : journal et compteurs du démarrage en cours
+// Date du plantage de ce démarrage (texte, vide si ce démarrage ne suit pas un plantage) : définie dans main.cpp
+const char* datePlantageActuelle();
+// Complète la date du détail enregistré à ce démarrage (horloge réglée après coup)
+void diagMajDate(const char* date);
 void diagEffacer();                           // « plantages effacer » : le détail (NVS) et le vidage mémoire complet (flash)
 const char* diagElfSha();                     // 16 premiers caractères de l'empreinte SHA-256 du programme (ELF)
