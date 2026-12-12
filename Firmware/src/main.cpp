@@ -5237,7 +5237,8 @@ class FluxMaj : public Stream {
 // (des dizaines de µs), soit ~20 Ko/s au maximum quelle que soit la qualité du Wi-Fi. Ici, un seul read() par bloc de
 // 1460 octets (même mémoire temporaire que writeToStream). Sans taille annoncée (réponse « chunked ») ou sans mémoire :
 // l'ancienne méthode.
-static bool lireCorpsEnBloc(HTTPClient& http, FluxMaj& flux) {
+template <class F>
+static bool lireCorpsEnBloc(HTTPClient& http, F& flux) {
   int restant = http.getSize();
   uint8_t* tampon = restant > 0 ? (uint8_t*)heap_caps_malloc(1460, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL) : nullptr;
   if (tampon == nullptr) { http.writeToStream(&flux); return false; }
@@ -5264,8 +5265,57 @@ static bool lireCorpsEnBloc(HTTPClient& http, FluxMaj& flux) {
   return true;
 }
 
+// Flux qui jette ce qu'il reçoit (test de débit : rien n'est écrit en flash).
+class FluxNul : public Stream {
+ public:
+  size_t write(uint8_t) override { recu++; return 1; }
+  size_t write(const uint8_t*, size_t n) override { recu += n; return n; }
+  int available() override { return 0; }
+  int read() override { return -1; }
+  int peek() override { return -1; }
+  size_t recu = 0;
+  bool ok = true;
+};
+
+// Commande « maj debit » : mesure le débit du relais vers la carte SANS rien écrire en flash, une première fois écran
+// allumé, une seconde fois écran éteint (rafraîchissement arrêté) : montre si l'écran ou l'écriture en flash freine le Wi-Fi.
+// Aucune mise à jour n'est installée. (Le relais montre ces tranches comme un téléchargement dans la console.)
+static void testerDebit(HTTPClient& http, const char* tag, uint32_t taille) {
+  static const size_t TR = 65536;
+  static const uint8_t NB = 3;
+  if (taille < 2UL * NB * TR) { Console.println("Test de débit : programme trop petit pour le test."); return; }
+  wifi_ps_type_t psAvant = WIFI_PS_MIN_MODEM;   // comme pendant une vraie mise à jour : Wi-Fi sans veille
+  bool psChange = false;
+#if BLUETOOTH_ACTIF
+  if (!btConnecte)
+#endif
+    psChange = esp_wifi_get_ps(&psAvant) == ESP_OK && psAvant != WIFI_PS_NONE && esp_wifi_set_ps(WIFI_PS_NONE) == ESP_OK;
+  Console.printf("Test de débit : %u tranches de %u Ko écran allumé, puis autant écran éteint (rien n'est écrit en flash, ~20 s)...\n",
+                 (unsigned)NB, (unsigned)(TR / 1024));
+  for (uint8_t phase = 0; phase < 2; phase++) {
+    ecranSuspendu = (phase == 1);
+    FluxNul nul;
+    bool ok = true;
+    const unsigned long t0 = millis();
+    for (uint8_t i = 0; i < NB && ok; i++) {
+      char chemin[96];
+      snprintf(chemin, sizeof(chemin), "/carte/firmware?tag=%s&de=%lu&n=%u", tag, (unsigned long)((phase * NB + i) * TR), (unsigned)TR);
+      if (!ouvrirRequete(http, chemin, true)) { ok = false; break; }
+      http.setTimeout(20000);
+      if (http.GET() == 200) lireCorpsEnBloc(http, nul); else ok = false;
+      http.end();
+    }
+    ecranSuspendu = false;
+    const unsigned long ms = millis() - t0;
+    Console.printf("Test de débit, écran %s : %lu octets en %lu ms = %lu Ko/s%s\n", phase ? "ÉTEINT" : "allumé", (unsigned long)nul.recu,
+                   ms, ms ? (unsigned long)(nul.recu * 1000ULL / 1024ULL / ms) : 0UL, ok ? "" : " (incomplet)");
+    if (!ok) break;
+  }
+  if (psChange) esp_wifi_set_ps(psAvant);
+}
+
 // Commande « maj » : cherche la dernière version publiée ; installer = true : la télécharge et l'installe.
-static void verifierMiseAJour(bool installer) {
+static void verifierMiseAJour(bool installer, bool testDebit = false) {
 #if !OTA_POSSIBLE
   Console.println("Mise à jour à distance impossible : pas de clé publique (pio run -t cles, puis flash USB).");
   return;
@@ -5312,6 +5362,7 @@ static void verifierMiseAJour(bool installer) {
     return;
   }
   diagMaj.total = taille;
+  if (testDebit) { testerDebit(http, tag, taille); majEtape("terminée : test de débit"); diagMaj.tFin = millis() | 1UL; return; }
   Console.printf("Version installée : %lu | dernière publiée : %lu (%s, %lu octets, signature OK)\n",
                  (unsigned long)FW_VERSION, (unsigned long)version, tag, (unsigned long)taille);
   if (version <= (uint32_t)FW_VERSION) {
@@ -5701,12 +5752,13 @@ void tacheRelais(void* param) {
       relaisLacher();   // la mise à jour prend le verrou et la mémoire de la connexion
       changerEtatRelais(RELAIS_MAJ);
       bool installer = (demandeMaj == 2);
+      const bool testDebit = (demandeMaj == 3);
       demandeMaj = 0;
       if (!prendreVerrouTls(20000)) {
         Console.println("Mise à jour : une autre connexion HTTPS est en cours, réessayez.");
       } else {
         if (!memoireTlsOK()) Console.println("Mise à jour : mémoire insuffisante, réessayez.");
-        else verifierMiseAJour(installer);
+        else verifierMiseAJour(installer, testDebit);
         clientRelais.stop();   // (la connexion du manifeste peut être restée ouverte)
         rendreVerrouTls();
       }
@@ -8537,12 +8589,13 @@ void executerCommande(const String &cmd) {
 #else
     Console.println("Mise à jour à distance désactivée (CONSOLE_DISTANTE 0).");
 #endif
-  } else if (bas == "maj" || bas == "maj installer") {
+  } else if (bas == "maj" || bas == "maj installer" || bas == "maj debit") {
 #if CONSOLE_DISTANTE
     if (!relaisConfigure) { Console.println("Mise à jour : relais non configuré (set relais / set jeton, câble USB)."); return; }
     if (!reseauOK()) { Console.println("Mise à jour : pas de Wi-Fi."); return; }
-    demandeMaj = (bas == "maj") ? 1 : 2;
-    Console.println(demandeMaj == 2 ? "Recherche puis installation de la mise à jour en cours (signature vérifiée avant tout)..."
+    demandeMaj = (bas == "maj") ? 1 : (bas == "maj debit") ? 3 : 2;
+    if (demandeMaj == 3) Console.println("Test de débit en cours (aucune mise à jour installée)...");
+    else Console.println(demandeMaj == 2 ? "Recherche puis installation de la mise à jour en cours (signature vérifiée avant tout)..."
                                     : "Recherche d'une mise à jour en cours...");
 #else
     Console.println("Mise à jour à distance désactivée (CONSOLE_DISTANTE 0).");
@@ -8733,7 +8786,7 @@ void diagnosticTls() {
 bool commandeAutoriseeADistance(const String &bas) {
   static const char* const AUTORISEES[] = {
     "aide", "help", "status", "verbose on", "verbose off", "reboot",
-    "wifi scan", "wifi connect", "maj", "maj installer", "maj retour", "diag", "diag relais", "diag tls", "plantages",
+    "wifi scan", "wifi connect", "maj", "maj installer", "maj debit", "maj retour", "diag", "diag relais", "diag tls", "plantages",
     "plantages detail", "plantages reseau", "plantages journal", "diag lwip",   // diagnostic des plantages : lecture seule
     "envoi", "envoi reprise",
     "correction", "correction on", "correction off",  // calibrage de l'ÉCRAN : sans effet sur les mesures envoyées
