@@ -251,11 +251,13 @@
     .plan { display: block; min-height: 0; min-width: 0; position: relative; overflow: hidden; }
     .pupitre { height: 100%; border: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
       padding: 14px max(14px, env(safe-area-inset-right)) 18px max(14px, env(safe-area-inset-left)); }
-    .droite { height: 100%; min-width: 0; overflow: hidden; grid-template-rows: auto minmax(0, 1fr);
+    .droite { height: 100%; min-width: 0; overflow: hidden; display: flex; flex-direction: column; gap: 10px;
       padding: 12px max(10px, env(safe-area-inset-right)) 12px max(10px, env(safe-area-inset-left)); }
     #console[data-vue="commandes"] .droite, #console[data-vue="journal"] .pupitre { display: none; }
-    .maj { max-height: 45%; overflow-y: auto; overscroll-behavior: contain; }
-    .ecran { height: 100%; min-height: 0; min-width: 0; }
+    .maj { flex: 0 1 auto; max-height: 40%; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+    .maj[hidden] { display: none; }
+    /* le journal prend tout l'espace restant, avec une hauteur minimale confortable même pendant une mise à jour */
+    .ecran { flex: 1 1 0; height: auto; min-height: min(260px, 45%); min-width: 0; }
     .l { grid-template-columns: 8ch minmax(0, 1fr); gap: 8px; padding: 0 10px; }
     .jour { padding-left: 10px; padding-right: 10px; }
     .touche code, .touche b, .touche small, #etatDetail { overflow-wrap: anywhere; }
