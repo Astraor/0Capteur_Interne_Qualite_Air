@@ -148,6 +148,10 @@ La fiche de métrologie décrit ces colonnes. Fichiers : `js/station-calibrage.j
 - **Commande `maj debit`** (aussi à distance) : mesure le débit du relais vers la carte sans rien écrire en flash, une fois écran
   allumé puis une fois écran éteint, pour savoir si l'écran ou l'écriture en flash ralentit le téléchargement. Aucune mise à jour
   n'est installée.
+- **Téléchargement de la mise à jour : tranches qui doublent jusqu'à 512 Ko** : mesuré, un gros morceau servi d'un coup arrive
+  presque instantanément alors que des tranches de 16 à 64 Ko restaient à ~20 Ko/s (chaque tranche repart d'un débit TCP
+  lent). La tranche double à chaque fois (16, 32, 64... 512 Ko) ; la barre de l'écran de la carte suit toujours les octets écrits.
+  Un relais plus ancien (limite de 128 Ko) est détecté : la taille retombe à 64 Ko.
 - **Messages de commande plus sobres** : le préfixe « Bien reçu : » est retiré ; le message d'accusé (redémarrage, recherche ou
   installation de mise à jour, retour arrière) est conservé, sans ce préfixe.
 - **Bandeau « Prochain en retard »** : ambre foncé en thème clair (le jaune de l'indice était illisible sur fond blanc).

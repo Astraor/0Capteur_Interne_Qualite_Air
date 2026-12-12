@@ -5447,7 +5447,12 @@ static void verifierMiseAJour(bool installer, bool testDebit = false) {
   // La taille de la tranche s'adapte au débit : chaque tranche coûte un aller-retour (poignée de main HTTP, relais, retour) ;
   // si ce coût domine (tranche > 600 ms), on passe à la taille double (jusqu'à 64 Ko) ; sur un réseau rapide (< 250 ms) on
   // revient vers 16 Ko, où la barre est la plus fine.
-  static const size_t PARTIE_MIN = 16384, PARTIE_MAX = 65536, PARTIE_MAX_NEUVE = 131072;
+  static const size_t PARTIE_MIN = 16384, PARTIE_ANCIEN_RELAIS = 65536;
+  // Mesuré : un gros morceau servi d'un coup arrive presque instantanément, alors que de petites tranches de 16 à 64 Ko
+  // restaient à ~20 Ko/s (chaque tranche repart d'un débit TCP lent, avec un aller-retour de ~250 ms). La tranche double donc à
+  // chaque fois, jusqu'à 512 Ko (la carte affiche sa propre barre au fil des octets écrits ; celle de la console avance par
+  // tranche : 16, 32, 64, 128, 256, 512 Ko...). Un relais plus ancien refuse plus de 128 Ko : on retombe à 64 Ko.
+  size_t plafondPartie = 524288;
   size_t partie = PARTIE_MIN;
   static const char* CLES_TRANCHE[] = {"Connection"};
   uint8_t echecsPartie = 0;
@@ -5486,13 +5491,11 @@ static void verifierMiseAJour(bool installer, bool testDebit = false) {
       // Chaque tranche coûte un aller-retour, et ~6 s de plus si elle doit rouvrir la connexion : sur une liaison où la
       // connexion ne reste pas ouverte, on grossit les tranches (jusqu'à 128 Ko) pour payer cette poignée de main moins
       // souvent ; sur une connexion gardée 64 Ko suffisent (la barre avance par pas de la taille de la tranche).
-      const size_t plafond = neuve ? PARTIE_MAX_NEUVE : PARTIE_MAX;
-      if ((neuve || ms > 600) && partie < plafond) partie *= 2;
-      else if (!neuve && ms < 250 && partie > PARTIE_MIN) partie /= 2;
-      if (!neuve && partie > PARTIE_MAX) partie = PARTIE_MAX;
+      if (partie < plafondPartie) partie = (partie * 2 < plafondPartie) ? partie * 2 : plafondPartie;
       continue;
     }
     diagMaj.reprises++;
+    if (partie > PARTIE_ANCIEN_RELAIS && codePartie == 400) { plafondPartie = partie = PARTIE_ANCIEN_RELAIS; }   // relais pas à jour
     if (++echecsPartie >= 3) {
       esp_ota_abort(ota); majProgression = 0xFF;
       char tls[44] = "";
