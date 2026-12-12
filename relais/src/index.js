@@ -716,6 +716,12 @@ export class Relais {
         // écrite par la carte, donc la barre de la console suit ce que la carte a VRAIMENT reçu (en un seul flux, Cloudflare
         // met le fichier en mémoire tampon en une seconde et la barre sautait de 0 à 100 %). Sans « de » : un seul flux.
         if (url.searchParams.has("de")) return this.firmwareTranche(tag, Number(url.searchParams.get("de")), Number(url.searchParams.get("n")), maintenant);
+        // Cartes de la version 2612121404 à 2612121954 : après trois tranches lentes, elles demandent « le reste » en un seul
+        // flux, SANS « de », mais lisent alors le fichier depuis le début. Si des tranches de ce tag viennent d'être servies
+        // (image en mémoire), on donne vraiment le reste, à partir de l'octet où la dernière s'est arrêtée.
+        const f = this.finTranche;
+        if (f && f.tag === tag && this.imageFw && this.imageFw.tag === tag && maintenant - f.t < 120000 && f.fin < this.imageFw.octets.length)
+          return this.firmwareTranche(tag, f.fin, this.imageFw.octets.length - f.fin, maintenant);
         let r;
         try { r = await telechargerRelease(this.env, tag, "firmware.bin"); } catch { return json({ erreur: "GitHub injoignable" }, 502); }
         if (!r.ok) return json({ erreur: "firmware.bin introuvable" }, 404);
@@ -1193,7 +1199,7 @@ export class Relais {
   // Une tranche du programme (de = octet de départ). « de » est ce que la carte a déjà reçu et écrit : c'est lui qui fait
   // avancer la barre. Le fichier est lu chez GitHub une seule fois (gardé en mémoire le temps du téléchargement).
   async firmwareTranche(tag, de, n, maintenant) {
-    if (!Number.isInteger(de) || de < 0 || !Number.isInteger(n) || n < 1 || n > 131072) return json({ erreur: "tranche invalide" }, 400);
+    if (!Number.isInteger(de) || de < 0 || !Number.isInteger(n) || n < 1 || n > 4194304) return json({ erreur: "tranche invalide" }, 400);
     let m = this.maj;
     // 1re tranche (ou suivi perdu) : le suivi s'ouvre AVANT la lecture chez GitHub, la console passe tout de suite à « téléchargement »
     if (!(m && m.etape === "telechargement" && m.tag === tag)) { m = this.debutTelechargement(tag, 0, maintenant); this.diffuser(maintenant, true); }
@@ -1212,6 +1218,7 @@ export class Relais {
     m.recu = de; m.t = Date.now(); m.coupe = 0;
     delete m.provisoire;
     const part = img.octets.subarray(de, Math.min(de + n, total));
+    this.finTranche = { tag, fin: de + part.length, t: Date.now() };   // où la carte en est (voir la demande sans « de »)
     if (de + part.length >= total) {
       // dernière tranche : le suivi passe à « installation » (la carte vérifie et écrit la fin), le fichier est libéré
       m.recu = total; m.etape = "installation"; m.tFin = m.t = Date.now();
