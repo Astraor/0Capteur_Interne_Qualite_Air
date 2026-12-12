@@ -154,6 +154,9 @@ La fiche de métrologie décrit ces colonnes. Fichiers : `js/station-calibrage.j
   Un relais plus ancien (limite de 128 Ko) est détecté : la taille retombe à 64 Ko.
 - **Commande `wifi rx`** (aussi à distance) : règle le plafond des tampons de réception Wi-Fi (6 à 32, 12 par défaut), effectif
   au redémarrage suivant, pour tester s'il limite le débit du téléchargement. Sans argument : affiche la valeur appliquée.
+- **« maj debit » sans état de mise à jour** : le test de débit n'ouvre plus de suivi (vérification, téléchargement, installation)
+  dans la console et ne laisse plus de bande bloquée. Il utilise une tranche de test (`essai=1`) que le relais sert sans rien
+  modifier du suivi.
 - **Messages de commande plus sobres** : le préfixe « Bien reçu : » est retiré ; le message d'accusé (redémarrage, recherche ou
   installation de mise à jour, retour arrière) est conservé, sans ce préfixe.
 - **Bandeau « Prochain en retard »** : ambre foncé en thème clair (le jaune de l'indice était illisible sur fond blanc).

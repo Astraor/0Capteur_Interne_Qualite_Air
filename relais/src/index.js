@@ -700,7 +700,8 @@ export class Relais {
       if (p === "/carte/manifeste" && request.method === "GET") {
         let m;
         try { m = await manifeste(this.env); } catch { return json({ erreur: "GitHub injoignable" }, 502); }
-        this.noterVerification(m, maintenant);
+        // « essai=1 » (maj debit) : pas d'état de mise à jour dans la console, c'est seulement un test de débit
+        if (url.searchParams.get("essai") !== "1") this.noterVerification(m, maintenant);
         return m ? json(m) : json({ erreur: "pas de release avec firmware.json" }, 404);
       }
       // La carte annonce la fin de la vérification de signature, juste avant d'effacer son emplacement (2 à 10 s sans
@@ -715,6 +716,7 @@ export class Relais {
         // Par tranches (&de=octet de départ&n=taille) : chaque tranche n'est demandée qu'une fois la précédente reçue et
         // écrite par la carte, donc la barre de la console suit ce que la carte a VRAIMENT reçu (en un seul flux, Cloudflare
         // met le fichier en mémoire tampon en une seconde et la barre sautait de 0 à 100 %). Sans « de » : un seul flux.
+        if (url.searchParams.get("essai") === "1" && url.searchParams.has("de")) return this.firmwareEssai(tag, Number(url.searchParams.get("de")), Number(url.searchParams.get("n")));
         if (url.searchParams.has("de")) return this.firmwareTranche(tag, Number(url.searchParams.get("de")), Number(url.searchParams.get("n")), maintenant);
         // Cartes de la version 2612121404 à 2612121954 : après trois tranches lentes, elles demandent « le reste » en un seul
         // flux, SANS « de », mais lisent alors le fichier depuis le début. Si des tranches de ce tag viennent d'être servies
@@ -1225,6 +1227,23 @@ export class Relais {
       this.imageFw = null;
       this.diffuser(m.t, true);
     } else this.diffuser(m.t);
+    return new Response(part, { status: 200, headers: { "Content-Type": "application/octet-stream", "Cache-Control": "no-store",
+                                                      "Content-Length": String(part.length) } });
+  }
+  // Tranche du test de débit (« maj debit ») : mêmes octets, mais aucun suivi de mise à jour n'est ouvert ni modifié.
+  async firmwareEssai(tag, de, n) {
+    if (!Number.isInteger(de) || de < 0 || !Number.isInteger(n) || n < 1 || n > 4194304) return json({ erreur: "tranche invalide" }, 400);
+    let img = this.imageFw;
+    if (!img || img.tag !== tag) {
+      let r;
+      try { r = await telechargerRelease(this.env, tag, "firmware.bin"); } catch { return json({ erreur: "GitHub injoignable" }, 502); }
+      if (!r.ok) return json({ erreur: "firmware.bin introuvable" }, 404);
+      const octets = new Uint8Array(await r.arrayBuffer());
+      if (octets.length > 4 * 1024 * 1024) return json({ erreur: "firmware trop gros" }, 413);
+      img = this.imageFw = { tag, octets };
+    }
+    if (de > img.octets.length) return json({ erreur: "hors du fichier" }, 416);
+    const part = img.octets.subarray(de, Math.min(de + n, img.octets.length));
     return new Response(part, { status: 200, headers: { "Content-Type": "application/octet-stream", "Cache-Control": "no-store",
                                                       "Content-Length": String(part.length) } });
   }

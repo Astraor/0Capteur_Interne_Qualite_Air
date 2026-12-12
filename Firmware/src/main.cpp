@@ -5313,7 +5313,7 @@ static void testerDebit(HTTPClient& http, const char* tag, uint32_t taille) {
     const unsigned long t0 = millis();
     for (uint8_t i = 0; i < NB && ok; i++) {
       char chemin[96];
-      snprintf(chemin, sizeof(chemin), "/carte/firmware?tag=%s&de=%lu&n=%u", tag, (unsigned long)((phase * NB + i) * TR), (unsigned)TR);
+      snprintf(chemin, sizeof(chemin), "/carte/firmware?tag=%s&essai=1&de=%lu&n=%u", tag, (unsigned long)((phase * NB + i) * TR), (unsigned)TR);
       if (!ouvrirRequete(http, chemin, true)) { ok = false; break; }
       http.setTimeout(20000);
       if (http.GET() == 200) lireCorpsEnBloc(http, nul); else ok = false;
@@ -5342,7 +5342,7 @@ static void verifierMiseAJour(bool installer, bool testDebit = false) {
   majEtape("manifeste");
   // Connexion gardée ouverte jusqu'au téléchargement (tacheRelais la ferme à la fin) : la poignée de main chiffrée
   // (6 à 7 s) n'est faite qu'une fois, et le relais est prévenu de l'avancement sans attendre.
-  if (!ouvrirRequete(http, "/carte/manifeste", true)) { majEchec("Mise à jour : relais injoignable (adresse du relais illisible)."); return; }
+  if (!ouvrirRequete(http, testDebit ? "/carte/manifeste?essai=1" : "/carte/manifeste", true)) { majEchec("Mise à jour : relais injoignable (adresse du relais illisible)."); return; }
   int code = http.GET();
   if (code != 200) {
     char tls[44] = "";
