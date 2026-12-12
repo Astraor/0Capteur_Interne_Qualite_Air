@@ -1,4 +1,5 @@
 /*
+test telechargement maj
  * Station qualité de l'air : carte ModuleAir (ESP32)
  * Envoi DIRECT au serveur AirCarto, avec stockage des mesures en flash (LittleFS) quand le réseau est coupé, puis renvoi
  * automatique quand il revient.
