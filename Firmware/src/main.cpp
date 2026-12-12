@@ -4945,6 +4945,7 @@ struct DiagMaj {
   uint32_t partie;              // dernière taille de tranche
   uint16_t neuves;              // tranches qui ont dû ouvrir une connexion neuve (poignée de main ~6 s)
   uint32_t msEntete, msCorps;   // temps à attendre la réponse (requête -> en-têtes) et à lire son corps
+  uint32_t msLecture, msAttente; // dans les corps : temps dans read() (déchiffrement) et à attendre des données (delay)
   uint16_t enBloc;              // tranches lues par blocs (le reste : ancienne lecture octet par octet)
   uint32_t msTranches, msFlash; // temps passé sur les tranches (réseau + relais + écriture) et, dedans, à écrire en flash
   char connexion[16];           // en-tête « Connection » de la dernière tranche
@@ -5193,11 +5194,14 @@ static bool lireCorpsEnBloc(HTTPClient& http, FluxMaj& flux) {
     if (dispo <= 0) {
       if (!clientRelais.connected() || millis() - tDonnee > 20000UL) break;   // coupée, ou plus rien depuis 20 s
       delay(1);
+      diagMaj.msAttente++;   // (~1 ms par tour d'attente)
       continue;
     }
     if (dispo > restant) dispo = restant;
     if (dispo > 1460) dispo = 1460;
+    const uint32_t tLu = micros();
     int lu = clientRelais.read(tampon, dispo);
+    diagMaj.msLecture += (micros() - tLu + 500UL) / 1000UL;
     if (lu <= 0) continue;
     tDonnee = millis();
     if (flux.write(tampon, lu) != (size_t)lu) break;
@@ -5401,11 +5405,15 @@ static void verifierMiseAJour(bool installer) {
     // Résumé gardé dans le journal : montre où part le temps (réseau, relais, flash) sans attendre « diag relais »
     // (effacé par le redémarrage qui suit une mise à jour réussie).
     const unsigned long ms = millis() - tTelechargement;
-    Console.printf("Téléchargement terminé : %lu octets en %lu s (%lu Ko/s) | %u tranches, %u connexions neuves, %u refaites | flash %lu s | attente des réponses %lu s, lecture des corps %lu s (%u tranches par blocs) | Wi-Fi sans veille : %s\n",
+    wifi_ap_record_t phyWifi = {};
+    esp_wifi_sta_get_ap_info(&phyWifi);
+    Console.printf("Téléchargement terminé : %lu octets en %lu s (%lu Ko/s) | %u tranches, %u connexions neuves, %u refaites | flash %lu s | attente des réponses %lu s, lecture des corps %lu s (%u tranches par blocs) | dans les corps : lecture/déchiffrement %lu s, attente de données ~%lu s | CPU %u MHz, Wi-Fi %s%s%s %d dBm | sans veille : %s\n",
                    (unsigned long)flux.recu, ms / 1000UL, ms ? (unsigned long)(flux.recu * 1000ULL / 1024ULL / ms) : 0UL,
                    (unsigned)diagMaj.tranches, (unsigned)diagMaj.neuves, (unsigned)diagMaj.reprises,
                    (unsigned long)(diagMaj.msFlash / 1000UL), (unsigned long)(diagMaj.msEntete / 1000UL), (unsigned long)(diagMaj.msCorps / 1000UL),
-                   (unsigned)diagMaj.enBloc, wifiSansVeille.change ? "oui" : "non");
+                   (unsigned)diagMaj.enBloc, (unsigned long)(diagMaj.msLecture / 1000UL), (unsigned long)(diagMaj.msAttente / 1000UL),
+                   (unsigned)getCpuFrequencyMhz(), phyWifi.phy_11b ? "b" : "", phyWifi.phy_11g ? "g" : "", phyWifi.phy_11n ? "n" : "",
+                   (int)phyWifi.rssi, wifiSansVeille.change ? "oui" : "non");
   }
   majEtape("vérification de l'image");
   diagMaj.recu = flux.recu;
