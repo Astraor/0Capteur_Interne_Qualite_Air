@@ -4396,7 +4396,10 @@ static uint8_t posGrosses = 0;
 static bool grossesCopiees = false;
 static uint32_t grossesCopieesS = 0;
 static portMUX_TYPE verrouGrosses = portMUX_INITIALIZER_UNLOCKED;
+// Vrai pendant « maj debit » (phase 3) : le diagnostic mémoire est suspendu pour voir s'il ralentit le Wi-Fi.
+static volatile bool diagMemoirePause = false;
 static void noterGrosse(size_t n) {
+  if (diagMemoirePause) return;
   if (xPortInIsrContext() || xTaskGetSchedulerState() != taskSCHEDULER_RUNNING) return;
   const uint32_t l = heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
   const char* t = pcTaskGetTaskName(NULL);
@@ -4539,6 +4542,7 @@ static void echecAllocation(size_t taille, uint32_t, const char* fonction) {   /
 static void tacheSurveillanceMemoire(void*) {
   for (;;) {
     vTaskDelay(pdMS_TO_TICKS(20));
+    if (diagMemoirePause) continue;
     const uint32_t l = heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
     // Alerte de creux en attente : affichée dès que la mémoire est remontée (> 25 Ko), au plus une fois par 30 s
     static unsigned long tDerniereAlerte = 0;
@@ -5283,17 +5287,19 @@ class FluxNul : public Stream {
 static void testerDebit(HTTPClient& http, const char* tag, uint32_t taille) {
   static const size_t TR = 65536;
   static const uint8_t NB = 3;
-  if (taille < 2UL * NB * TR) { Console.println("Test de débit : programme trop petit pour le test."); return; }
+  if (taille < 3UL * NB * TR) { Console.println("Test de débit : programme trop petit pour le test."); return; }
   wifi_ps_type_t psAvant = WIFI_PS_MIN_MODEM;   // comme pendant une vraie mise à jour : Wi-Fi sans veille
   bool psChange = false;
 #if BLUETOOTH_ACTIF
   if (!btConnecte)
 #endif
     psChange = esp_wifi_get_ps(&psAvant) == ESP_OK && psAvant != WIFI_PS_NONE && esp_wifi_set_ps(WIFI_PS_NONE) == ESP_OK;
-  Console.printf("Test de débit : %u tranches de %u Ko écran allumé, puis autant écran éteint (rien n'est écrit en flash, ~20 s)...\n",
+  Console.printf("Test de débit : %u tranches de %u Ko dans 3 conditions : normale, écran éteint, écran éteint + diagnostic mémoire coupé (rien n'est écrit en flash, ~30 s)...\n",
                  (unsigned)NB, (unsigned)(TR / 1024));
-  for (uint8_t phase = 0; phase < 2; phase++) {
-    ecranSuspendu = (phase == 1);
+  static const char* const NOMS[3] = {"normale", "écran ÉTEINT", "écran éteint + diagnostic mémoire coupé"};
+  for (uint8_t phase = 0; phase < 3; phase++) {
+    ecranSuspendu = (phase >= 1);
+    diagMemoirePause = (phase == 2);
     FluxNul nul;
     bool ok = true;
     const unsigned long t0 = millis();
@@ -5306,8 +5312,9 @@ static void testerDebit(HTTPClient& http, const char* tag, uint32_t taille) {
       http.end();
     }
     ecranSuspendu = false;
+    diagMemoirePause = false;
     const unsigned long ms = millis() - t0;
-    Console.printf("Test de débit, écran %s : %lu octets en %lu ms = %lu Ko/s%s\n", phase ? "ÉTEINT" : "allumé", (unsigned long)nul.recu,
+    Console.printf("Test de débit, %s : %lu octets en %lu ms = %lu Ko/s%s\n", NOMS[phase], (unsigned long)nul.recu,
                    ms, ms ? (unsigned long)(nul.recu * 1000ULL / 1024ULL / ms) : 0UL, ok ? "" : " (incomplet)");
     if (!ok) break;
   }
