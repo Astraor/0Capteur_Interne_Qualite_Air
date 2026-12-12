@@ -145,6 +145,9 @@ La fiche de métrologie décrit ces colonnes. Fichiers : `js/station-calibrage.j
 - **Téléchargement de la mise à jour : lecture par blocs** : la carte lisait la réponse HTTPS octet par octet (chaque octet
   coûtait un contrôle et une lecture chiffrée), ce qui plafonnait le débit vers 20 Ko/s même avec un bon signal Wi-Fi. Elle lit
   maintenant des blocs de 1460 octets (même mémoire temporaire qu'avant) ; l'ancienne méthode reste en secours.
+- **Téléchargement de la mise à jour : bascule en flux continu si les tranches sont lentes** : si les trois premières tranches
+  arrivent à moins de 60 Ko/s, la carte demande le reste du programme en un seul flux (une seule fois). En cas d'interruption,
+  la reprise se fait par tranches. Le résumé de fin et le journal indiquent le débit de chaque mode.
 - **Messages de commande plus sobres** : le préfixe « Bien reçu : » est retiré ; le message d'accusé (redémarrage, recherche ou
   installation de mise à jour, retour arrière) est conservé, sans ce préfixe.
 - **Bandeau « Prochain en retard »** : ambre foncé en thème clair (le jaune de l'indice était illisible sur fond blanc).

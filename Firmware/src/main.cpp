@@ -5400,11 +5400,17 @@ static void verifierMiseAJour(bool installer) {
   static const char* CLES_TRANCHE[] = {"Connection"};
   uint8_t echecsPartie = 0;
   int codePartie = 0;
+  // Tranches trop lentes (< 60 Ko/s) : le reste du programme est demandé en UN SEUL flux (sans « de »), une seule fois. Les
+  // tranches coûtent un départ lent de TCP à chacune ; le flux continu atteint son plein débit. L'écran de la carte avance
+  // quand même au fil des octets écrits. Si ce flux s'interrompt, la reprise se fait par tranches, là où l'écriture s'est arrêtée.
+  bool enFlux = false, fluxEssaye = false;
   majTOctet = millis();        // l'effacement de l'emplacement a pris plusieurs secondes : le délai repart d'ici
   while (flux.ok && flux.recu < taille) {
     char plage[48];
     snprintf(plage, sizeof(plage), "&de=%lu&n=%u", (unsigned long)flux.recu, (unsigned)partie);
-    String chemin = String("/carte/firmware?tag=") + tag + plage;
+    String chemin = String("/carte/firmware?tag=") + tag + (enFlux ? "" : plage);
+    const bool esteFlux = enFlux;
+    enFlux = false;
     const size_t avant = flux.recu;
     const unsigned long tPartie = millis();
     const unsigned long ouvertureAvant = clientRelais.tOuverture;
@@ -5429,8 +5435,16 @@ static void verifierMiseAJour(bool installer) {
     const bool neuve = clientRelais.tOuverture != ouvertureAvant;
     diagMaj.msTranches += ms;
     if (neuve) diagMaj.neuves++;
+    if (esteFlux) Console.printf("Téléchargement en un seul flux : %lu octets en %lu s (%lu Ko/s).\n", (unsigned long)(flux.recu - avant),
+                                 ms / 1000UL, ms ? (unsigned long)((flux.recu - avant) * 1000ULL / 1024ULL / ms) : 0UL);
     if (flux.recu > avant) {
       echecsPartie = 0;
+      if (!esteFlux && !fluxEssaye && diagMaj.tranches >= 3 && taille - flux.recu > 262144UL && ms > 0 &&
+          (uint64_t)(flux.recu - avant) * 1000ULL / ms < 61440ULL) {
+        enFlux = fluxEssaye = true;
+        Console.println("Tranches trop lentes : le reste est demandé en un seul flux.");
+        continue;
+      }
       // Chaque tranche coûte un aller-retour, et ~6 s de plus si elle doit rouvrir la connexion : sur une liaison où la
       // connexion ne reste pas ouverte, on grossit les tranches (jusqu'à 128 Ko) pour payer cette poignée de main moins
       // souvent ; sur une connexion gardée 64 Ko suffisent (la barre avance par pas de la taille de la tranche).
