@@ -45,6 +45,22 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
   utilisé par la page doit être ajouté à cette ligne.
 - `.github/scripts/calibrer.mjs` et `surveiller-capteur.mjs` lisent `const URL_API = "…"` dans `js/config.js`.
 
+## 13 décembre 2026 : quatre nouvelles corrections en compétition pour le CO2
+
+Le calibrage du CO2 essaie désormais six formules (avant : deux) : `decalage` (y = x + b), `proportionnel` (y = a·x, pente bornée
+[0,8 ; 1,25]), `lineaire_co2` (y = a·x + b), `derive` (y = x + b + g·(t − t_fin), dérive lente du MH-Z19C, |g| ≤ 10 ppm/jour, appliquée
+comme le décalage estimé à la fin de la colocalisation, jamais prolongée), `decalage_t` (y = x + b + e·(T − T₀)) et `decalage_th`
+(y = x + b + c·(h − h₀) + e·(T − T₀)), T et h étant la température et l'humidité internes du NextPM. Garde-fous : dérive et
+température/humidité seulement à partir de 3 jours et si T (et h) sont mesurées sur au moins 80 % des heures ; h et T ramenées dans la
+plage apprise, terme plafonné à ±100 ppm ; valeur corrigée jamais sous 350 ppm ; candidat hors bornes écarté du concours ; pas de budget
+d'incertitude pour les modèles température/humidité. Choix par **parcimonie stricte** : un modèle doit battre d'au moins 3 % le décalage
+ET chacun des modèles qui ont moins de paramètres que lui. Les modèles température/humidité sont envoyés à la carte en 10 nombres
+`[b, a, c, h0, e, T0, h_min, h_max, T_min, T_max]` ; les autres restent `[b, a]`.
+Fichiers : script de calibrage, `js/logique/correction.mjs` (`corrigerCO2`), `relais/src/index.js`, `Firmware/src/main.cpp`
+(`corrigerCO2`, `recevoirCalibrage`, `CAL_FORMAT` 3), `js/recap.js`, `js/export-controles.js`, `lang/*.js`, tests.
+**Relais à redéployer et carte à reflasher** pour un modèle température/humidité : un relais ou une carte non mis à jour ignore ce
+calibrage et garde le précédent.
+
 ## 13 décembre 2026 : trois formules étendues (courbure, interaction humidité, modèle complet)
 
 Le concours des particules passe à neuf formules : `quadratique` (y = ax + b + q·x²), `interaction` (y = ax + b + c·(h − h₀) + dh·x·(h − h₀)) et

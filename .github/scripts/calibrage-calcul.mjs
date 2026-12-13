@@ -14,9 +14,23 @@
 //       - quadratique / interaction / complet : modèles ÉTENDUS (y = ax + b + q·x², + dh·x·(h − h0), et les deux avec masse sèche), voir MODELES_ETENDUS
 //       - ratio_sec / hygro_hr : variantes à masse sèche (y = a·x_sec ; y = a·x_sec + b + c·(h − h0)), mêmes coefficients (a, b, c, k, h0)
 //         que les autres : le site et la carte les appliquent sans changement (voir MODELES_SECS : pleine confiance seulement).
-//     CO2 : décalage seul (y = x + b) OU droite à pente bornée (lineaire_co2, pente entre 0,8 et 1,25) : le modèle est
-//     choisi automatiquement par la même validation croisée (la droite doit gagner GAIN_COMPLEXITE). La gamme extérieure
-//     (≈ 420-550 ppm) est trop étroite pour estimer une pente libre qu'on appliquerait ensuite à 1500 ppm en intérieur. Les heures où le capteur de CO2 est FIGÉ (même valeur à
+//     CO2 (x = MH-Z19C, h et T = humidité et température internes du NextPM, t = heure) : six candidats, voir MODELES_CO2 :
+//       - decalage      : y = x + b                                   (1 paramètre : le point de départ)
+//       - proportionnel : y = a·x, a ∈ [0,8 ; 1,25]                    (1 paramètre : gain du capteur seul)
+//       - lineaire_co2  : y = a·x + b, a ∈ [0,8 ; 1,25]                (2 paramètres)
+//       - derive        : y = x + b + g·(t − t_fin), t ramené dans la période apprise, |g| ≤ DERIVE_MAX ppm/jour
+//                         (dérive lente du capteur, auto-calibrage ABC du MH-Z19C) ; APPLIQUÉ comme y = x + b : le décalage
+//                         estimé à la fin de la colocalisation, jamais une pente prolongée dans le futur (2 paramètres)
+//       - decalage_t    : y = x + b + e·(T − T0)                      (2 paramètres : le NDIR dépend de la température)
+//       - decalage_th   : y = x + b + c·(h − h0) + e·(T − T0)         (3 paramètres)
+//       h et T ramenés dans la plage apprise, terme h/T plafonné à ±TERME_TH_MAX ppm ; valeur corrigée jamais sous
+//       PLANCHER_CO2 (sauf si la mesure brute y est déjà). derive, decalage_t et decalage_th : seulement à partir de 3 jours,
+//       decalage_t / decalage_th seulement si T (et h) sont mesurées sur au moins PART_TH_MIN des heures.
+//     Choix du CO2 par PARCIMONIE STRICTE (choisirParcimonie) : un modèle n'est admis que s'il bat d'au moins GAIN_COMPLEXITE
+//     le modèle de départ ET chacun des modèles qui ont moins de paramètres que lui ; parmi les admis, la plus petite erreur
+//     validée. Un candidat dont les coefficients sortent des bornes physiques n'entre pas en compétition.
+//     La gamme extérieure (≈ 420-550 ppm) est trop étroite pour estimer une pente libre qu'on appliquerait ensuite à 1500 ppm
+//     en intérieur : la pente reste bornée. Les heures où le capteur de CO2 est FIGÉ (même valeur à
 //     quelques ppm près pendant au moins HEURES_FIGE h alors que la station varie : il ne mesurait pas) sont écartées avant
 //     tout calcul, voir ecarterCapteurFige : elles faussaient le décalage de plus de 30 ppm.
 //  3. Ajustement ROBUSTE (M-estimateur de Huber, moindres carrés repondérés) : un panache local (fumeur, travaux)
@@ -58,7 +72,17 @@ export const HEURES_MIN = 12;         // en dessous : pas de calibrage (trop peu
 export const BLOCS_MIN = 3;           // tranches de validation croisée au minimum
 export const BLOC_COURT_H = 4;        // avant 3 jours de mesures : validation croisée par tranches de 4 h (sinon par jour)
 // Candidats du calibrage (et de la comparaison du Récap'air), du plus simple au plus riche. Particules : avant 3 jours, seulement les deux premiers.
-export const MODELES_COMPARES = { pm: ["ratio", "lineaire", "lineaire_hr", "ratio_sec", "hygroscopique", "hygro_hr", "quadratique", "interaction", "complet"], co2: ["decalage", "lineaire_co2"] };
+export const MODELES_COMPARES = { pm: ["ratio", "lineaire", "lineaire_hr", "ratio_sec", "hygroscopique", "hygro_hr", "quadratique", "interaction", "complet"], co2: ["decalage", "proportionnel", "lineaire_co2", "derive", "decalage_t", "decalage_th"] };
+// CO2 : nombre de paramètres ajustés de chaque modèle (règle de parcimonie stricte, voir choisirParcimonie)
+export const PARAMS_CO2 = { decalage: 1, proportionnel: 1, lineaire_co2: 2, derive: 2, decalage_t: 2, decalage_th: 3 };
+export const MODELES_CO2 = new Set(Object.keys(PARAMS_CO2));
+export const MODELES_CO2_TH = new Set(["decalage_t", "decalage_th"]);          // termes de température (et d'humidité)
+export const MODELES_CO2_LONGS = new Set(["derive", "decalage_t", "decalage_th"]);   // seulement à partir de 3 jours
+export const DERIVE_MAX = 10;        // ppm/jour : dérive plus rapide = panne ou recalibrage brutal, pas une dérive lente
+export const TERME_TH_MAX = 100;     // ppm : le terme température/humidité ne corrige jamais plus que ça
+export const PLANCHER_CO2 = 350;     // ppm : la correction ne fait jamais descendre sous 350 ppm (l'air extérieur est à ≈ 420)
+export const PART_TH_MIN = 0.8;      // part des heures avec T (et h) réellement mesurées pour essayer decalage_t / decalage_th
+const JOUR_MS = 86400000;
 // Modèles ÉTENDUS (termes en plus : q·x² et dh·x·(h − h0)) : mêmes coefficients de base (a, b, c, k, h0) plus q et dh, transmis à la carte seulement quand ils sont non nuls.
 export const MODELES_ETENDUS = new Set(["quadratique", "interaction", "complet"]);
 export const PLAFOND_ETENDU = 5;   // un modèle étendu ne dépasse jamais 5 × la mesure brute (le terme x² ne doit pas s'emballer hors de la gamme d'apprentissage)
@@ -90,7 +114,7 @@ export const PENTE_CO2 = [0.8, 1.25];   // pente permise au CO2 (la gamme extér
 export const BORNES = {
   pm: { a: [0.2, 5], b: [-30, 30], c: [-2, 2], k: [0, 2], h0: [0, 100], q: [-0.05, 0.05], dh: [-0.2, 0.2] },   // q (terme x²) et dh (terme x·(h − h0)) : modèles étendus, 0 sinon
   enrichi: { a: [0.2, 5], b: [-30, 30], c: [-2, 2], d: [-10, 10], e: [-2, 2], h0: [0, 100], f0: [0, 1], T0: [-30, 70] },
-  co2: { a: [0.5, 2], b: [-300, 300] },
+  co2: { a: [0.5, 2], b: [-300, 300], c: [-5, 5], e: [-10, 10], h0: [0, 100], T0: [-30, 70], g: [-DERIVE_MAX, DERIVE_MAX] },
 };
 
 const QUART_MS = 900000, HEURE_MS = 3600000;
@@ -175,15 +199,15 @@ export function huber(X, y, echelleFixe) {
 }
 
 // ---------- modèles ----------
-// Coefficients de y = ax + b + … : { a (pente), b (ordonnée à l'origine), c, k, h0 } (PM) ou { a, b } (CO2). La même formule est codée dans le site (js/logique/correction.mjs)
+// Coefficients de y = ax + b + … : { a (pente), b (ordonnée à l'origine), c, k, h0 } (PM) ou { a, b [, c, h0, e, T0, plage, g] } (CO2, voir predireCO2). La même formule est codée dans le site (js/logique/correction.mjs)
 // et dans la carte (corrigerPM / corrigerCO2 du firmware) : à garder identique.
 export function sec(x, h, k) {
   if (!(k > 0) || !Number.isFinite(h)) return x;
   const aw = Math.min(Math.max(h, 0), H_MAX) / 100;
   return x / (1 + k * aw / (1 - aw));
 }
-export function predire(coef, x, h, f, T) {
-  if (coef.modele === "decalage") return coef.b + (coef.a ?? 1) * x;
+export function predire(coef, x, h, f, T, t) {
+  if (MODELES_CO2.has(coef.modele)) return predireCO2(coef, x, h, T, t);
   if (coef.modele === "enrichi") return predireEnrichi(coef, x, h, f, T);
   const hh = Number.isFinite(h) ? h : coef.h0;
   const xs = sec(x, hh, coef.k || 0);
@@ -191,6 +215,27 @@ export function predire(coef, x, h, f, T) {
   const y = coef.a * xs + q * xs * xs + coef.b + (coef.c || 0) * (hh - coef.h0) + dh * xs * (hh - coef.h0);
   const borne = Math.max(PLANCHER_ENRICHI * x, y);   // plancher relatif (voir PLANCHER_ENRICHI)
   return q || dh ? Math.min(PLAFOND_ETENDU * x, borne) : borne;
+}
+
+// CO2 (voir 2.) : y = a·x + b [+ g·(t − t_fin)] [+ c·(h − h0) + e·(T − T0)], plancher PLANCHER_CO2.
+// t absent (ce que font le site et la carte) : t = t_fin, le terme de dérive vaut 0 et b est le décalage de la fin de la
+// colocalisation. h et T ramenés dans la plage apprise (coef.plage), terme h/T plafonné à ±TERME_TH_MAX.
+// La même formule est codée dans le site (corrigerCO2, js/logique/correction.mjs) et la carte (corrigerCO2) : à garder identique.
+export function termeTH(coef, h, T) {
+  if (!coef.c && !coef.e) return 0;
+  const dans = (v, ref, p) => { const w = Number.isFinite(v) ? v : ref; return p ? Math.min(p[1], Math.max(p[0], w)) : w; };
+  const pl = coef.plage || {};
+  const hh = dans(h, coef.h0, pl.h), TT = dans(T, coef.T0, pl.T);
+  const terme = (coef.c || 0) * (hh - coef.h0) + (coef.e || 0) * (TT - coef.T0);
+  return Math.min(TERME_TH_MAX, Math.max(-TERME_TH_MAX, terme));
+}
+export function predireCO2(coef, x, h, T, t) {
+  let y = (coef.a ?? 1) * x + coef.b + termeTH(coef, h, T);
+  if (coef.g && Number.isFinite(coef.t_fin)) {
+    const tt = Number.isFinite(t) ? Math.min(coef.t_fin, Math.max(Number.isFinite(coef.t_debut) ? coef.t_debut : coef.t_fin, t)) : coef.t_fin;
+    y += coef.g * (tt - coef.t_fin) / JOUR_MS;
+  }
+  return Math.max(y, Math.min(x, PLANCHER_CO2));
 }
 
 // Modèle enrichi (voir 8.) : une variable manquante prend sa valeur de référence (son terme vaut alors 0).
@@ -247,6 +292,33 @@ function ajusterModele(modele, d) {
   if (modele === "ratio") {   // règle de trois, sans ordonnée à l'origine
     const r = huber(d.x.map(x => [x]), d.y);
     return r && { modele, a: r.beta[0], b: 0, c: 0, k: 0, h0 };
+  }
+  if (modele === "proportionnel") {   // y = a·x : gain du capteur seul, pente bornée comme lineaire_co2
+    const r = huber(d.x.map(x => [x]), d.y);
+    if (!r) return null;
+    return { modele, a: Math.min(PENTE_CO2[1], Math.max(PENTE_CO2[0], r.beta[0])), b: 0 };
+  }
+  if (modele === "derive") {   // y = x + b + g·(t − t_fin) : décalage qui glisse lentement (b = décalage à la fin)
+    const tFin = Math.max(...d.t), tDeb = Math.min(...d.t);
+    const z = d.y.map((v, i) => v - d.x[i]), u = d.t.map(t => (t - tFin) / JOUR_MS);
+    const r = huber(u.map(v => [1, v]), z);
+    if (!r) return null;
+    let b = r.beta[0], g = r.beta[1];
+    if (Math.abs(g) > DERIVE_MAX) {   // dérive bornée : on garde la pente permise la plus proche et on réajuste b
+      g = Math.sign(g) * DERIVE_MAX;
+      const r2 = huber(u.map(() => [1]), z.map((v, i) => v - g * u[i]));
+      if (!r2) return null;
+      b = r2.beta[0];
+    }
+    return { modele, a: 1, b, g, t_debut: tDeb, t_fin: tFin };
+  }
+  if (modele === "decalage_t" || modele === "decalage_th") {   // décalage qui dépend de la température (et de l'humidité)
+    const avecH = modele === "decalage_th", T0 = moyenne(d.T);
+    const r = huber(d.x.map((_, i) => [1, ...(avecH ? [d.h[i] - h0] : []), d.T[i] - T0]), d.y.map((v, i) => v - d.x[i]));
+    if (!r || !r.beta.every(Number.isFinite)) return null;
+    const [b, c, e] = avecH ? r.beta : [r.beta[0], 0, r.beta[1]];
+    const etendue = v => [Math.min(...v), Math.max(...v)];
+    return { modele, a: 1, b, c, h0, e, T0, plage: { h: etendue(d.h), T: etendue(d.T) } };
   }
   if (modele === "lineaire_co2") {   // droite dont la pente reste physique (±20-25 % : gain d'un capteur NDIR), jamais la pente que donnerait une gamme étroite
     const r = huber(d.x.map(x => [1, x]), d.y);
@@ -338,7 +410,7 @@ function tranches(d) {
 
 // Validation croisée : chaque tranche est prédite par le modèle ajusté sur les autres tranches.
 // parTranche (facultatif) reçoit, pour chaque tranche, ses coefficients ajustés SANS elle (modèle enrichi).
-const champsDonnees = d => ["x", "y", "h", "f", "T"].filter(k => d[k]);
+const champsDonnees = d => ["x", "y", "h", "f", "T", "t"].filter(k => d[k]);
 function validationCroisee(modele, d, blocs, parTranche) {
   const pred = new Array(d.y.length).fill(NaN);
   const cles = champsDonnees(d);
@@ -351,7 +423,7 @@ function validationCroisee(modele, d, blocs, parTranche) {
     if (app.x.length < 8) return null;
     const coef = ajusterModele(modele, app);
     if (!coef) return null;
-    test.forEach(i => { pred[i] = predire(coef, d.x[i], d.h[i], d.f && d.f[i], d.T && d.T[i]); });
+    test.forEach(i => { pred[i] = predire(coef, d.x[i], d.h[i], d.f && d.f[i], d.T && d.T[i], d.t && d.t[i]); });
     if (parTranche) parTranche.push({ ...bornesTranche(j), coef, n: app.x.length });
   }
   return pred;
@@ -366,7 +438,11 @@ function bornesTranche(j) {
 const coefficientsFinis = coef => ["a", "b", "c", "d", "e", "h0", "f0", "T0"].every(k => Number.isFinite(coef[k]));
 
 function coefficientsPlausibles(coef) {
-  if (coef.modele === "decalage" || coef.modele === "lineaire_co2") return dansBornes(coef.a, BORNES.co2.a) && dansBornes(coef.b, BORNES.co2.b);
+  if (MODELES_CO2.has(coef.modele)) {
+    const B = BORNES.co2, th = !!(coef.c || coef.e);
+    return dansBornes(coef.a, B.a) && dansBornes(coef.b, B.b) && dansBornes(coef.c || 0, B.c) && dansBornes(coef.e || 0, B.e)
+      && dansBornes(coef.g || 0, B.g) && (!th || (dansBornes(coef.h0, B.h0) && dansBornes(coef.T0, B.T0)));
+  }
   if (coef.modele === "enrichi") return Object.entries(BORNES.enrichi).every(([k, b]) => dansBornes(coef[k], b));
   const B = BORNES.pm;
   return dansBornes(coef.a, B.a) && dansBornes(coef.b, B.b) && dansBornes(coef.c, B.c) && dansBornes(coef.k, B.k)
@@ -384,7 +460,7 @@ const melanger = (x, p, w) => x.map((xi, i) => xi + w * (p[i] - xi));
 
 // Coefficients « repliés » : y = x + w·(f(x) − x) écrit avec la même formule que f (modèles linéaires et décalage).
 function replier(coef, w) {
-  if (coef.modele === "decalage") return { ...coef, a: 1 - w + w * coef.a, b: w * coef.b };
+  if (MODELES_CO2.has(coef.modele)) return { ...coef, a: 1 - w + w * coef.a, b: w * coef.b, c: w * (coef.c || 0), e: w * (coef.e || 0), g: w * (coef.g || 0) };
   if (coef.modele === "enrichi") return { ...coef, a: 1 - w + w * coef.a, b: w * coef.b, c: w * coef.c, d: w * coef.d, e: w * coef.e };
   return { ...coef, a: 1 - w + w * coef.a, b: w * coef.b, c: w * (coef.c || 0), q: w * (coef.q || 0), dh: w * (coef.dh || 0) };
 }
@@ -418,11 +494,14 @@ function calibrerStandard(champ, d) {
   // (l'humidité et la pollution suivent toutes deux le rythme de la journée).
   // « ratio » (y = ax, un seul paramètre) est le modèle de départ : un modèle plus riche ne le remplace que s'il gagne
   // GAIN_COMPLEXITE. Avant, il n'était que dans la comparaison : il pouvait gagner le tournoi sans jamais être appliqué.
-  const candidats = co2 ? ["decalage", "lineaire_co2"] : (jours >= 3 ? MODELES_COMPARES.pm : ["ratio", "lineaire"]);
+  const candidats = co2 ? modelesCO2Disponibles(d).filter(m => jours >= 3 || !MODELES_CO2_LONGS.has(m))
+                        : (jours >= 3 ? MODELES_COMPARES.pm : ["ratio", "lineaire"]);
   const evals = {};
   for (const m of candidats) {
     const pred = validationCroisee(m, d, blocs);
-    if (!pred) continue;
+    if (!pred || !pred.every(Number.isFinite)) continue;
+    // CO2 : un candidat dont les coefficients (ajustés sur toutes les heures) sortent des bornes n'entre pas en compétition
+    if (co2) { const c = ajusterModele(m, d); if (!c || !coefficientsPlausibles(c)) continue; }
     const w = poidsCorrection(d.x, d.y, pred);
     evals[m] = { pred, w, vc: indicateurs(melanger(d.x, pred, w), d.y, seuil) };
   }
@@ -433,7 +512,8 @@ function calibrerStandard(champ, d) {
   const base = candidats.find(utilisable);
   if (!base) { bilan.raison = "validation croisée impossible"; return bilan; }
   let choix = base;
-  for (const m of candidats) {
+  if (co2) choix = choisirParcimonie(candidats.filter(utilisable), m => evals[m].vc.rmse, m => PARAMS_CO2[m]);
+  else for (const m of candidats) {
     if (m === base || !utilisable(m)) continue;
     if (evals[m].vc.rmse <= evals[base].vc.rmse * (1 - GAIN_COMPLEXITE) && evals[m].vc.rmse < evals[choix].vc.rmse) choix = m;
   }
@@ -449,11 +529,12 @@ function calibrerStandard(champ, d) {
     a: arrondi(coef.a, 4), b: arrondi(coef.b, 3),
     ...(co2 ? {} : { c: arrondi(coef.c, 4), k: arrondi(coef.k, 3), h0: arrondi(coef.h0, 1),
       ...(MODELES_ETENDUS.has(choix) ? { q: arrondi(coef.q, 6), dh: arrondi(coef.dh, 5) } : {}) }),
-    complet: co2 ? { a: arrondi(complet.a, 4), b: arrondi(complet.b, 3) }
+    ...(co2 ? extrasCO2(coef) : {}),
+    complet: co2 ? { a: arrondi(complet.a, 4), b: arrondi(complet.b, 3), ...extrasCO2(complet) }
                  : { a: arrondi(complet.a, 4), b: arrondi(complet.b, 3), c: arrondi(complet.c, 4), k: arrondi(complet.k, 3),
                      ...(MODELES_ETENDUS.has(choix) ? { q: arrondi(complet.q, 6), dh: arrondi(complet.dh, 5) } : {}) },
     apres: evals[choix].vc,   // erreur VALIDÉE (tranches non vues par l'ajustement), part w de la correction
-    apres_ajuste: indicateurs(d.x.map((x, i) => predire(coef, x, d.h[i])), d.y, seuil),
+    apres_ajuste: indicateurs(d.x.map((x, i) => predire(coef, x, d.h[i], undefined, d.T && d.T[i], d.t && d.t[i])), d.y, seuil),
   });
   bilan.etat = heures >= HEURES_VALIDE && jours >= JOURS_VALIDE ? "valide" : "provisoire";
   const gain = bilan.avant.rmse > 0 ? 1 - bilan.apres.rmse / bilan.avant.rmse : 0;
@@ -465,6 +546,32 @@ function calibrerStandard(champ, d) {
   return bilan;
 }
 
+// CO2 : modèles disponibles (decalage_t / decalage_th seulement si T, et h, sont réellement mesurées sur assez d'heures).
+// d.Tok / d.hok : heure avec la grandeur mesurée (apparier) ; absents, on regarde si les valeurs sont des nombres.
+export function modelesCO2Disponibles(d) {
+  const part = (ok, v) => { const t = ok || v; return t && t.length ? t.filter(ok ? Boolean : Number.isFinite).length / t.length : 0; };
+  const avecT = part(d.Tok, d.T) >= PART_TH_MIN, avecH = part(d.hok, d.h) >= PART_TH_MIN;
+  return MODELES_COMPARES.co2.filter(m => (m !== "decalage_t" || avecT) && (m !== "decalage_th" || (avecT && avecH)));
+}
+// Parcimonie stricte : modeles = candidats utilisables, du plus simple au plus riche (le premier est le modèle de départ).
+// Un modèle est ADMIS s'il bat d'au moins GAIN_COMPLEXITE le modèle de départ et CHACUN des modèles à moins de paramètres ;
+// parmi les admis, la plus petite erreur validée (à égalité, le premier de la liste, donc le plus simple).
+export function choisirParcimonie(modeles, erreur, nbParams) {
+  if (!modeles.length) return null;
+  const base = modeles[0];
+  const admis = modeles.filter(m => m === base || modeles.every(k => k === m
+    || !(k === base || nbParams(k) < nbParams(m)) || erreur(m) <= erreur(k) * (1 - GAIN_COMPLEXITE)));
+  return admis.reduce((meilleur, m) => (erreur(m) < erreur(meilleur) ? m : meilleur), admis[0]);
+}
+// Coefficients CO2 en plus de a et b, publiés seulement quand ils servent : termes h/T (c, h0, e, T0, plage) et dérive
+// (g en ppm/jour et fin de la période apprise, pour information : le site et la carte appliquent y = a·x + b + terme h/T).
+function extrasCO2(c) {
+  const o = {};
+  if (c.c || c.e) Object.assign(o, { c: arrondi(c.c || 0, 4), h0: arrondi(c.h0, 1), e: arrondi(c.e || 0, 4), T0: arrondi(c.T0, 1),
+    plage: { h: c.plage.h.map(v => arrondi(v, 1)), T: c.plage.T.map(v => arrondi(v, 1)) } });
+  if (c.modele === "derive") Object.assign(o, { g: arrondi(c.g || 0, 3), t_fin: new Date(c.t_fin).toISOString() });
+  return o;
+}
 
 // ---------- incertitude (GUM + Monte-Carlo, voir 10.) ----------
 // Générateur pseudo-aléatoire à graine fixe (mulberry32) : le résultat est reproductible d'une exécution à l'autre.
@@ -492,7 +599,7 @@ export function incertitudeComposee(inc, coef, x, h, y) {
 // Bootstrap PAR JOURS (les heures d'un même jour sont corrélées : on rééchantillonne des tranches entières) du modèle
 // retenu, puis repliement par le poids w. Renvoie la covariance de (a, b, c) et la validation Monte-Carlo.
 function incertitudeModele(champ, d, choix, w, blocs, coef, srmse) {
-  if (MODELES_ETENDUS.has(choix)) return null;   // budget (a, b, c) non étendu aux termes q et dh : pas d'incertitude affichée pour ces modèles
+  if (MODELES_ETENDUS.has(choix) || MODELES_CO2_TH.has(choix)) return null;   // budget (a, b, c) non étendu aux termes q et dh : pas d'incertitude affichée pour ces modèles
   const groupes = [...new Set(blocs)];
   if (groupes.length < 2) return null;
   const parGroupe = new Map(groupes.map(g => [g, []]));
@@ -507,7 +614,9 @@ function incertitudeModele(champ, d, choix, w, blocs, coef, srmse) {
     const f = MODELES_SECS.has(choix) ? c : replier(c, w);
     // b dépend de h0 (moyenne de l'échantillon tiré) : on le ramène au h0 du modèle complet, sinon sa variance mélangerait
     // un simple changement d'origine de l'humidité avec l'incertitude réelle de l'ordonnée à l'origine.
-    const bRef = Number.isFinite(f.c) && Number.isFinite(f.h0) && Number.isFinite(coef.h0) ? f.b + f.c * (coef.h0 - f.h0) : f.b;
+    // Dérive : b est le décalage à la fin de l'échantillon tiré ; ramené à la fin de la vraie période (même droite).
+    const bRef = f.modele === "derive" ? f.b + (f.g || 0) * (coef.t_fin - f.t_fin) / JOUR_MS
+      : Number.isFinite(f.c) && Number.isFinite(f.h0) && Number.isFinite(coef.h0) ? f.b + f.c * (coef.h0 - f.h0) : f.b;
     if ([f.a, bRef].every(Number.isFinite)) tirages.push([f.a, bRef, f.c || 0]);
   }
   if (tirages.length < 30) return null;
@@ -712,6 +821,7 @@ export function apparier(pointsCapteur, ref, periodes) {
   // humidité (et température) manquante sur une heure : moyenne de la grandeur (les modèles en ont besoin)
   for (const H of Object.values(heures)) {
     H.hok = H.h.map(Number.isFinite);   // humidité réellement mesurée sur l'heure (comparaison : effet de l'humidité)
+    H.Tok = H.T.map(Number.isFinite);   // température réellement mesurée (CO2 : decalage_t / decalage_th seulement si assez d'heures)
     const hs = H.h.filter(Number.isFinite), hm = hs.length ? moyenne(hs) : 50;
     H.h = H.h.map(v => (Number.isFinite(v) ? v : hm));
     const Ts = H.T.filter(Number.isFinite), Tm = Ts.length ? moyenne(Ts) : 20;
@@ -789,7 +899,7 @@ export function comparerModeles(champ, d, bilan) {
     },
     modeles: { brut: indicateurs(d.x, d.y, seuil) },
   };
-  for (const m of co2 ? MODELES_COMPARES.co2 : MODELES_COMPARES.pm) {
+  for (const m of co2 ? modelesCO2Disponibles(d) : MODELES_COMPARES.pm) {
     const pred = validationCroisee(m, d, blocs);
     const coef = ajusterModele(m, d);
     if (!pred || !coef || !pred.every(Number.isFinite)) continue;
@@ -827,7 +937,7 @@ export function comparerModeles(champ, d, bilan) {
     const coef = ajusterModele(base, sousEnsemble(d, avant));
     if (!coef) continue;
     const test = sousEnsemble(d, ce);
-    const p = test.x.map((x, i) => predire(coef, x, test.h[i]));
+    const p = test.x.map((x, i) => predire(coef, x, test.h[i], undefined, test.T && test.T[i], test.t[i]));
     const rb = rmse(test.x, test.y), rm = rmse(p, test.y);
     sortie.apprentissage.push({ jour: listeJours[k], jours_appris: k, heures: ce.length, modele: base,
       rmse_brut: arrondi(rb, 2), rmse_modele: arrondi(rm, 2), gain_pct: rb > 0 ? arrondi(100 * (1 - rm / rb), 0) : null });
@@ -880,6 +990,8 @@ export function diagnosticDecalage(quarts, champ = "pm25") {
 // Bloc compact envoyé à la carte (par le relais) : seulement les grandeurs dont la correction est appliquée.
 // Ordre des tableaux = celui que la carte déjà installée sait lire : [b (ordonnée), a (pente), c, k, h0] et [b, a] pour le CO2 ;
 // un modèle étendu ajoute [q, dh] à la fin (7 nombres : une carte non reflashée l'ignore et garde son calibrage précédent).
+// CO2 avec terme température/humidité (decalage_t, decalage_th) : 10 nombres [b, a, c, h0, e, T0, h_min, h_max, T_min, T_max]
+// (même règle : une carte non reflashée l'ignore). derive et proportionnel restent [b, a].
 // v : empreinte des coefficients sur 31 bits (change seulement quand ils changent ; entier positif que la carte lit sans
 // perte), 0 = aucune correction.
 export function blocCarte(mesures, date) {
@@ -888,7 +1000,10 @@ export function blocCarte(mesures, date) {
     const m = mesures[champ];
     if (m && m.applique) bloc[champ] = m.q || m.dh ? [m.b, m.a, m.c, m.k, m.h0, m.q || 0, m.dh || 0] : [m.b, m.a, m.c, m.k, m.h0];
   }
-  if (mesures.co2 && mesures.co2.applique) bloc.co2 = [mesures.co2.b, mesures.co2.a];
+  const k = mesures.co2;
+  if (k && k.applique) bloc.co2 = (k.c || k.e) && k.plage
+    ? [k.b, k.a, k.c || 0, k.h0, k.e || 0, k.T0, k.plage.h[0], k.plage.h[1], k.plage.T[0], k.plage.T[1]]
+    : [k.b, k.a];
   const texte = JSON.stringify(bloc);
   let v = 0;
   if (texte !== "{}") {

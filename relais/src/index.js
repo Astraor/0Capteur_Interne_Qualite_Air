@@ -106,6 +106,7 @@ export function prochaineHeure(heure, fuseau, apres) {
 // l'AFFICHAGE de la carte : ses envois restent bruts.
 const CAL_RELIRE_MS = 3600000;
 const BORNES_CAL_PM = [[-30, 30], [0.2, 5], [-2, 2], [0, 2], [0, 100], [-0.05, 0.05], [-0.2, 0.2]];   // b (ordonnée), a (pente), c, k, h0, puis q et dh (modèles étendus, facultatifs) : mêmes bornes que la carte
+const BORNES_CAL_CO2 = [[-300, 300], [0.5, 2], [-5, 5], [0, 100], [-10, 10], [-30, 70], [0, 100], [0, 100], [-30, 70], [-30, 70]];   // b, a, puis c, h0, e, T0 et plages h, T (terme température/humidité, facultatif)
 // Bloc « carte » de calibration.json vérifié (nombres, bornes physiques) ; null = fichier inutilisable (on garde l'ancien).
 export function blocCalibrage(j) {
   if (!j || j.format !== 1 || j.indisponible || !j.carte || typeof j.carte !== "object") return null;
@@ -119,8 +120,10 @@ export function blocCalibrage(j) {
     bloc[champ] = t;
   }
   if (k.co2 !== undefined) {
+    // [b, a] ou, avec terme température/humidité, [b, a, c, h0, e, T0, h_min, h_max, T_min, T_max] : mêmes bornes que la carte
     const t = k.co2;
-    if (!Array.isArray(t) || t.length !== 2 || !t.every(Number.isFinite) || Math.abs(t[0]) > 300 || t[1] < 0.5 || t[1] > 2) return null;
+    if (!Array.isArray(t) || (t.length !== 2 && t.length !== 10) || !t.every((x, i) => Number.isFinite(x) && x >= BORNES_CAL_CO2[i][0] && x <= BORNES_CAL_CO2[i][1])) return null;
+    if (t.length === 10 && (t[6] > t[7] || t[8] > t[9])) return null;
     bloc.co2 = t;
   }
   return bloc;

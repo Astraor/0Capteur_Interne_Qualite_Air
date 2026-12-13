@@ -102,3 +102,112 @@ test("site et script donnent la même valeur corrigée (modèle étendu)", () =>
   }
   assert.ok(corrigerMesureAvec(etat, "pm25", 1000, { x_hum_pm: 70 }) <= 5000, "plafond 5 × la brute");
 });
+
+// ---------- CO2 : modèles candidats (proportionnelle, dérive lente, température / humidité) ----------
+import { comparerModeles, choisirParcimonie, PARAMS_CO2 } from "../.github/scripts/calibrage-calcul.mjs";
+
+// 10 jours d'heures : station y (≈ 420-510 ppm), capteur x = f(y, T, h, jours écoulés) ; T et h = NextPM
+function jeuCO2(capteur, { jours = 10, sansT = false } = {}) {
+  const r = alea(5), d = { x: [], y: [], h: [], f: [], T: [], jour: [], t: [] };
+  const t0 = Date.parse("2026-12-01T00:00:00Z");
+  for (let i = 0; i < jours * 24; i++) {
+    const t = t0 + i * 3600000, hh = i % 24, j = Math.floor(i / 24);
+    const y = 420 + 60 * Math.max(0, Math.sin((hh - 6) / 24 * 2 * Math.PI)) + 25 * r();
+    const T = 14 + 6 * Math.sin((hh - 9) / 24 * 2 * Math.PI) + 4 * Math.sin(j * 1.7) + r();
+    const h = 60 + 15 * Math.sin((hh - 3) / 24 * 2 * Math.PI) + 5 * r();
+    d.y.push(y); d.x.push(capteur(y, T, h, i / 24) + 6 * (r() - 0.5));
+    d.h.push(h); d.f.push(NaN); d.T.push(sansT ? 20 : T); d.jour.push(new Date(t).toISOString().slice(0, 10)); d.t.push(t);
+  }
+  if (sansT) d.Tok = d.T.map(() => false);
+  return d;
+}
+
+test("CO2 : six candidats, du plus simple au plus riche", () => {
+  assert.deepEqual(MODELES_COMPARES.co2, ["decalage", "proportionnel", "lineaire_co2", "derive", "decalage_t", "decalage_th"]);
+  for (const m of MODELES_COMPARES.co2) assert.ok(PARAMS_CO2[m] >= 1, m);
+});
+
+test("CO2 : simple décalage -> le décalage reste choisi (parcimonie stricte)", () => {
+  const b = calibrerGrandeur("co2", jeuCO2(y => y - 40));
+  assert.equal(b.modele, "decalage");
+  assert.equal(b.applique, true);
+  for (const m of MODELES_COMPARES.co2) assert.ok(b.candidats[m], m + " évalué");
+  assert.deepEqual(blocCarte({ co2: b }, "2026-12-13").co2, [b.b, 1]);
+});
+
+test("CO2 : gain du capteur -> correction proportionnelle bornée", () => {
+  const b = calibrerGrandeur("co2", jeuCO2(y => 0.9 * y));
+  assert.equal(b.modele, "proportionnel");
+  assert.equal(b.b, 0);
+  assert.ok(b.a > 1.05 && b.a <= 1.25);
+});
+
+test("CO2 : décalage qui dépend de la température -> decalage_t, 10 nombres pour la carte", () => {
+  const b = calibrerGrandeur("co2", jeuCO2((y, T) => y - 40 - 3 * (T - 14)));
+  assert.equal(b.modele, "decalage_t");
+  assert.ok(Math.abs(b.e - 3) < 0.3, "e = " + b.e);
+  assert.ok(b.candidats.decalage_t.rmse_vc < 0.5 * b.candidats.decalage.rmse_vc);
+  assert.equal(b.incertitude, undefined, "pas de budget d'incertitude pour un terme de température");
+  const carte = blocCarte({ co2: b }, "2026-12-13").co2;
+  assert.equal(carte.length, 10);
+  assert.ok(blocCalibrage({ format: 1, carte: { v: 3, d: "2026-12-13", co2: carte } }), "le relais l'accepte");
+});
+
+test("CO2 : température jamais mesurée -> pas de modèle température/humidité", () => {
+  const d = jeuCO2((y, T) => y - 40 - 3 * (T - 14), { sansT: true });
+  const b = calibrerGrandeur("co2", d);
+  assert.ok(!b.candidats.decalage_t && !b.candidats.decalage_th);
+  assert.ok(!comparerModeles("co2", d, b).modeles.decalage_t);
+});
+
+test("CO2 : dérive lente -> modèle derive, appliqué comme le décalage de fin de colocalisation", () => {
+  const b = calibrerGrandeur("co2", jeuCO2((y, T, h, j) => y - 20 - 4 * j));
+  assert.equal(b.modele, "derive");
+  assert.ok(Math.abs(b.g - 4) < 0.5, "g = " + b.g);
+  assert.ok(Math.abs(b.b - 60) < 4, "b = " + b.b + " (décalage au 10e jour ≈ 60 ppm)");
+  assert.deepEqual(blocCarte({ co2: b }, "2026-12-13").co2, [b.b, 1]);
+  // au-delà de la période apprise, la dérive n'est pas prolongée
+  const coef = { modele: "derive", a: 1, b: 60, g: 4, t_debut: 0, t_fin: 10 * 86400000 };
+  assert.equal(predire(coef, 500, NaN, NaN, NaN, 30 * 86400000), 560);
+  assert.equal(predire(coef, 500, NaN, NaN, NaN, 5 * 86400000), 540);
+});
+
+test("CO2 : avant 3 jours, seulement décalage, proportionnelle et droite", () => {
+  const b = calibrerGrandeur("co2", jeuCO2((y, T) => y - 40 - 3 * (T - 14), { jours: 2 }));
+  assert.deepEqual(Object.keys(b.candidats).sort(), ["decalage", "lineaire_co2", "proportionnel"]);
+});
+
+test("parcimonie stricte : battre de 3 % CHAQUE modèle plus simple", () => {
+  const P = { a: 1, b: 1, c: 2, d: 3 };
+  const choix = err => choisirParcimonie(Object.keys(err), m => err[m], m => P[m]);
+  assert.equal(choix({ a: 100, b: 98, c: 96, d: 94 }), "a", "b (−2 %) non admis ; c ne bat pas b de 3 % ; d ne bat pas c de 3 %");
+  assert.equal(choix({ a: 100, b: 96, c: 95, d: 80 }), "d");
+  assert.equal(choix({ a: 100, b: 96, c: 94, d: 92 }), "b", "c ne bat pas b de 3 %, d ne bat pas c de 3 %");
+  assert.equal(choix({ a: 100 }), "a");
+});
+
+test("CO2 : site, script et bornes donnent la même valeur corrigée (terme température, plancher)", () => {
+  const m = { applique: true, modele: "decalage_th", a: 1, b: 40, c: 0.8, h0: 60, e: 3, T0: 15, plage: { h: [40, 80], T: [5, 25] } };
+  const etat = { correctionVoulue: true, calibrage: { mesures: { co2: m } } };
+  for (const [x, h, T] of [[500, 70, 20], [500, 95, 35], [400, 60, 15], [900, 30, -5], [300, 60, 15], [360, 40, 5]]) {
+    const site = corrigerMesureAvec(etat, "co2", x, { x_hum_pm: h, x_temp_pm: T });
+    const script = predire({ ...m }, x, h, NaN, T);
+    assert.ok(Math.abs(site - script) < 1e-9, `${x} ppm, ${h} %, ${T} °C : ${site} contre ${script}`);
+  }
+  // plafond du terme h/T à ±100 ppm et plancher de 350 ppm
+  const fort = { ...m, b: -200, c: 5, e: 10, plage: { h: [0, 100], T: [-30, 70] } };
+  assert.equal(predire(fort, 500, 100, NaN, 70), 400);
+  assert.equal(corrigerMesureAvec({ correctionVoulue: true, calibrage: { mesures: { co2: { ...fort, c: 0, e: 0 } } } }, "co2", 500, {}), 350);
+  // humidité ou température absentes (null) : valeurs de référence, pas 0
+  assert.equal(corrigerMesureAvec(etat, "co2", 500, { x_hum_pm: null, x_temp_pm: null }), 540);
+});
+
+test("relais : CO2 en 2 ou 10 nombres, bornes et plages vérifiées", () => {
+  const base = { format: 1, carte: { v: 5, d: "2026-12-13" } };
+  const ok = [40, 1, 0.5, 60, 3, 15, 40, 80, 5, 25];
+  assert.ok(blocCalibrage({ ...base, carte: { ...base.carte, co2: [40, 1] } }));
+  assert.ok(blocCalibrage({ ...base, carte: { ...base.carte, co2: ok } }));
+  assert.equal(blocCalibrage({ ...base, carte: { ...base.carte, co2: [40, 1, 0.5] } }), null);
+  assert.equal(blocCalibrage({ ...base, carte: { ...base.carte, co2: ok.map((v, i) => (i === 4 ? 50 : v)) } }), null, "e hors bornes");
+  assert.equal(blocCalibrage({ ...base, carte: { ...base.carte, co2: ok.map((v, i) => (i === 6 ? 90 : v)) } }), null, "h_min > h_max");
+});

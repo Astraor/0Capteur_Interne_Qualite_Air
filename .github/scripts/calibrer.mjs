@@ -170,6 +170,7 @@ async function calculer() {
       regression: "Huber (IRLS)", validation: `croisée par jour (avant 3 jours : par tranches de ${C.BLOC_COURT_H} h)`,
       correction: "progressive : y = x + w·(f(x) − x), w choisi sur les prédictions validées (coefficients publiés déjà mélangés)",
       incertitude: "GUM : u_c² = gᵀΣg + s_res² + (u_ref,rel·y)², U = 2·u_c ; Σ = covariance de (a, b, c) par bootstrap des jours (200 tirages, graine fixe), s_res = RMSE validé, u_ref,rel = hypothèse (PM 12,5 %, CO2 1 %), validation Monte-Carlo (percentiles / gaussien) et couverture observée",
+      co2: "candidats : decalage (y = x + b), proportionnel (y = a·x), lineaire_co2 (y = a·x + b), derive (y = x + b + g·(t − t_fin), appliqué en y = x + b), decalage_t (+ e·(T − T0)), decalage_th (+ c·(h − h0) + e·(T − T0)) ; pente bornée [0,8 ; 1,25], parcimonie stricte (3 % contre chaque modèle plus simple), plancher 350 ppm",
       experimental: "enrichi : y = ax + b + c·(h − h0) + d·x·(f − f0) + e·(T − T0), f = part des particules < 1 µm (classes de taille), T = température du NextPM",
     },
     decalage_horloge: C.diagnosticDecalage(quarts),

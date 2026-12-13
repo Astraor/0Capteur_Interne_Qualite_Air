@@ -13,13 +13,32 @@ export function coefCorrectionAvec(etat, champ, p, force) {
   if (calibrage.capteur && p && p.device_id && String(p.device_id).replace(/[^0-9a-f]/gi, "").toUpperCase() !== calibrage.capteur) return null;
   return m;
 }
+// Valeur d'un champ du point (null, absent ou vide : NaN, et non 0 comme le donnerait Number(null)).
+const nombre = v => (v === null || v === undefined || v === "" ? NaN : Number(v));
+// CO2 : y = a·x + b + c·(h − h0) + e·(T − T0), h et T (humidité et température internes du NextPM) ramenées dans la plage
+// apprise, terme h/T plafonné à ±100 ppm, jamais sous 350 ppm (sauf si la brute y est déjà). Même formule que predireCO2
+// (calibrage-calcul.mjs) et corrigerCO2 (carte). Modèle « derive » : b est déjà le décalage de la fin de la colocalisation.
+const PLANCHER_CO2 = 350, TERME_TH_MAX = 100;
+export function corrigerCO2(m, x, p) {
+  let y = m.a * x + m.b;
+  if ((estNombre(m.c) && m.c) || (estNombre(m.e) && m.e)) {
+    const hum = p ? nombre(p.x_hum_pm) : NaN, tmp = p ? nombre(p.x_temp_pm) : NaN;
+    const pl = m.plage || {};
+    const dans = (v, ref, b) => (Array.isArray(b) && b.length === 2 ? Math.min(b[1], Math.max(b[0], v)) : v);
+    const h = dans(Number.isFinite(hum) && hum >= 0 && hum <= 100 ? hum : m.h0, m.h0, pl.h);
+    const T = dans(Number.isFinite(tmp) && tmp > -40 && tmp < 80 ? tmp : m.T0, m.T0, pl.T);
+    const terme = (m.c || 0) * (h - m.h0) + (m.e || 0) * (T - m.T0);
+    y += Math.min(TERME_TH_MAX, Math.max(-TERME_TH_MAX, terme));
+  }
+  return Math.max(y, Math.min(x, PLANCHER_CO2));
+}
 export function corrigerMesureAvec(etat, champ, x, p, force) {
   const { calibrage } = etat;
   const m = coefCorrectionAvec(etat, champ, p, force);
   if (!m) return x;
-  if (champ === "co2") return m.a * x + m.b;
+  if (champ === "co2") return corrigerCO2(m, x, p);
   const h0 = estNombre(m.h0) ? m.h0 : 50;
-  const hum = p ? Number(p.x_hum_pm) : NaN;
+  const hum = p ? nombre(p.x_hum_pm) : NaN;
   const h = Number.isFinite(hum) && hum >= 0 && hum <= 100 ? hum : h0;
   let xs = x;
   if (m.k > 0) { const aw = Math.min(Math.max(h, 0), 95) / 100; xs = x / (1 + m.k * aw / (1 - aw)); }

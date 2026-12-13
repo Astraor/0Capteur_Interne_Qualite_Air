@@ -1007,9 +1007,11 @@ uint8_t statutPM = 0;
 // le site applique le même calibrage, et un calibrage meilleur plus tard s'applique ainsi à tout l'historique.
 //   PM  : y = a·x_sec + q·x_sec² + b + c·(h − h0) + dh·x_sec·(h − h0), x_sec = x / (1 + k·aw/(1 − aw)), aw = h/100 (humidité interne du NextPM)
 //         (q et dh : modèles étendus, 0 pour les autres ; le relais les envoie en 6e et 7e position seulement quand ils sont non nuls)
-//   CO2 : y = a·x + b
+//   CO2 : y = a·x + b + c·(h − h0) + e·(T − T0), h et T = humidité et température internes du NextPM ramenées dans la plage
+//         apprise, terme h/T plafonné à ±TERME_CO2_MAX ; jamais sous PLANCHER_CO2 (sauf si la brute y est déjà). Sans terme
+//         h/T (décalage, proportionnelle, droite, dérive lente : c = e = 0) : y = a·x + b, plancher compris.
 //   (a = pente, b = ordonnée à l'origine ; le relais envoie [b, a, c, k, h0] et [b, a] : ordre inchangé, donc compatible
-//   avec les cartes déjà installées, et mêmes champs en mémoire.)
+//   avec les cartes déjà installées ; [b, a, c, h0, e, T0, h_min, h_max, T_min, T_max] pour un CO2 à terme température/humidité.)
 // Mêmes formules et mêmes bornes que le script de calibrage (calibrage-calcul.mjs), le site et le relais.
 struct CoefPM { bool actif; float b, a, c, k, h0, q, dh; };   // même ordre en mémoire que le tableau reçu : b (ordonnée), a (pente)… puis q, dh (étendus)
 struct CalibrageCarte {
@@ -1019,8 +1021,10 @@ struct CalibrageCarte {
   CoefPM pm1, pm25, pm10;
   bool co2Actif;
   float co2B, co2A;        // CO2 : y = co2A·x + co2B (ordre en mémoire inchangé)
+  float co2C, co2H0, co2E, co2T0;                // terme température/humidité (0 = aucun) : + co2C·(h − co2H0) + co2E·(T − co2T0)
+  float co2Hmin, co2Hmax, co2Tmin, co2Tmax;      // plages d'humidité et de température vues pendant l'apprentissage
 };
-static const uint8_t CAL_FORMAT = 2;   // 2 : CoefPM avec q et dh (une structure enregistrée d'un autre format est ignorée)
+static const uint8_t CAL_FORMAT = 3;   // 2 : CoefPM avec q et dh ; 3 : CO2 avec terme température/humidité (une structure enregistrée d'un autre format est ignorée)
 CalibrageCarte calEcran = {};      // celui de l'écran (lu et changé par loop() seulement)
 bool correctionCoupee = false;     // « correction off » : écran en valeurs brutes (mémorisé)
 // Reçu par la tâche du relais, appliqué et rangé en mémoire par loop() (appliquerCalibrageRecu) : jamais au milieu d'un dessin.
@@ -1035,9 +1039,15 @@ bool coefPMValide(const CoefPM &c) {
                       dansBornes(c.k, 0, 2) && dansBornes(c.h0, 0, 100) &&
                       dansBornes(c.q, -0.05f, 0.05f) && dansBornes(c.dh, -0.2f, 0.2f));
 }
+bool coefCO2THValide(const CalibrageCarte &k) {
+  if (k.co2C == 0 && k.co2E == 0) return true;
+  return dansBornes(k.co2C, -5, 5) && dansBornes(k.co2E, -10, 10) && dansBornes(k.co2H0, 0, 100) && dansBornes(k.co2T0, -30, 70) &&
+         dansBornes(k.co2Hmin, 0, 100) && dansBornes(k.co2Hmax, k.co2Hmin, 100) && dansBornes(k.co2Tmin, -30, 70) &&
+         dansBornes(k.co2Tmax, k.co2Tmin, 70);
+}
 bool calibrageValide(const CalibrageCarte &k) {
   return k.format == CAL_FORMAT && coefPMValide(k.pm1) && coefPMValide(k.pm25) && coefPMValide(k.pm10) &&
-         (!k.co2Actif || (dansBornes(k.co2B, -300, 300) && dansBornes(k.co2A, 0.5f, 2)));
+         (!k.co2Actif || (dansBornes(k.co2B, -300, 300) && dansBornes(k.co2A, 0.5f, 2) && coefCO2THValide(k)));
 }
 
 const float PLANCHER_PM = 0.2f;
@@ -1057,9 +1067,22 @@ float corrigerPM(const CoefPM &c, float x) {
   if ((c.q != 0 || c.dh != 0) && y > PLAFOND_PM * x) y = PLAFOND_PM * x;
   return y;
 }
+const float PLANCHER_CO2 = 350.0f;    // ppm : la correction ne fait jamais descendre sous 350 (PLANCHER_CO2 du site)
+const float TERME_CO2_MAX = 100.0f;   // ppm : plafond du terme température/humidité (TERME_TH_MAX du site)
+// (la courbe corrige aussi l'historique avec l'humidité et la température ACTUELLES : approximation, comme corrigerPM)
 float corrigerCO2(float x) {
   if (!calEcran.co2Actif || correctionCoupee || x <= 0) return x;   // 0 = « pas de mesure » (courbe) : reste 0
-  return calEcran.co2A * x + calEcran.co2B;
+  float y = calEcran.co2A * x + calEcran.co2B;
+  if (calEcran.co2C != 0 || calEcran.co2E != 0) {
+    float h = (!isnan(humPM) && humPM >= 0 && humPM <= 100) ? humPM : calEcran.co2H0;
+    float T = (!isnan(tempPM) && tempPM > -40 && tempPM < 80) ? tempPM : calEcran.co2T0;
+    h = constrain(h, calEcran.co2Hmin, calEcran.co2Hmax);
+    T = constrain(T, calEcran.co2Tmin, calEcran.co2Tmax);
+    y += constrain(calEcran.co2C * (h - calEcran.co2H0) + calEcran.co2E * (T - calEcran.co2T0), -TERME_CO2_MAX, TERME_CO2_MAX);
+  }
+  float plancher = x < PLANCHER_CO2 ? x : PLANCHER_CO2;
+  if (!(y >= plancher)) y = plancher;   // (couvre aussi un résultat NaN)
+  return y;
 }
 // Valeur à AFFICHER d'une mesure (corrigée) ; m.valeur, brute, reste celle qui est moyennée et envoyée.
 float valeurCorrigee(const Mesure &m) {
@@ -4859,7 +4882,8 @@ static bool ouvrirRequete(HTTPClient& http, const char* chemin, bool reutiliser 
   return true;
 }
 
-// Calibrage reçu du relais (champ « cal » de la réponse) : { v, d, pm1: [b,a,c,k,h0(,q,dh)], pm25: [...], pm10: [...], co2: [b,a] }.
+// Calibrage reçu du relais (champ « cal » de la réponse) : { v, d, pm1: [b,a,c,k,h0(,q,dh)], pm25: [...], pm10: [...],
+// co2: [b,a] ou [b,a,c,h0,e,T0,hmin,hmax,Tmin,Tmax] }.
 // Grandeur absente = pas de correction pour elle ; v = 0 : aucun calibrage. Vérifié ici (nombres, bornes), puis confié
 // à loop(), qui l'applique entre deux dessins et le range en mémoire (appliquerCalibrageRecu).
 static bool lireCoefPM(JsonVariantConst t, CoefPM &c) {
@@ -4882,8 +4906,15 @@ static void recevoirCalibrage(JsonVariantConst cal) {
   bool ok = lireCoefPM(cal["pm1"], k.pm1) && lireCoefPM(cal["pm25"], k.pm25) && lireCoefPM(cal["pm10"], k.pm10);
   JsonArrayConst c = cal["co2"].as<JsonArrayConst>();
   if (ok && !c.isNull()) {
-    ok = c.size() == 2 && c[0].is<float>() && c[1].is<float>();
-    if (ok) { k.co2Actif = true; k.co2B = c[0].as<float>(); k.co2A = c[1].as<float>(); }
+    ok = c.size() == 2 || c.size() == 10;   // 10 : terme température/humidité
+    for (JsonVariantConst x : c) if (!x.is<float>()) ok = false;
+    if (ok) {
+      k.co2Actif = true; k.co2B = c[0].as<float>(); k.co2A = c[1].as<float>();
+      if (c.size() == 10) {
+        k.co2C = c[2].as<float>(); k.co2H0 = c[3].as<float>(); k.co2E = c[4].as<float>(); k.co2T0 = c[5].as<float>();
+        k.co2Hmin = c[6].as<float>(); k.co2Hmax = c[7].as<float>(); k.co2Tmin = c[8].as<float>(); k.co2Tmax = c[9].as<float>();
+      }
+    }
   }
   calVersionVue = k.version;   // même refusé : le relais ne le renverra plus à chaque échange
   if (!ok || !calibrageValide(k)) {
@@ -8524,6 +8555,8 @@ void afficherCorrection() {
   if (calEcran.co2Actif) {
     if (calEcran.co2A != 1.0f) Console.printf("  CO2   : %.4f x brut %+.1f ppm", calEcran.co2A, calEcran.co2B);
     else Console.printf("  CO2   : brut %+.1f ppm", calEcran.co2B);
+    if (calEcran.co2C != 0) Console.printf(" %+.3f x (HR - %.0f)", calEcran.co2C, calEcran.co2H0);
+    if (calEcran.co2E != 0) Console.printf(" %+.3f x (T - %.1f)", calEcran.co2E, calEcran.co2T0);
     if (mCO2.etat == CAPTEUR_OK) Console.printf("  | maintenant %.0f -> %.0f ppm", mCO2.valeur, valeurCorrigee(mCO2));
     Console.println();
   } else {

@@ -1207,7 +1207,7 @@
         //  - sinon : le site ne change de modèle qu'après une victoire nette.
         const pire = montres[montres.length - 1];
         const egalite = S.candidats.length >= 2 && S.meilleur.rmse > 0 && (pire.rmse - S.meilleur.rmse) / S.meilleur.rmse < 0.05;
-        const ORDRE = ["decalage", "ratio", "lineaire", "lineaire_co2", "lineaire_hr", "ratio_sec", "hygroscopique", "hygro_hr", "quadratique", "interaction", "complet"];
+        const ORDRE = ["decalage", "proportionnel", "ratio", "lineaire", "lineaire_co2", "derive", "decalage_t", "decalage_th", "lineaire_hr", "ratio_sec", "hygroscopique", "hygro_hr", "quadratique", "interaction", "complet"];
         const plusSimple = S.retenu && ORDRE.indexOf(S.retenu.id) >= 0 && ORDRE.indexOf(S.retenu.id) < ORDRE.indexOf(S.meilleur.id);
         let phrase;
         if (!S.retenu) phrase = t(S.refus === "gain" ? "st.tournoi.aucun_gain" : S.refus === "bornes" ? "st.tournoi.aucun_bornes" : S.refus === "donnees" ? "st.tournoi.aucun_donnees" : "st.tournoi.aucun", { g: nb(Math.max(0, S.gain), 0), seuil: 10 });

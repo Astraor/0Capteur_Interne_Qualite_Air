@@ -338,7 +338,10 @@ function ficheMetrologie() {
   out.push("  ratio_sec        : y = a·x_sec   |   hygro_hr : y = a·x_sec + b + c·(h − h0)   " + L("(variantes à masse sèche : règle de trois sur masse sèche ; masse sèche + écart d'humidité)", "(dry-mass variants: rule of three on dry mass; dry mass + humidity residual)"));
   out.push("  quadratique      : y = a·x + b + q·x²   |   interaction : y = a·x + b + c·(h − h0) + dh·x·(h − h0)   |   complet : y = a·x_sec + q·x_sec² + b + c·(h − h0) + dh·x_sec·(h − h0)   " + L("(modèles étendus ; y plafonné à 5 × x ; pas de budget d'incertitude)", "(extended models; y capped at 5 × x; no uncertainty budget)"));
   out.push("  decalage (CO2)   : y = x + b");
-  out.push("  lineaire_co2     : y = a·x + b,  a ∈ [0,8 ; 1,25]");
+  out.push("  proportionnel    : y = a·x,  a ∈ [0,8 ; 1,25]   |   lineaire_co2 : y = a·x + b,  a ∈ [0,8 ; 1,25]");
+  out.push("  derive (CO2)     : y = x + b + g·(t − t_fin)/1 j,  |g| ≤ 10 ppm/j   " + L("(dérive lente ; appliqué : y = x + b, décalage estimé à la fin de la colocalisation)", "(slow drift; applied: y = x + b, offset estimated at the end of the co-location)"));
+  out.push("  decalage_t       : y = x + b + e·(T − T0)   |   decalage_th : y = x + b + c·(h − h0) + e·(T − T0)   " + L("(T, h : température et humidité internes du NextPM, ramenées dans la plage apprise ; terme plafonné à ±100 ppm ; pas de budget d'incertitude)", "(T, h: NextPM internal temperature and humidity, clamped to the learned range; term capped at ±100 ppm; no uncertainty budget)"));
+  out.push(L("  CO2 : valeur corrigée jamais sous 350 ppm (sauf si la mesure brute y est déjà).", "  CO2: corrected value never below 350 ppm (unless the raw value already is)."));
   out.push(L("  Progressivité : y = x + w·(f(x) − x), w ∈ [0, 1] minimise l'erreur des prédictions validées (coefficients publiés déjà « repliés »).",
     "  Progressive correction: y = x + w·(f(x) − x), w ∈ [0, 1] minimises the error of the cross-validated predictions (published coefficients are already folded)."));
   out.push(L("  Résultat final y ramené à ≥ 0 (concentrations).", "  Final y floored at 0 (concentrations)."));
@@ -348,6 +351,8 @@ function ficheMetrologie() {
   out.push(L("  - Régression robuste de Huber (moindres carrés repondérés, constante 1,345, échelle MAD).", "  - Huber robust regression (iteratively reweighted least squares, constant 1.345, MAD scale)."));
   out.push(L("  - Validation croisée « une tranche laissée de côté » : un jour (4 h avant 3 jours) est prédit par le modèle ajusté sur les autres.", "  - Leave-one-slice-out cross-validation: each day (4 h before 3 days) is predicted by the model fitted on the others."));
   out.push(L("  - Parcimonie : le modèle le plus simple est gardé sauf si un modèle plus riche réduit l'erreur validée d'au moins 3 %.", "  - Parsimony: the simplest model is kept unless a richer one cuts the validated error by at least 3 %."));
+  out.push(L("    CO2 : règle stricte, un modèle doit battre d'au moins 3 % le décalage ET chacun des modèles qui ont moins de paramètres que lui ; dérive et température/humidité seulement à partir de 3 jours.",
+    "    CO2: strict rule, a model must beat the offset AND every model with fewer parameters by at least 3 %; drift and temperature/humidity models only from 3 days on."));
   out.push(L("  - Application seulement si le gain d'erreur validée ≥ 10 % et si les coefficients restent dans des bornes physiques.", "  - Applied only if the validated-error gain is ≥ 10 % and coefficients stay within physical bounds."));
   out.push(L("  - Particules : une mesure isolée (> 2 × la médiane de ses 12 voisines à ±3 min ET ≥ 8 µg/m³ au-dessus, voisines immédiates non toutes deux hautes) est écartée des courbes et des moyennes ; sa valeur est notée dans la colonne valeur_ecartee. Les 3 dernières mesures ne sont pas jugées.",
     "  - Particles: an isolated reading (> 2 × the median of its 12 neighbours within ±3 min AND ≥ 8 µg/m³ above it, immediate neighbours not both high) is dropped from curves and averages; its value is kept in the valeur_ecartee column. The last 3 readings are not judged."));
@@ -371,7 +376,10 @@ function ficheMetrologie() {
     out.push("  " + nomChamp(k) + " (" + k + ") : " + (ok ? L("corrigé", "corrected") : L("NON corrigé (mesure brute)", "NOT corrected (raw value)"))
       + " – " + L("modèle ", "model ") + (m.modele || "–") + ", w = " + n(m.poids, 2) + ", " + (m.heures || 0) + " h / " + (m.jours || 0) + " " + L("jours", "days") + ", " + (m.etat || "–"));
     if (ok) {
-      out.push("      a = " + n(m.a, 4) + "  b = " + n(m.b, 3) + (k === "co2" ? "" : "  c = " + n(m.c, 4) + "  κ = " + n(m.k, 3) + "  h0 = " + n(m.h0, 1) + (m.q || m.dh ? "  q = " + n(m.q, 6) + "  dh = " + n(m.dh, 5) : "")));
+      out.push("      a = " + n(m.a, 4) + "  b = " + n(m.b, 3) + (k === "co2"
+        ? (m.c || m.e ? "  c = " + n(m.c, 4) + "  h0 = " + n(m.h0, 1) + "  e = " + n(m.e, 4) + "  T0 = " + n(m.T0, 1)
+            + (m.plage && m.plage.h && m.plage.T ? "  h ∈ [" + m.plage.h.join(" ; ") + "]  T ∈ [" + m.plage.T.join(" ; ") + "]" : "") : "")
+          + (estNombre(m.g) ? "  g = " + n(m.g, 3) + " ppm/j" : "") : "  c = " + n(m.c, 4) + "  κ = " + n(m.k, 3) + "  h0 = " + n(m.h0, 1) + (m.q || m.dh ? "  q = " + n(m.q, 6) + "  dh = " + n(m.dh, 5) : "")));
       if (m.avant && m.apres) out.push("      " + L("RMSE vs station : brut ", "RMSE vs station: raw ") + n(m.avant.rmse, 2) + " → " + L("corrigé (validé) ", "corrected (validated) ") + n(m.apres.rmse, 2)
         + "  (" + L("gain ", "gain ") + n(m.gain_pct, 0) + " %)");
       const inc = m.incertitude;
