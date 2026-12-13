@@ -2076,6 +2076,17 @@
     });
     // Ordinateur : une colonne trop haute pour le cadre (écran peu haut, texte long) est réduite d'un bloc autour de
     // son milieu vertical. Mesure en offsetTop / offsetHeight : sans les décalages des animations d'entrée.
+    // Téléphone (et écran simple colonne) : un corps plus haut que la place disponible (tournoi avec beaucoup de formules,
+    // longues notes) est réduit d'un bloc autour de son centre, au lieu de déborder en haut et en bas de l'écran.
+    racine.querySelectorAll(".rc-corps:not(.rc-deux):not(.rc-plein)").forEach(c => {
+      c.style.transform = ""; c.style.transformOrigin = "";
+      const ec = c.closest(".rc-ecran");
+      if (!ec || ec.classList.contains("rc-accueil") || ec.classList.contains("rc-e-resume")) return;
+      const st = getComputedStyle(ec);
+      const dispo = ec.clientHeight - parseFloat(st.paddingTop) - parseFloat(st.paddingBottom);
+      const besoin = c.offsetHeight;
+      if (dispo > 0 && besoin > dispo) { c.style.transformOrigin = "50% 50%"; c.style.transform = "scale(" + Math.max(0.5, dispo / besoin * 0.98).toFixed(3) + ")"; }
+    });
     racine.querySelectorAll(".rc-col").forEach(col => {
       col.style.transform = "";
       const enfants = Array.from(col.children).filter(x => x.offsetParent === col);
