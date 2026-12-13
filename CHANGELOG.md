@@ -45,6 +45,15 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
   utilisé par la page doit être ajouté à cette ligne.
 - `.github/scripts/calibrer.mjs` et `surveiller-capteur.mjs` lisent `const URL_API = "…"` dans `js/config.js`.
 
+## 13 décembre 2026 : deux nouvelles formules en compétition pour les particules
+
+Le calibrage essaie désormais six formules pour PM1, PM2.5 et PM10 (avant : quatre) : en plus de la règle de trois, de la droite, de la
+régression multiple (humidité) et de la correction hygroscopique, `ratio_sec` (y = a·x_sec, règle de trois sur la masse sèche) et
+`hygro_hr` (y = a·x_sec + b + c·(h − h₀), masse sèche et écart d'humidité). Elles gardent les coefficients (a, b, c, k, h₀) : le site, le relais
+et la carte les appliquent sans changement. Comme pour la correction hygroscopique, elles ne sont retenues qu'à pleine confiance (w ≥ 0,98),
+et une formule plus riche ne remplace la plus simple que si elle réduit l'erreur validée d'au moins 3 %. Libellés FR/EN/JA, Récap'air
+et fiche de métrologie mis à jour. Fichiers : `.github/scripts/calibrage-calcul.mjs`, `js/recap.js`, `js/export-controles.js`, `lang/*.js`, `tests/calibrage.test.mjs`.
+
 ## 11 décembre 2026 : modèle expérimental à 0 quand l'air est très propre
 
 Cause : le modèle enrichi est une droite y = a·x + b + … ajustée sur la colocalisation. Quand les particules chutent sous le niveau

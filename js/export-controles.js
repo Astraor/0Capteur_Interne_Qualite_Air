@@ -335,6 +335,7 @@ function ficheMetrologie() {
   out.push("  lineaire         : y = a·x + b");
   out.push("  lineaire_hr      : y = a·x + b + c·(h − h0)   " + L("(régression multiple, type correction EPA)", "(multiple regression, EPA-type correction)"));
   out.push("  hygroscopique    : y = a·x_sec + b,  x_sec = x / (1 + κ·aw/(1 − aw)),  aw = min(h, 95)/100   " + L("(loi de κ-Köhler : masse sèche des particules)", "(κ-Köhler law: dry particle mass)"));
+  out.push("  ratio_sec        : y = a·x_sec   |   hygro_hr : y = a·x_sec + b + c·(h − h0)   " + L("(variantes à masse sèche : règle de trois sur masse sèche ; masse sèche + écart d'humidité)", "(dry-mass variants: rule of three on dry mass; dry mass + humidity residual)"));
   out.push("  decalage (CO2)   : y = x + b");
   out.push("  lineaire_co2     : y = a·x + b,  a ∈ [0,8 ; 1,25]");
   out.push(L("  Progressivité : y = x + w·(f(x) − x), w ∈ [0, 1] minimise l'erreur des prédictions validées (coefficients publiés déjà « repliés »).",

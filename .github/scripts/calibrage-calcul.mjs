@@ -11,6 +11,8 @@
 //       - lineaire_hr   : y = ax + b + c·(h − h0)                 (régression multiple, type correction EPA)
 //       - hygroscopique : y = a·x / (1 + k·aw/(1 − aw)) + b, aw = h/100   (grossissement des particules humides,
 //                         loi de κ-Köhler ; k est cherché sur une grille)
+//       - ratio_sec / hygro_hr : variantes à masse sèche (y = a·x_sec ; y = a·x_sec + b + c·(h − h0)), mêmes coefficients (a, b, c, k, h0)
+//         que les autres : le site et la carte les appliquent sans changement (voir MODELES_SECS : pleine confiance seulement).
 //     CO2 : décalage seul (y = x + b) OU droite à pente bornée (lineaire_co2, pente entre 0,8 et 1,25) : le modèle est
 //     choisi automatiquement par la même validation croisée (la droite doit gagner GAIN_COMPLEXITE). La gamme extérieure
 //     (≈ 420-550 ppm) est trop étroite pour estimer une pente libre qu'on appliquerait ensuite à 1500 ppm en intérieur. Les heures où le capteur de CO2 est FIGÉ (même valeur à
@@ -54,10 +56,14 @@ export const QUARTS_MIN = 3;          // quarts d'heure appariés sur 4 pour qu'
 export const HEURES_MIN = 12;         // en dessous : pas de calibrage (trop peu de données)
 export const BLOCS_MIN = 3;           // tranches de validation croisée au minimum
 export const BLOC_COURT_H = 4;        // avant 3 jours de mesures : validation croisée par tranches de 4 h (sinon par jour)
+// Candidats du calibrage (et de la comparaison du Récap'air), du plus simple au plus riche. Particules : avant 3 jours, seulement les deux premiers.
+export const MODELES_COMPARES = { pm: ["ratio", "lineaire", "lineaire_hr", "ratio_sec", "hygroscopique", "hygro_hr"], co2: ["decalage", "lineaire_co2"] };
 export const HEURES_VALIDE = 168;     // une semaine : calibrage « valide » (avant : « provisoire »)
 export const JOURS_VALIDE = 7;
 export const GAIN_MIN = 0.10;         // la correction doit réduire l'erreur validée d'au moins 10 %
 export const GAIN_COMPLEXITE = 0.03;  // un modèle à paramètre en plus doit faire gagner au moins 3 %
+// Modèles à terme de masse sèche (k > 0) : non repliables en droite (x_sec dépend de h), donc seulement à pleine confiance.
+export const MODELES_SECS = new Set(["hygroscopique", "hygro_hr", "ratio_sec"]);
 export const W_HYGRO = 0.98;          // modèle hygroscopique seulement à pleine confiance (il ne se « replie » pas)
 export const UPTIME_MIN_S = 300;      // 5 min après un démarrage : capteurs pas encore stabilisés
 export const JOURS_ENRICHI = 3;       // jours de classes de taille avant que le modèle enrichi puisse être appliqué
@@ -205,6 +211,25 @@ function ajusterEnrichi(d) {
   return { modele: "enrichi", a, b, c, d: dd, e, h0, f0, T0, plage: { h: etendue(d.h), f: etendue(d.f), T: etendue(d.T) } };
 }
 
+// Modèles « masse sèche » : y = a·x_sec [+ b] [+ c·(h − h0)], x_sec = x / (1 + k·aw/(1 − aw)). k est cherché sur une grille, à échelle
+// d'erreur commune (celle de la droite sans humidité), pour que les pertes de Huber soient comparables.
+//   hygroscopique : avecB, sans c ; hygro_hr : avecB et c (l'humidité agit deux fois : grossissement ET écart résiduel) ;
+//   ratio_sec     : ni b ni c (règle de trois sur la masse sèche, 2 paramètres : a et k).
+// Même forme de coefficients (a, b, c, k, h0) que les autres : le site et la carte les appliquent sans changement.
+function ajusterHygro(modele, d, h0, avecB, avecC) {
+  const ligne = (v, i) => [...(avecB ? [1] : []), v, ...(avecC ? [d.h[i] - h0] : [])];
+  const base = huber(d.x.map((x, i) => ligne(x, i)), d.y);
+  if (!base) return null;
+  let meilleur = null;
+  for (const k of GRILLE_K) {
+    const r = huber(d.x.map((x, i) => ligne(sec(x, d.h[i], k), i)), d.y, base.echelle);
+    if (r && (!meilleur || r.perte < meilleur.perte)) meilleur = { ...r, k };
+  }
+  if (!meilleur) return null;
+  const [b, a, c] = avecB ? [meilleur.beta[0], meilleur.beta[1], meilleur.beta[2]] : [0, meilleur.beta[0], meilleur.beta[1]];
+  return { modele, a, b, c: avecC ? c : 0, k: meilleur.k, h0 };
+}
+
 function ajusterModele(modele, d) {
   if (modele === "enrichi") return ajusterEnrichi(d);
   const h0 = moyenne(d.h);
@@ -236,16 +261,9 @@ function ajusterModele(modele, d) {
     const r = huber(d.x.map((x, i) => [1, x, d.h[i] - h0]), d.y);
     return r && { modele, a: r.beta[1], b: r.beta[0], c: r.beta[2], k: 0, h0 };
   }
-  if (modele === "hygroscopique") {
-    const base = huber(d.x.map(x => [1, x]), d.y);
-    if (!base) return null;
-    let meilleur = null;
-    for (const k of GRILLE_K) {
-      const r = huber(d.x.map((x, i) => [1, sec(x, d.h[i], k)]), d.y, base.echelle);
-      if (r && (!meilleur || r.perte < meilleur.perte)) meilleur = { ...r, k };
-    }
-    return meilleur && { modele, a: meilleur.beta[1], b: meilleur.beta[0], c: 0, k: meilleur.k, h0 };
-  }
+  if (modele === "hygroscopique") return ajusterHygro(modele, d, h0, true, false);
+  if (modele === "hygro_hr") return ajusterHygro(modele, d, h0, true, true);
+  if (modele === "ratio_sec") return ajusterHygro(modele, d, h0, false, false);
   throw new Error("modèle inconnu : " + modele);
 }
 
@@ -374,7 +392,7 @@ function calibrerStandard(champ, d) {
   // (l'humidité et la pollution suivent toutes deux le rythme de la journée).
   // « ratio » (y = ax, un seul paramètre) est le modèle de départ : un modèle plus riche ne le remplace que s'il gagne
   // GAIN_COMPLEXITE. Avant, il n'était que dans la comparaison : il pouvait gagner le tournoi sans jamais être appliqué.
-  const candidats = co2 ? ["decalage", "lineaire_co2"] : (jours >= 3 ? ["ratio", "lineaire", "lineaire_hr", "hygroscopique"] : ["ratio", "lineaire"]);
+  const candidats = co2 ? ["decalage", "lineaire_co2"] : (jours >= 3 ? MODELES_COMPARES.pm : ["ratio", "lineaire"]);
   const evals = {};
   for (const m of candidats) {
     const pred = validationCroisee(m, d, blocs);
@@ -385,7 +403,7 @@ function calibrerStandard(champ, d) {
   bilan.candidats = Object.fromEntries(Object.entries(evals).map(([m, e]) => [m, { rmse_vc: e.vc.rmse, r2_vc: e.vc.r2, poids: arrondi(e.w, 2) }]));
   // choix : le plus simple, sauf si un modèle plus riche fait gagner au moins GAIN_COMPLEXITE en erreur validée ;
   // le modèle hygroscopique seulement à pleine confiance (sinon on ne pourrait pas l'appliquer en partie)
-  const utilisable = m => evals[m] && (m !== "hygroscopique" || evals[m].w >= W_HYGRO);
+  const utilisable = m => evals[m] && (!MODELES_SECS.has(m) || evals[m].w >= W_HYGRO);
   const base = candidats.find(utilisable);
   if (!base) { bilan.raison = "validation croisée impossible"; return bilan; }
   let choix = base;
@@ -395,10 +413,10 @@ function calibrerStandard(champ, d) {
   }
   const complet = ajusterModele(choix, d);
   if (!complet) { bilan.raison = "ajustement impossible"; return bilan; }
-  const w = choix === "hygroscopique" ? 1 : Number(evals[choix].w.toFixed(2));
+  const w = MODELES_SECS.has(choix) ? 1 : Number(evals[choix].w.toFixed(2));
   // prédictions validées du modèle retenu, telles qu'appliquées (part w) : comparaison avec le modèle enrichi
   Object.defineProperty(bilan, "_vc", { value: { pred: melanger(d.x, evals[choix].pred, w), choix }, enumerable: false });
-  const coef = choix === "hygroscopique" ? complet : replier(complet, w);
+  const coef = MODELES_SECS.has(choix) ? complet : replier(complet, w);
   Object.assign(bilan, {
     modele: choix,
     poids: w,
@@ -430,7 +448,7 @@ const quantileTri = (t, q) => { const i = (t.length - 1) * q, j = Math.floor(i);
 // Gradient de y par rapport à (a, b, c) : (x_sec, 1, h − h0). Même formule que predire.
 export function gradientCoef(coef, x, h) {
   const hh = Number.isFinite(h) ? h : coef.h0;
-  return [sec(x, hh, coef.k || 0), 1, (coef.c || coef.modele === "lineaire_hr") ? hh - coef.h0 : 0];
+  return [sec(x, hh, coef.k || 0), 1, (coef.c || coef.modele === "lineaire_hr" || coef.modele === "hygro_hr") ? hh - coef.h0 : 0];
 }
 // u_param² = gᵀ Σ g (loi de propagation des incertitudes, coefficients corrélés)
 export function varianceParametres(cov, g) {
@@ -457,7 +475,7 @@ function incertitudeModele(champ, d, choix, w, blocs, coef, srmse) {
     for (let n = 0; n < groupes.length; n++) idx.push(...parGroupe.get(groupes[Math.floor(alea() * groupes.length)]));
     const c = ajusterModele(choix, sousEnsemble(d, idx));
     if (!c) continue;
-    const f = choix === "hygroscopique" ? c : replier(c, w);
+    const f = MODELES_SECS.has(choix) ? c : replier(c, w);
     // b dépend de h0 (moyenne de l'échantillon tiré) : on le ramène au h0 du modèle complet, sinon sa variance mélangerait
     // un simple changement d'origine de l'humidité avec l'incertitude réelle de l'ordonnée à l'origine.
     const bRef = Number.isFinite(f.c) && Number.isFinite(f.h0) && Number.isFinite(coef.h0) ? f.b + f.c * (coef.h0 - f.h0) : f.b;
@@ -709,7 +727,6 @@ export function ecarterCapteurFige(d, champ = "co2") {
 }
 
 // ---------- comparaison des modèles (voir 9.) ----------
-export const MODELES_COMPARES = { pm: ["ratio", "lineaire", "lineaire_hr", "hygroscopique"], co2: ["decalage", "lineaire_co2"] };   // = les candidats du calibrage
 const coefCompact = c => Object.fromEntries(Object.entries(c).filter(([k, v]) => k !== "modele" && Number.isFinite(v)).map(([k, v]) => [k, arrondi(v, 4)]));
 
 // d : heures appariées d'une grandeur (apparier) ; bilan : son calibrage (calibrerGrandeur), pour savoir quel modèle
