@@ -235,7 +235,7 @@ function demarrer() {
 // js/recap.js et js/recap.css ne sont chargés qu'au premier clic sur un bouton [data-recap] (ou à l'arrivée sur la page
 // avec #recap / #recap-semaine dans l'adresse) : la page principale ne s'alourdit pas. Survol ou toucher du bouton :
 // préchargement, pour que la story s'ouvre sans attendre.
-const VERSION_RECAP = "20261213b";
+const VERSION_RECAP = "20261213c";
 let promesseRecap = null;
 function chargerRecap() {
   if (!promesseRecap) {
