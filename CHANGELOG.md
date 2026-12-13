@@ -45,6 +45,22 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
   utilisé par la page doit être ajouté à cette ligne.
 - `.github/scripts/calibrer.mjs` et `surveiller-capteur.mjs` lisent `const URL_API = "…"` dans `js/config.js`.
 
+## 13 décembre 2026 : calibrage refusé par une carte au programme ancien
+
+Depuis l'arrivée des modèles étendus (`quadratique`, `interaction`, `complet`), le bloc envoyé à la carte pouvait contenir 7 nombres
+pour une particule. Une carte dont le programme est antérieur à la version 2612131015 ne lit que 5 nombres et refuse alors TOUT le
+calibrage (« Calibrage … reçu du relais : illisible ou hors bornes, ignoré. », le nombre affiché étant l'empreinte du bloc).
+`calibration.json` contient désormais deux blocs : `carte`, lisible par tous les programmes (5 nombres par particule, 2 pour le CO2 ;
+un modèle étendu y est remplacé par le meilleur modèle à 5 nombres, `repli_carte`, choisi avec les mêmes règles et garde-fous, ou
+absent s'il n'y en a pas), et `carte_etendu`, le calibrage complet, publié seulement quand il diffère. Le relais remet le bloc complet
+aux cartes qui savent le lire (en-tête `X-Version` ≥ 2612131015, sans CO2 à 10 nombres) et le bloc compatible aux autres ; un ancien
+fichier aux tableaux trop longs est réduit à ce que la carte lit, sous une autre empreinte.
+Sans redéploiement, le relais actuel lit déjà le bloc `carte` : l'ancienne carte reçoit un calibrage qu'elle accepte dès la
+prochaine publication du site. Relais à redéployer (`npx wrangler deploy` dans `relais/`) pour que les cartes à jour reçoivent le
+modèle étendu. Firmware inchangé.
+Fichiers : `.github/scripts/calibrage-calcul.mjs` (`repliCarte`, `blocsCarte`), `.github/scripts/calibrer.mjs`, `relais/src/index.js`
+(`blocCalibrage`, `calibragePourCarte`), tests.
+
 ## 13 décembre 2026 : CO2, température de la station et humidité du NextPM pour decalage_th
 
 `decalage_th` revient : y = x + b + c·(h − h₀) + e·(T − T₀), avec T = température de l'air à la station AtmoSud et h = humidité interne

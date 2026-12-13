@@ -107,10 +107,14 @@ export function prochaineHeure(heure, fuseau, apres) {
 const CAL_RELIRE_MS = 3600000;
 const BORNES_CAL_PM = [[-30, 30], [0.2, 5], [-2, 2], [0, 2], [0, 100], [-0.05, 0.05], [-0.2, 0.2]];   // b (ordonnée), a (pente), c, k, h0, puis q et dh (modèles étendus, facultatifs) : mêmes bornes que la carte
 const BORNES_CAL_CO2 = [[-300, 300], [0.5, 2], [-5, 5], [0, 100], [-10, 10], [-30, 70], [0, 100], [0, 100], [-30, 70], [-30, 70]];   // b, a, puis c, h0, e, T0 et plages h, T (terme température/humidité, facultatif)
-// Bloc « carte » de calibration.json vérifié (nombres, bornes physiques) ; null = fichier inutilisable (on garde l'ancien).
-export function blocCalibrage(j) {
-  if (!j || j.format !== 1 || j.indisponible || !j.carte || typeof j.carte !== "object") return null;
-  const k = j.carte, v = Number(k.v);
+// Programme de la carte à partir duquel 7 nombres par particule (modèles étendus) sont lus : release v2612131015
+// (CAL_FORMAT 2). Un programme plus ancien refuse TOUT le calibrage qui en contient un (« illisible ou hors bornes »).
+// Le CO2 à 10 nombres (CAL_FORMAT 3) n'est remis à aucune carte : aucun programme publié ne le lit encore.
+const FW_CAL_ETENDU = 2612131015;
+// Un bloc (« carte » ou « carte_etendu ») vérifié : nombres, longueurs, bornes physiques ; null = inutilisable.
+function verifierBlocCal(k) {
+  if (!k || typeof k !== "object") return null;
+  const v = Number(k.v);
   if (!Number.isInteger(v) || v < 0 || v > 0x7fffffff) return null;
   const bloc = { v, d: String(k.d || "").slice(0, 10) };
   for (const champ of ["pm1", "pm25", "pm10"]) {
@@ -127,6 +131,36 @@ export function blocCalibrage(j) {
     bloc.co2 = t;
   }
   return bloc;
+}
+// Blocs de calibration.json vérifiés : « carte » (lisible par toutes les cartes) et, s'il existe et qu'il est valable,
+// « carte_etendu » (calibrage complet, gardé dans .etendu) ; null = fichier inutilisable (on garde l'ancien).
+export function blocCalibrage(j) {
+  if (!j || j.format !== 1 || j.indisponible) return null;
+  const bloc = verifierBlocCal(j.carte);
+  if (!bloc) return null;
+  const etendu = j.carte_etendu === undefined ? null : verifierBlocCal(j.carte_etendu);
+  if (etendu) bloc.etendu = etendu;
+  return bloc;
+}
+// Bloc qu'une carte sait lire, d'après la version de son programme (en-tête X-Version, AAMMJJhhmm) : le calibrage
+// complet si elle lit 7 nombres par particule et qu'il n'a pas de CO2 à 10 nombres ; sinon le bloc compatible, sans
+// tableau de plus de 5 nombres (un tableau trop long ferait refuser TOUT le calibrage par la carte).
+export function calibragePourCarte(cal, versionFirmware) {
+  if (!cal) return null;
+  const { etendu, ...base } = cal;
+  const sait7 = Number(versionFirmware) >= FW_CAL_ETENDU;
+  if (etendu && sait7 && !(etendu.co2 && etendu.co2.length > 2)) return etendu;
+  // filet : un fichier d'avant le bloc compatible peut avoir des tableaux trop longs pour cette carte. Ils sont retirés
+  // (cette grandeur reste brute à l'écran), sous une autre empreinte, pour que la carte reçoive le bloc complet plus
+  // tard, une fois son programme mis à jour. Rien de lisible : rien n'est envoyé (la carte garde son calibrage).
+  const lisible = (cle, t) => (cle === "co2" ? t.length === 2 : t.length === 5 || (sait7 && t.length === 7));
+  const trop = Object.keys(base).filter(cle => Array.isArray(base[cle]) && !lisible(cle, base[cle]));
+  if (!trop.length) return base;
+  const reste = { ...base };
+  for (const cle of trop) delete reste[cle];
+  if (!Object.values(reste).some(Array.isArray)) return null;
+  reste.v = ((base.v ^ 0x2a5a5a5a) & 0x7fffffff) || 1;
+  return reste;
 }
 function urlCalibration(env) {
   if (env.URL_CALIBRATION) return env.URL_CALIBRATION;
@@ -996,7 +1030,7 @@ export class Relais {
     // calibrage : seulement pour une carte qui le connaît (en-tête X-Cal), et seulement s'il a changé pour elle
     const versionCarte = request.headers.get("X-Cal");
     if (versionCarte !== null) {
-      const cal = await this.calibrage(maintenant);
+      const cal = calibragePourCarte(await this.calibrage(maintenant), version);
       if (cal) {
         reponse.calv = cal.v;
         if (versionCarte !== String(cal.v)) reponse.cal = cal;

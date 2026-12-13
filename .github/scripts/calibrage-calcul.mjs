@@ -554,7 +554,28 @@ function calibrerStandard(champ, d) {
   if (!coefficientsPlausibles(coef)) { bilan.raison = "coefficients hors des bornes physiques : correction non appliquée"; bilan.refus = "bornes"; }
   else if (w <= 0 || gain < GAIN_MIN) { bilan.raison = `gain insuffisant (${bilan.gain_pct} % < ${100 * GAIN_MIN} %) : la mesure brute est gardée`; bilan.refus = "gain"; }
   else bilan.applique = true;
+  if (bilan.applique && MODELES_ETENDUS.has(choix)) bilan.repli_carte = repliCarte(d, candidats, evals, utilisable, bilan.avant.rmse);
   return bilan;
+}
+
+// Modèle étendu appliqué : meilleur modèle NON étendu (5 nombres), choisi avec la même règle, pour les cartes dont le
+// programme ne lit que 5 nombres par particule (avant la version 2612131015, CAL_FORMAT 1 : elles refusaient tout le
+// calibrage). Mêmes garde-fous que le modèle appliqué (bornes, gain) ; undefined = aucun : la carte garde la mesure brute.
+function repliCarte(d, candidats, evals, utilisable, rmseAvant) {
+  const simples = candidats.filter(m => !MODELES_ETENDUS.has(m) && utilisable(m));
+  if (!simples.length) return undefined;
+  const base = simples[0];
+  let choix = base;
+  for (const m of simples) {
+    if (m !== base && evals[m].vc.rmse <= evals[base].vc.rmse * (1 - GAIN_COMPLEXITE) && evals[m].vc.rmse < evals[choix].vc.rmse) choix = m;
+  }
+  const complet = ajusterModele(choix, d);
+  if (!complet) return undefined;
+  const w = MODELES_SECS.has(choix) ? 1 : Number(evals[choix].w.toFixed(2));
+  const coef = MODELES_SECS.has(choix) ? complet : replier(complet, w);
+  const gain = rmseAvant > 0 ? 1 - evals[choix].vc.rmse / rmseAvant : 0;
+  if (!coefficientsPlausibles({ ...coef, q: 0, dh: 0 }) || w <= 0 || gain < GAIN_MIN) return undefined;
+  return { modele: choix, poids: w, a: arrondi(coef.a, 4), b: arrondi(coef.b, 3), c: arrondi(coef.c, 4), k: arrondi(coef.k, 3), h0: arrondi(coef.h0, 1) };
 }
 
 // CO2 : modèles disponibles (decalage_t seulement si la température de la station est connue sur assez d'heures,
@@ -1004,30 +1025,47 @@ export function diagnosticDecalage(quarts, champ = "pm25") {
   return { meilleur_min: meilleur ? meilleur.minutes : null, correlation: res };
 }
 
-// Bloc compact envoyé à la carte (par le relais) : seulement les grandeurs dont la correction est appliquée.
-// Ordre des tableaux = celui que la carte déjà installée sait lire : [b (ordonnée), a (pente), c, k, h0] et [b, a] pour le CO2 ;
-// un modèle étendu ajoute [q, dh] à la fin (7 nombres : une carte non reflashée l'ignore et garde son calibrage précédent).
-// CO2 : [b, a] (décalage, proportionnelle, droite, dérive). Le format à 10 nombres [b, a, c, h0, e, T0, h_min, h_max, T_min,
-// T_max] (terme température/humidité) reste lisible par la carte et le relais, mais aucun modèle appliqué ne le produit
-// plus : decalage_t et decalage_th (température de la station) ne sont que des témoins de la comparaison.
+// Blocs compacts envoyés à la carte (par le relais) : seulement les grandeurs dont la correction est appliquée.
+// Ordre des tableaux = celui que la carte sait lire : [b (ordonnée), a (pente), c, k, h0] et [b, a] pour le CO2.
+//  - « carte » : lisible par TOUS les programmes de la carte (5 nombres par particule, 2 pour le CO2). Un modèle étendu
+//    (7 nombres) y est remplacé par son repli à 5 nombres (repli_carte), ou absent s'il n'y en a pas. Un programme
+//    d'avant la version 2612131015 refuse en effet TOUT le calibrage dès qu'un tableau a 7 nombres (« illisible ou hors
+//    bornes, ignoré »), et un relais d'avant ce changement ne lit que ce bloc.
+//  - « etendu » : le calibrage complet (7 nombres pour un modèle étendu ; 10 pour un CO2 à terme température/humidité,
+//    qu'aucun modèle appliqué ne produit plus : decalage_t et decalage_th
+//    ne sont que des témoins de la comparaison) ; null quand il est identique à « carte ». Le relais ne le remet qu'aux
+//    cartes qui savent le lire (voir calibragePourCarte dans relais/src/index.js).
 // v : empreinte des coefficients sur 31 bits (change seulement quand ils changent ; entier positif que la carte lit sans
-// perte), 0 = aucune correction.
-export function blocCarte(mesures, date) {
-  const bloc = {};
+// perte), 0 = aucune correction. Chaque bloc a la sienne.
+function empreinte(bloc) {
+  const texte = JSON.stringify(bloc);
+  if (texte === "{}") return 0;
+  let v = 0x811c9dc5;                                    // empreinte FNV-1a 32 bits
+  for (let i = 0; i < texte.length; i++) { v ^= texte.charCodeAt(i); v = Math.imul(v, 0x01000193) >>> 0; }
+  return (v >>> 1) || 1;
+}
+export function blocsCarte(mesures, date) {
+  const compatible = {}, etendu = {};
   for (const champ of CHAMPS_PM) {
     const m = mesures[champ];
-    if (m && m.applique) bloc[champ] = m.q || m.dh ? [m.b, m.a, m.c, m.k, m.h0, m.q || 0, m.dh || 0] : [m.b, m.a, m.c, m.k, m.h0];
+    if (!m || !m.applique) continue;
+    if (m.q || m.dh) {
+      etendu[champ] = [m.b, m.a, m.c, m.k, m.h0, m.q || 0, m.dh || 0];
+      const r = m.repli_carte;
+      if (r) compatible[champ] = [r.b, r.a, r.c, r.k, r.h0];
+    } else compatible[champ] = etendu[champ] = [m.b, m.a, m.c, m.k, m.h0];
   }
   const k = mesures.co2;
-  if (k && k.applique) bloc.co2 = (k.c || k.e) && k.plage
-    ? [k.b, k.a, k.c || 0, k.h0, k.e || 0, k.T0, k.plage.h[0], k.plage.h[1], k.plage.T[0], k.plage.T[1]]
-    : [k.b, k.a];
-  const texte = JSON.stringify(bloc);
-  let v = 0;
-  if (texte !== "{}") {
-    v = 0x811c9dc5;                                    // empreinte FNV-1a 32 bits
-    for (let i = 0; i < texte.length; i++) { v ^= texte.charCodeAt(i); v = Math.imul(v, 0x01000193) >>> 0; }
-    v = (v >>> 1) || 1;
+  if (k && k.applique) {
+    if ((k.c || k.e) && k.plage) etendu.co2 = [k.b, k.a, k.c || 0, k.h0, k.e || 0, k.T0, k.plage.h[0], k.plage.h[1], k.plage.T[0], k.plage.T[1]];
+    else compatible.co2 = etendu.co2 = [k.b, k.a];
   }
-  return { v, d: date, ...bloc };
+  const carte = { v: empreinte(compatible), d: date, ...compatible };
+  const vEtendu = empreinte(etendu);
+  return { carte, etendu: vEtendu === carte.v ? null : { v: vEtendu, d: date, ...etendu } };
+}
+// Bloc complet seul (tests, comparaison) : le calibrage tel que le site l'applique.
+export function blocCarte(mesures, date) {
+  const { carte, etendu } = blocsCarte(mesures, date);
+  return etendu || carte;
 }

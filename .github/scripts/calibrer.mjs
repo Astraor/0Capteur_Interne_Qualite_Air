@@ -175,8 +175,11 @@ async function calculer() {
     },
     decalage_horloge: C.diagnosticDecalage(quarts),
     mesures,
-    carte: C.blocCarte(mesures, date.slice(0, 10)),
   };
+  // carte : lisible par tous les programmes de la carte ; carte_etendu : calibrage complet, pour les cartes à jour (relais)
+  const blocs = C.blocsCarte(mesures, date.slice(0, 10));
+  resultat.carte = blocs.carte;
+  if (blocs.etendu) resultat.carte_etendu = blocs.etendu;
   // heures appariées, gardées pour la comparaison des modèles (non écrites dans calibration.json)
   Object.defineProperty(resultat, "_heures", { value: heures, enumerable: false });
   return resultat;

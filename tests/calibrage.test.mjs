@@ -51,7 +51,8 @@ import { readFileSync } from "node:fs";
 // Le relais importe des fichiers .html (Cloudflare) : on en extrait seulement la vérification du calibrage.
 const srcRelais = readFileSync(new URL("../relais/src/index.js", import.meta.url), "utf8");
 const debutCal = srcRelais.indexOf("const BORNES_CAL_PM"), finCal = srcRelais.indexOf("\n}\n", srcRelais.indexOf("export function blocCalibrage")) + 3;
-const blocCalibrage = new Function(srcRelais.slice(debutCal, finCal).replace("export function", "function") + "\nreturn blocCalibrage;")();
+const finPourCarte = srcRelais.indexOf("\n}\n", srcRelais.indexOf("export function calibragePourCarte")) + 3;
+const { blocCalibrage, calibragePourCarte } = new Function(srcRelais.slice(debutCal, Math.max(finCal, finPourCarte)).replaceAll("export function", "function") + "\nreturn { blocCalibrage, calibragePourCarte };")();
 
 // Capteur qui s'emballe à forte concentration (courbure) : x_brut = f(sec) avec un terme quadratique
 function jeuCourbe() {
@@ -251,4 +252,89 @@ test("relais : CO2 en 2 ou 10 nombres, bornes et plages vérifiées", () => {
   assert.equal(blocCalibrage({ ...base, carte: { ...base.carte, co2: [40, 1, 0.5] } }), null);
   assert.equal(blocCalibrage({ ...base, carte: { ...base.carte, co2: ok.map((v, i) => (i === 4 ? 50 : v)) } }), null, "e hors bornes");
   assert.equal(blocCalibrage({ ...base, carte: { ...base.carte, co2: ok.map((v, i) => (i === 6 ? 90 : v)) } }), null, "h_min > h_max");
+});
+
+// ---------- Carte au programme ancien : calibrage refusé en entier (« illisible ou hors bornes, ignoré ») ----------
+import { blocsCarte } from "../.github/scripts/calibrage-calcul.mjs";
+
+// Ce que la carte accepte (recevoirCalibrage + calibrageValide du firmware) : longueurs selon son programme, mêmes bornes.
+const BORNES_FW_PM = [[-30, 30], [0.2, 5], [-2, 2], [0, 2], [0, 100], [-0.05, 0.05], [-0.2, 0.2]];
+const BORNES_FW_CO2 = [[-300, 300], [0.5, 2], [-5, 5], [0, 100], [-10, 10], [-30, 70], [0, 100], [0, 100], [-30, 70], [-30, 70]];
+const f32 = Math.fround;
+function carteAccepte(cal, { longueursPM = [5], longueursCO2 = [2] } = {}) {
+  if (!Number.isInteger(cal.v)) return false;
+  for (const champ of ["pm1", "pm25", "pm10"]) {
+    const t = cal[champ];
+    if (t === undefined) continue;
+    if (!longueursPM.includes(t.length)) return false;
+    if (!t.every((x, i) => typeof x === "number" && f32(x) >= f32(BORNES_FW_PM[i][0]) && f32(x) <= f32(BORNES_FW_PM[i][1]))) return false;
+  }
+  if (cal.co2 !== undefined) {
+    if (!longueursCO2.includes(cal.co2.length)) return false;
+    if (!cal.co2.every((x, i) => typeof x === "number" && f32(x) >= f32(BORNES_FW_CO2[i][0]) && f32(x) <= f32(BORNES_FW_CO2[i][1]))) return false;
+  }
+  return true;
+}
+const ANCIENNE = { longueursPM: [5] }, RECENTE = { longueursPM: [5, 7] };
+
+test("capteur courbe : modèle étendu appliqué, repli à 5 nombres pour les anciennes cartes", () => {
+  const b = calibrerGrandeur("pm25", jeuCourbe());
+  assert.ok(["quadratique", "interaction", "complet"].includes(b.modele), "modèle retenu : " + b.modele);
+  assert.equal(b.applique, true);
+  assert.ok(b.repli_carte, "repli à 5 nombres calculé");
+  assert.ok(!["quadratique", "interaction", "complet"].includes(b.repli_carte.modele));
+  const { carte, etendu } = blocsCarte({ pm25: b }, "2026-12-13");
+  assert.equal(carte.pm25.length, 5, "le bloc « carte » n'a jamais 7 nombres");
+  assert.equal(etendu.pm25.length, 7);
+  assert.notEqual(carte.v, etendu.v, "deux empreintes différentes");
+  assert.ok(carteAccepte(carte, ANCIENNE), "une carte d'avant v2612131015 accepte le bloc « carte »");
+  assert.ok(carteAccepte(etendu, RECENTE), "une carte à jour accepte le bloc complet");
+  assert.ok(!carteAccepte(etendu, ANCIENNE), "(le bloc complet est bien celui que l'ancienne carte refusait)");
+});
+
+test("blocsCarte : pas de bloc étendu quand rien n'est étendu, grandeur absente sans repli", () => {
+  const simple = blocsCarte({ pm25: { applique: true, b: 1, a: 0.5, c: 0, k: 0, h0: 50 }, co2: { applique: true, b: 12, a: 1 } }, "2026-12-13");
+  assert.equal(simple.etendu, null);
+  assert.deepEqual(simple.carte.co2, [12, 1]);
+  const sansRepli = blocsCarte({ pm25: { applique: true, b: 1, a: 0.5, c: 0, k: 0, h0: 50, q: 0.002, dh: 0 },
+                                 pm10: { applique: true, b: 2, a: 0.7, c: 0, k: 0, h0: 50 } }, "2026-12-13");
+  assert.equal(sansRepli.carte.pm25, undefined, "étendu sans repli : absent du bloc compatible (mesure brute à l'écran)");
+  assert.deepEqual(sansRepli.carte.pm10, [2, 0.7, 0, 0, 50]);
+  assert.deepEqual(sansRepli.etendu.pm25, [1, 0.5, 0, 0, 50, 0.002, 0]);
+  const th = blocsCarte({ co2: { applique: true, b: 5, a: 1, c: 0.5, h0: 50, e: 1, T0: 20, plage: { h: [30, 70], T: [10, 30] } } }, "2026-12-13");
+  assert.equal(th.carte.co2, undefined, "CO2 à 10 nombres : jamais dans le bloc compatible");
+  assert.equal(th.etendu.co2.length, 10);
+});
+
+test("relais : bloc compatible aux anciennes cartes, bloc complet aux cartes à jour", () => {
+  const fichier = { format: 1,
+    carte: { v: 11, d: "2026-12-13", pm25: [1, 0.6, 0, 0, 50], pm10: [2, 0.7, 0, 0, 50], co2: [10, 1] },
+    carte_etendu: { v: 22, d: "2026-12-13", pm25: [1, 0.5, 0, 0, 50, 0.002, 0.001], pm10: [2, 0.7, 0, 0, 50], co2: [10, 1] } };
+  const cal = blocCalibrage(fichier);
+  assert.ok(cal && cal.etendu);
+  assert.equal(calibragePourCarte(cal, "2612122201").v, 11, "programme d'avant v2612131015");
+  assert.equal(calibragePourCarte(cal, "").v, 11, "version inconnue : bloc compatible");
+  assert.equal(calibragePourCarte(cal, "2612131015").v, 22, "programme qui lit 7 nombres");
+  assert.ok(carteAccepte(calibragePourCarte(cal, "2612122201"), ANCIENNE));
+  assert.equal(calibragePourCarte(cal, "2612131015").etendu, undefined, "pas de champ interne envoyé à la carte");
+  // CO2 à 10 nombres : aucun programme publié ne le lit, bloc compatible pour tous
+  const th = blocCalibrage({ ...fichier, carte_etendu: { ...fichier.carte_etendu, co2: [5, 1, 0.5, 50, 1, 20, 30, 70, 10, 30] } });
+  assert.equal(calibragePourCarte(th, "2612131015").v, 11);
+  // bloc étendu invalide : ignoré, le bloc compatible reste servi
+  assert.equal(blocCalibrage({ ...fichier, carte_etendu: { ...fichier.carte_etendu, pm25: [1, 0.5, 0, 0, 50, 0.5, 0] } }).etendu, undefined);
+});
+
+test("relais : ancien fichier (7 nombres dans « carte ») -> tableau retiré pour une ancienne carte, autre empreinte", () => {
+  const cal = blocCalibrage({ format: 1, carte: { v: 663607569, d: "2026-12-13", pm25: [1, 0.5, 0, 0, 50, 0.002, 0.001], pm10: [2, 0.7, 0, 0, 50], co2: [10, 1] } });
+  const ancienne = calibragePourCarte(cal, "2612122201");
+  assert.equal(ancienne.pm25, undefined);
+  assert.deepEqual(ancienne.pm10, [2, 0.7, 0, 0, 50]);
+  assert.notEqual(ancienne.v, 663607569);
+  assert.ok(ancienne.v > 0 && ancienne.v <= 0x7fffffff);
+  assert.ok(carteAccepte(ancienne, ANCIENNE));
+  assert.equal(calibragePourCarte(cal, "2612131015").v, 663607569, "carte à jour : le fichier tel quel");
+  // rien de lisible : rien n'est envoyé (la carte garde son calibrage)
+  assert.equal(calibragePourCarte(blocCalibrage({ format: 1, carte: { v: 7, d: "x", pm25: [1, 0.5, 0, 0, 50, 0.002, 0] } }), "1"), null);
+  // aucun calibrage (v = 0) : transmis tel quel
+  assert.equal(calibragePourCarte(blocCalibrage({ format: 1, carte: { v: 0, d: "x" } }), "1").v, 0);
 });
