@@ -558,6 +558,11 @@ html.rc-cache body > :not(.rc) { visibility: hidden; }   /* rien à repeindre de
 .rc-e-st-exp .rc-cl-rang { display: none; }
 
 .rc-e-st-tournoi .rc-titre.rc-grand { font-size: 9.6cqw; }
+/* classement trop haut pour l'écran (js : ajuster) : d'abord compacté, puis lignes cachées une à une */
+.rc-classement.rc-compact { gap: .7cqh; margin: 1.2cqh 0 1cqh; }
+.rc-classement.rc-compact .rc-cl { padding-top: .8cqh; padding-bottom: 1.3cqh; }
+.rc-classement.rc-compact .rc-cl:not(.gagnant):not(.brut) .rc-cl-nom small { display: none; }
+.rc-classement .rc-cl.rc-cache { display: none; }
 
 /* codes-barres ATMO */
 .rc-codes { display: grid; gap: 1.2cqh; width: 100%; margin: 1cqh 0 1.6cqh; }

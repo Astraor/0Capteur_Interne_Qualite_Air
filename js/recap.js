@@ -1189,11 +1189,13 @@
         // au plus 6 formules (les meilleures, plus celle du site) : l'écran n'a pas la place pour toutes
         const montres = S.candidats.filter((m, i) => i < 6 || (S.retenu && m.id === S.retenu.id));
         montres.forEach((m, i) => {
-          liste.append(ligneClassement({
+          const li = liste.appendChild(ligneClassement({
             rang: S.candidats.indexOf(m) + 1, nom: nomModele(m.id), desc: t("st.m." + m.id + "_d"), val: erreurU(m.rmse, k),
             part: m.rmse / S.brut.rmse, classe: i === 0 ? "gagnant" : "",
             badge: S.retenu && m.id === S.retenu.id ? t("st.tournoi.site") : m.temoin ? t("st.tournoi.temoin") : "",
           }, 2 + i * 0.6));
+          // écran peu haut : au-delà du podium, seule la formule du site reste (voir ajuster)
+          if (i >= 3 && !(S.retenu && m.id === S.retenu.id)) li.dataset.secondaire = "1";
         });
         liste.append(ligneClassement({ nom: nomModele("brut"), desc: t("st.m.brut_d"), val: erreurU(S.brut.rmse, k), part: 1, classe: "brut" }, 2 + montres.length * 0.6));
         c.append(liste);
@@ -1223,8 +1225,11 @@
         if (!S.retenu && egalite) notes.splice(0, notes.length, t("st.tournoi.egalite", { p: 5 }), phrase);
         else if (egalite && S.retenu) notes.splice(0, notes.length, phrase);
         else notes.push(phrase);
-        if (montres.length < S.candidats.length) notes.push(t("st.tournoi.autres", { n: S.candidats.length - montres.length }));
-        c.append(a(h("p", "rc-note", notes.join(" ")), "monte", 7));
+        const note = h("p", "rc-note", notes.join(" "));
+        const autres = h("span", "rc-autres", null, { "data-n": String(S.candidats.length - montres.length) });
+        note.append(autres);
+        compterAutres(note);
+        c.append(a(note, "monte", 7));
         e.resume = t("st.tournoi.titre") + " : " + t("st.tournoi.gagnant", { nom: nomModele(S.meilleur.id), g: nb(g, 0) });
         return e;
       },
@@ -2081,16 +2086,37 @@
     });
     // Ordinateur : une colonne trop haute pour le cadre (écran peu haut, texte long) est réduite d'un bloc autour de
     // son milieu vertical. Mesure en offsetTop / offsetHeight : sans les décalages des animations d'entrée.
-    // Téléphone (et écran simple colonne) : un corps plus haut que la place disponible (tournoi avec beaucoup de formules,
-    // longues notes) est réduit d'un bloc autour de son centre, au lieu de déborder en haut et en bas de l'écran.
+    // Classement trop haut (tournoi avec beaucoup de formules) : on le compacte avant de réduire quoi que ce soit, pour
+    // garder un texte lisible. Étape 1 : formules sans leur équation (sauf le vainqueur), lignes plus serrées.
+    // Étape 2 : les formules au-delà du podium sont cachées une à une, en partant de la moins précise, jusqu'à ce que
+    // tout tienne (podium, formule du site et mesure brute toujours gardés) ; la note recompte les formules cachées.
+    const classements = Array.from(racine.querySelectorAll(".rc-classement"));
+    classements.forEach(l => { l.classList.remove("rc-compact"); l.querySelectorAll(".rc-cache").forEach(x => x.classList.remove("rc-cache")); });
+    if (classements.length && ratioDebord(racine) > 1) {
+      classements.forEach(l => l.classList.add("rc-compact"));
+      const lignes = classements.flatMap(l => Array.from(l.querySelectorAll("[data-secondaire]"))).reverse();
+      for (const li of lignes) {
+        if (ratioDebord(racine) <= 1) break;
+        li.classList.add("rc-cache");
+      }
+    }
+    racine.querySelectorAll(".rc-note").forEach(compterAutres);
+    // Dernier recours : un bloc encore trop haut est réduit autour de son centre (téléphone : le corps ; ordinateur : la
+    // colonne), légèrement seulement, pour ne pas rendre le texte illisible.
+    blocsAjustables(racine).forEach(([el, dispo, besoin]) => {
+      if (dispo > 0 && besoin > dispo) el.style.transform = "scale(" + Math.max(0.82, dispo / besoin * 0.98).toFixed(3) + ")";
+    });
+  }
+  // Blocs dont la hauteur doit tenir dans l'écran : [élément, place disponible, hauteur nécessaire] (transformations
+  // remises à zéro : mesures en offsetTop / offsetHeight, sans les décalages des animations d'entrée).
+  function blocsAjustables(racine) {
+    const out = [];
     racine.querySelectorAll(".rc-corps:not(.rc-deux):not(.rc-plein)").forEach(c => {
-      c.style.transform = ""; c.style.transformOrigin = "";
+      c.style.transform = "";
       const ec = c.closest(".rc-ecran");
       if (!ec || ec.classList.contains("rc-accueil") || ec.classList.contains("rc-e-resume")) return;
       const st = getComputedStyle(ec);
-      const dispo = ec.clientHeight - parseFloat(st.paddingTop) - parseFloat(st.paddingBottom);
-      const besoin = c.offsetHeight;
-      if (dispo > 0 && besoin > dispo) { c.style.transformOrigin = "50% 50%"; c.style.transform = "scale(" + Math.max(0.5, dispo / besoin * 0.98).toFixed(3) + ")"; }
+      out.push([c, ec.clientHeight - parseFloat(st.paddingTop) - parseFloat(st.paddingBottom), c.offsetHeight]);
     });
     racine.querySelectorAll(".rc-col").forEach(col => {
       col.style.transform = "";
@@ -2098,9 +2124,21 @@
       if (!enfants.length) return;
       const haut = Math.min(...enfants.map(x => x.offsetTop));
       const bas = Math.max(...enfants.map(x => x.offsetTop + x.offsetHeight));
-      const besoin = bas - haut, dispo = col.clientHeight;
-      if (dispo > 0 && besoin > dispo) col.style.transform = "scale(" + Math.max(0.6, dispo / besoin * 0.98).toFixed(3) + ")";
+      out.push([col, col.clientHeight, bas - haut]);
     });
+    return out;
+  }
+  function ratioDebord(racine) {
+    return Math.max(0, ...blocsAjustables(racine).map(([, dispo, besoin]) => dispo > 0 ? besoin / dispo : 0));
+  }
+  // Note du tournoi : « n autres formules… », n = formules jamais montrées + lignes cachées par le mode court
+  function compterAutres(note) {
+    const sp = note.querySelector(".rc-autres");
+    if (!sp) return;
+    const liste = note.parentNode && note.closest(".rc-ecran") ? note.closest(".rc-ecran").querySelector(".rc-classement") : null;
+    const caches = liste ? liste.querySelectorAll(".rc-cache").length : 0;
+    const n = Number(sp.dataset.n) + caches;
+    sp.textContent = n > 0 ? " " + t("st.tournoi.autres", { n }) : "";
   }
   function lancerCompteurs(racine) {
     racine.querySelectorAll(".rc-compte").forEach(e => {
