@@ -45,6 +45,14 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
   utilisé par la page doit être ajouté à cette ligne.
 - `.github/scripts/calibrer.mjs` et `surveiller-capteur.mjs` lisent `const URL_API = "…"` dans `js/config.js`.
 
+## 13 décembre 2026 : CO2, température de la station et humidité du NextPM pour decalage_th
+
+`decalage_th` revient : y = x + b + c·(h − h₀) + e·(T − T₀), avec T = température de l'air à la station AtmoSud et h = humidité interne
+du NextPM (la station ne mesure pas l'humidité). Comme `decalage_t`, c'est un **témoin** de la comparaison (Récap'air), jamais candidat au
+calibrage appliqué : la carte et le site ne connaissent pas la température de la station au moment de corriger. Disponible à partir de
+3 jours, si T et h sont connues sur au moins 80 % des heures ; mêmes garde-fous (plages apprises, terme plafonné à ±100 ppm).
+Fichiers : `.github/scripts/calibrage-calcul.mjs`, `.github/scripts/calibrer.mjs`, `js/export-controles.js`, `lang/*.js`, tests.
+
 ## 13 décembre 2026 : CO2, température de la station de référence à la place du NextPM
 
 La température et l'humidité internes du NextPM (air chauffé dans le capteur) ne servent plus au CO2 ; elles restent utilisées pour les

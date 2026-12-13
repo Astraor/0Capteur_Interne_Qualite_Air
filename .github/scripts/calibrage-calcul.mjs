@@ -14,7 +14,8 @@
 //       - quadratique / interaction / complet : modèles ÉTENDUS (y = ax + b + q·x², + dh·x·(h − h0), et les deux avec masse sèche), voir MODELES_ETENDUS
 //       - ratio_sec / hygro_hr : variantes à masse sèche (y = a·x_sec ; y = a·x_sec + b + c·(h − h0)), mêmes coefficients (a, b, c, k, h0)
 //         que les autres : le site et la carte les appliquent sans changement (voir MODELES_SECS : pleine confiance seulement).
-//     CO2 (x = MH-Z19C, T = température de l'air mesurée par la STATION, t = heure) : cinq candidats, voir MODELES_CO2 :
+//     CO2 (x = MH-Z19C, T = température de l'air mesurée par la STATION, h = humidité interne du NextPM, t = heure) :
+//     six candidats, voir MODELES_CO2 :
 //       - decalage      : y = x + b                                   (1 paramètre : le point de départ)
 //       - proportionnel : y = a·x, a ∈ [0,8 ; 1,25]                    (1 paramètre : gain du capteur seul)
 //       - lineaire_co2  : y = a·x + b, a ∈ [0,8 ; 1,25]                (2 paramètres)
@@ -26,11 +27,14 @@
 //                         figure dans la comparaison (Récap'air) mais n'est jamais appliqué, car ni la carte ni le site ne
 //                         connaissent la température de la station au moment de corriger, et hors colocalisation le capteur
 //                         est dans une pièce (la température extérieure ne dit rien de celle du MH-Z19C).
-//       La température et l'humidité internes du NextPM ne servent plus au CO2 (air chauffé dans le capteur, peu fiable) ;
-//       la station ne mesure pas l'humidité : plus de modèle température + humidité. Elles restent utilisées pour les particules.
-//       T ramenée dans la plage apprise, terme T plafonné à ±TERME_TH_MAX ppm ; valeur corrigée jamais sous PLANCHER_CO2
-//       (sauf si la mesure brute y est déjà). derive et decalage_t : seulement à partir de 3 jours (calibrage), decalage_t
-//       seulement si la température de la station est connue sur au moins PART_TH_MIN des heures.
+//       - decalage_th   : y = x + b + c·(h − h0) + e·(T − T0), T = température de la station, h = humidité interne du NextPM
+//                         (la station ne mesure pas l'humidité) (3 paramètres). TÉMOIN SEULEMENT, pour la même raison.
+//       La température interne du NextPM (air chauffé dans le capteur, peu fiable) ne sert plus au CO2 ; elle reste utilisée
+//       pour les particules.
+//       h et T ramenées dans la plage apprise, terme h/T plafonné à ±TERME_TH_MAX ppm ; valeur corrigée jamais sous PLANCHER_CO2
+//       (sauf si la mesure brute y est déjà). derive, decalage_t et decalage_th : seulement à partir de 3 jours (calibrage) ;
+//       decalage_t / decalage_th seulement si la température de la station (et l'humidité du NextPM) sont connues sur au moins
+//       PART_TH_MIN des heures.
 //     Choix du CO2 par PARCIMONIE STRICTE (choisirParcimonie) : un modèle n'est admis que s'il bat d'au moins GAIN_COMPLEXITE
 //     le modèle de départ ET chacun des modèles qui ont moins de paramètres que lui ; parmi les admis, la plus petite erreur
 //     validée. Un candidat dont les coefficients sortent des bornes physiques n'entre pas en compétition.
@@ -77,18 +81,18 @@ export const HEURES_MIN = 12;         // en dessous : pas de calibrage (trop peu
 export const BLOCS_MIN = 3;           // tranches de validation croisée au minimum
 export const BLOC_COURT_H = 4;        // avant 3 jours de mesures : validation croisée par tranches de 4 h (sinon par jour)
 // Candidats du calibrage (et de la comparaison du Récap'air), du plus simple au plus riche. Particules : avant 3 jours, seulement les deux premiers.
-export const MODELES_COMPARES = { pm: ["ratio", "lineaire", "lineaire_hr", "ratio_sec", "hygroscopique", "hygro_hr", "quadratique", "interaction", "complet"], co2: ["decalage", "proportionnel", "lineaire_co2", "derive", "decalage_t"] };
+export const MODELES_COMPARES = { pm: ["ratio", "lineaire", "lineaire_hr", "ratio_sec", "hygroscopique", "hygro_hr", "quadratique", "interaction", "complet"], co2: ["decalage", "proportionnel", "lineaire_co2", "derive", "decalage_t", "decalage_th"] };
 // CO2 : nombre de paramètres ajustés de chaque modèle (règle de parcimonie stricte, voir choisirParcimonie)
-export const PARAMS_CO2 = { decalage: 1, proportionnel: 1, lineaire_co2: 2, derive: 2, decalage_t: 2 };
+export const PARAMS_CO2 = { decalage: 1, proportionnel: 1, lineaire_co2: 2, derive: 2, decalage_t: 2, decalage_th: 3 };
 export const MODELES_CO2 = new Set(Object.keys(PARAMS_CO2));
-export const MODELES_CO2_TH = new Set(["decalage_t"]);          // terme de température
-export const MODELES_CO2_LONGS = new Set(["derive", "decalage_t"]);   // seulement à partir de 3 jours
-// Témoins : comparés (Récap'air) mais jamais candidats au calibrage appliqué (variable inconnue de la carte et du site)
-export const MODELES_CO2_TEMOINS = new Set(["decalage_t"]);
+export const MODELES_CO2_TH = new Set(["decalage_t", "decalage_th"]);          // termes de température (station) et d'humidité (NextPM)
+export const MODELES_CO2_LONGS = new Set(["derive", "decalage_t", "decalage_th"]);   // seulement à partir de 3 jours
+// Témoins : comparés (Récap'air) mais jamais candidats au calibrage appliqué (température de la station inconnue de la carte et du site)
+export const MODELES_CO2_TEMOINS = new Set(["decalage_t", "decalage_th"]);
 export const DERIVE_MAX = 10;        // ppm/jour : dérive plus rapide = panne ou recalibrage brutal, pas une dérive lente
 export const TERME_TH_MAX = 100;     // ppm : le terme température/humidité ne corrige jamais plus que ça
 export const PLANCHER_CO2 = 350;     // ppm : la correction ne fait jamais descendre sous 350 ppm (l'air extérieur est à ≈ 420)
-export const PART_TH_MIN = 0.8;      // part des heures avec la température de la station pour essayer decalage_t
+export const PART_TH_MIN = 0.8;      // part des heures avec T (station) et h (NextPM) réellement mesurées pour essayer decalage_t / decalage_th
 const JOUR_MS = 86400000;
 // Modèles ÉTENDUS (termes en plus : q·x² et dh·x·(h − h0)) : mêmes coefficients de base (a, b, c, k, h0) plus q et dh, transmis à la carte seulement quand ils sont non nuls.
 export const MODELES_ETENDUS = new Set(["quadratique", "interaction", "complet"]);
@@ -319,12 +323,13 @@ function ajusterModele(modele, d) {
     }
     return { modele, a: 1, b, g, t_debut: tDeb, t_fin: tFin };
   }
-  if (modele === "decalage_t") {   // décalage qui dépend de la température de l'air (station, voir apparier)
-    const T0 = moyenne(d.T);
-    const r = huber(d.x.map((_, i) => [1, d.T[i] - T0]), d.y.map((v, i) => v - d.x[i]));
+  if (modele === "decalage_t" || modele === "decalage_th") {   // décalage selon la température de la station (et l'humidité du NextPM)
+    const avecH = modele === "decalage_th", T0 = moyenne(d.T);
+    const r = huber(d.x.map((_, i) => [1, ...(avecH ? [d.h[i] - h0] : []), d.T[i] - T0]), d.y.map((v, i) => v - d.x[i]));
     if (!r || !r.beta.every(Number.isFinite)) return null;
+    const [b, c, e] = avecH ? r.beta : [r.beta[0], 0, r.beta[1]];
     const etendue = v => [Math.min(...v), Math.max(...v)];
-    return { modele, a: 1, b: r.beta[0], c: 0, h0, e: r.beta[1], T0, plage: { h: etendue(d.h), T: etendue(d.T) } };
+    return { modele, a: 1, b, c, h0, e, T0, plage: { h: etendue(d.h), T: etendue(d.T) } };
   }
   if (modele === "lineaire_co2") {   // droite dont la pente reste physique (±20-25 % : gain d'un capteur NDIR), jamais la pente que donnerait une gamme étroite
     const r = huber(d.x.map(x => [1, x]), d.y);
@@ -552,12 +557,13 @@ function calibrerStandard(champ, d) {
   return bilan;
 }
 
-// CO2 : modèles disponibles (decalage_t seulement si la température de la station est connue sur assez d'heures).
-// d.Tok : heure avec la température réellement mesurée (apparier) ; absent, on regarde si les valeurs sont des nombres.
+// CO2 : modèles disponibles (decalage_t seulement si la température de la station est connue sur assez d'heures,
+// decalage_th si en plus l'humidité du NextPM l'est). d.Tok / d.hok : heure avec la grandeur réellement mesurée (apparier) ;
+// absents, on regarde si les valeurs sont des nombres.
 export function modelesCO2Disponibles(d) {
-  const t = d.Tok || d.T;
-  const part = t && t.length ? t.filter(d.Tok ? Boolean : Number.isFinite).length / t.length : 0;
-  return MODELES_COMPARES.co2.filter(m => m !== "decalage_t" || part >= PART_TH_MIN);
+  const part = (ok, v) => { const t = ok || v; return t && t.length ? t.filter(ok ? Boolean : Number.isFinite).length / t.length : 0; };
+  const avecT = part(d.Tok, d.T) >= PART_TH_MIN, avecH = part(d.hok, d.h) >= PART_TH_MIN;
+  return MODELES_COMPARES.co2.filter(m => (m !== "decalage_t" || avecT) && (m !== "decalage_th" || (avecT && avecH)));
 }
 // Parcimonie stricte : modeles = candidats utilisables, du plus simple au plus riche (le premier est le modèle de départ).
 // Un modèle est ADMIS s'il bat d'au moins GAIN_COMPLEXITE le modèle de départ et CHACUN des modèles à moins de paramètres ;
@@ -756,7 +762,8 @@ export const EPISODE = { facteur: 4, ecartMin: 20, nMin: 8 };
 // ref : [{ t (début du quart d'heure, ms), champ, valeur }] ; periodes : [{ debut, fin }] (ms, fin = Infinity si ouverte)
 // champ « temp_ref » de ref : température de l'air à la station (°C), variable T des heures de CO2.
 // Renvoie { quarts, heures } : heures[champ] = { x, y, h, f, T, jour, t } ; T = température interne du NextPM pour les
-// particules, température de la STATION pour le CO2 (celle du NextPM, air chauffé dans le capteur, n'y sert plus).
+// particules, température de la STATION pour le CO2 (celle du NextPM, air chauffé dans le capteur, n'y sert plus) ;
+// h = humidité interne du NextPM pour toutes les grandeurs (la station ne la mesure pas).
 export function apparier(pointsCapteur, ref, periodes) {
   const dedans = t => periodes.some(p => t >= p.debut && t < p.fin);
   const cases = new Map();
@@ -830,7 +837,7 @@ export function apparier(pointsCapteur, ref, periodes) {
   // humidité (et température) manquante sur une heure : moyenne de la grandeur (les modèles en ont besoin)
   for (const H of Object.values(heures)) {
     H.hok = H.h.map(Number.isFinite);   // humidité réellement mesurée sur l'heure (comparaison : effet de l'humidité)
-    H.Tok = H.T.map(Number.isFinite);   // température réellement mesurée (CO2 : decalage_t seulement si assez d'heures)
+    H.Tok = H.T.map(Number.isFinite);   // température réellement mesurée (CO2 : decalage_t / decalage_th seulement si assez d'heures)
     const hs = H.h.filter(Number.isFinite), hm = hs.length ? moyenne(hs) : 50;
     H.h = H.h.map(v => (Number.isFinite(v) ? v : hm));
     const Ts = H.T.filter(Number.isFinite), Tm = Ts.length ? moyenne(Ts) : 20;
@@ -1002,7 +1009,7 @@ export function diagnosticDecalage(quarts, champ = "pm25") {
 // un modèle étendu ajoute [q, dh] à la fin (7 nombres : une carte non reflashée l'ignore et garde son calibrage précédent).
 // CO2 : [b, a] (décalage, proportionnelle, droite, dérive). Le format à 10 nombres [b, a, c, h0, e, T0, h_min, h_max, T_min,
 // T_max] (terme température/humidité) reste lisible par la carte et le relais, mais aucun modèle appliqué ne le produit
-// plus : decalage_t (température de la station) n'est qu'un témoin de la comparaison.
+// plus : decalage_t et decalage_th (température de la station) ne sont que des témoins de la comparaison.
 // v : empreinte des coefficients sur 31 bits (change seulement quand ils changent ; entier positif que la carte lit sans
 // perte), 0 = aucune correction.
 export function blocCarte(mesures, date) {
