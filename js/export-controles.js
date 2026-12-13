@@ -336,6 +336,7 @@ function ficheMetrologie() {
   out.push("  lineaire_hr      : y = a·x + b + c·(h − h0)   " + L("(régression multiple, type correction EPA)", "(multiple regression, EPA-type correction)"));
   out.push("  hygroscopique    : y = a·x_sec + b,  x_sec = x / (1 + κ·aw/(1 − aw)),  aw = min(h, 95)/100   " + L("(loi de κ-Köhler : masse sèche des particules)", "(κ-Köhler law: dry particle mass)"));
   out.push("  ratio_sec        : y = a·x_sec   |   hygro_hr : y = a·x_sec + b + c·(h − h0)   " + L("(variantes à masse sèche : règle de trois sur masse sèche ; masse sèche + écart d'humidité)", "(dry-mass variants: rule of three on dry mass; dry mass + humidity residual)"));
+  out.push("  quadratique      : y = a·x + b + q·x²   |   interaction : y = a·x + b + c·(h − h0) + dh·x·(h − h0)   |   complet : y = a·x_sec + q·x_sec² + b + c·(h − h0) + dh·x_sec·(h − h0)   " + L("(modèles étendus ; y plafonné à 5 × x ; pas de budget d'incertitude)", "(extended models; y capped at 5 × x; no uncertainty budget)"));
   out.push("  decalage (CO2)   : y = x + b");
   out.push("  lineaire_co2     : y = a·x + b,  a ∈ [0,8 ; 1,25]");
   out.push(L("  Progressivité : y = x + w·(f(x) − x), w ∈ [0, 1] minimise l'erreur des prédictions validées (coefficients publiés déjà « repliés »).",
@@ -370,7 +371,7 @@ function ficheMetrologie() {
     out.push("  " + nomChamp(k) + " (" + k + ") : " + (ok ? L("corrigé", "corrected") : L("NON corrigé (mesure brute)", "NOT corrected (raw value)"))
       + " – " + L("modèle ", "model ") + (m.modele || "–") + ", w = " + n(m.poids, 2) + ", " + (m.heures || 0) + " h / " + (m.jours || 0) + " " + L("jours", "days") + ", " + (m.etat || "–"));
     if (ok) {
-      out.push("      a = " + n(m.a, 4) + "  b = " + n(m.b, 3) + (k === "co2" ? "" : "  c = " + n(m.c, 4) + "  κ = " + n(m.k, 3) + "  h0 = " + n(m.h0, 1)));
+      out.push("      a = " + n(m.a, 4) + "  b = " + n(m.b, 3) + (k === "co2" ? "" : "  c = " + n(m.c, 4) + "  κ = " + n(m.k, 3) + "  h0 = " + n(m.h0, 1) + (m.q || m.dh ? "  q = " + n(m.q, 6) + "  dh = " + n(m.dh, 5) : "")));
       if (m.avant && m.apres) out.push("      " + L("RMSE vs station : brut ", "RMSE vs station: raw ") + n(m.avant.rmse, 2) + " → " + L("corrigé (validé) ", "corrected (validated) ") + n(m.apres.rmse, 2)
         + "  (" + L("gain ", "gain ") + n(m.gain_pct, 0) + " %)");
       const inc = m.incertitude;

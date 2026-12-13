@@ -11,6 +11,7 @@
 //       - lineaire_hr   : y = ax + b + c·(h − h0)                 (régression multiple, type correction EPA)
 //       - hygroscopique : y = a·x / (1 + k·aw/(1 − aw)) + b, aw = h/100   (grossissement des particules humides,
 //                         loi de κ-Köhler ; k est cherché sur une grille)
+//       - quadratique / interaction / complet : modèles ÉTENDUS (y = ax + b + q·x², + dh·x·(h − h0), et les deux avec masse sèche), voir MODELES_ETENDUS
 //       - ratio_sec / hygro_hr : variantes à masse sèche (y = a·x_sec ; y = a·x_sec + b + c·(h − h0)), mêmes coefficients (a, b, c, k, h0)
 //         que les autres : le site et la carte les appliquent sans changement (voir MODELES_SECS : pleine confiance seulement).
 //     CO2 : décalage seul (y = x + b) OU droite à pente bornée (lineaire_co2, pente entre 0,8 et 1,25) : le modèle est
@@ -57,13 +58,16 @@ export const HEURES_MIN = 12;         // en dessous : pas de calibrage (trop peu
 export const BLOCS_MIN = 3;           // tranches de validation croisée au minimum
 export const BLOC_COURT_H = 4;        // avant 3 jours de mesures : validation croisée par tranches de 4 h (sinon par jour)
 // Candidats du calibrage (et de la comparaison du Récap'air), du plus simple au plus riche. Particules : avant 3 jours, seulement les deux premiers.
-export const MODELES_COMPARES = { pm: ["ratio", "lineaire", "lineaire_hr", "ratio_sec", "hygroscopique", "hygro_hr"], co2: ["decalage", "lineaire_co2"] };
+export const MODELES_COMPARES = { pm: ["ratio", "lineaire", "lineaire_hr", "ratio_sec", "hygroscopique", "hygro_hr", "quadratique", "interaction", "complet"], co2: ["decalage", "lineaire_co2"] };
+// Modèles ÉTENDUS (termes en plus : q·x² et dh·x·(h − h0)) : mêmes coefficients de base (a, b, c, k, h0) plus q et dh, transmis à la carte seulement quand ils sont non nuls.
+export const MODELES_ETENDUS = new Set(["quadratique", "interaction", "complet"]);
+export const PLAFOND_ETENDU = 5;   // un modèle étendu ne dépasse jamais 5 × la mesure brute (le terme x² ne doit pas s'emballer hors de la gamme d'apprentissage)
 export const HEURES_VALIDE = 168;     // une semaine : calibrage « valide » (avant : « provisoire »)
 export const JOURS_VALIDE = 7;
 export const GAIN_MIN = 0.10;         // la correction doit réduire l'erreur validée d'au moins 10 %
 export const GAIN_COMPLEXITE = 0.03;  // un modèle à paramètre en plus doit faire gagner au moins 3 %
 // Modèles à terme de masse sèche (k > 0) : non repliables en droite (x_sec dépend de h), donc seulement à pleine confiance.
-export const MODELES_SECS = new Set(["hygroscopique", "hygro_hr", "ratio_sec"]);
+export const MODELES_SECS = new Set(["hygroscopique", "hygro_hr", "ratio_sec", "complet"]);
 export const W_HYGRO = 0.98;          // modèle hygroscopique seulement à pleine confiance (il ne se « replie » pas)
 export const UPTIME_MIN_S = 300;      // 5 min après un démarrage : capteurs pas encore stabilisés
 export const JOURS_ENRICHI = 3;       // jours de classes de taille avant que le modèle enrichi puisse être appliqué
@@ -84,7 +88,7 @@ export const SEUILS_INCERTITUDE = { pm1: 25, pm25: 25, pm10: 50, co2: 1000 };
 // Bornes physiques des coefficients (les mêmes sont vérifiées par le relais et par la carte)
 export const PENTE_CO2 = [0.8, 1.25];   // pente permise au CO2 (la gamme extérieure, ≈ 420-550 ppm, ne dit rien d'une pente à 1500 ppm)
 export const BORNES = {
-  pm: { a: [0.2, 5], b: [-30, 30], c: [-2, 2], k: [0, 2], h0: [0, 100] },
+  pm: { a: [0.2, 5], b: [-30, 30], c: [-2, 2], k: [0, 2], h0: [0, 100], q: [-0.05, 0.05], dh: [-0.2, 0.2] },   // q (terme x²) et dh (terme x·(h − h0)) : modèles étendus, 0 sinon
   enrichi: { a: [0.2, 5], b: [-30, 30], c: [-2, 2], d: [-10, 10], e: [-2, 2], h0: [0, 100], f0: [0, 1], T0: [-30, 70] },
   co2: { a: [0.5, 2], b: [-300, 300] },
 };
@@ -182,8 +186,11 @@ export function predire(coef, x, h, f, T) {
   if (coef.modele === "decalage") return coef.b + (coef.a ?? 1) * x;
   if (coef.modele === "enrichi") return predireEnrichi(coef, x, h, f, T);
   const hh = Number.isFinite(h) ? h : coef.h0;
-  const y = coef.a * sec(x, hh, coef.k || 0) + coef.b + (coef.c || 0) * (hh - coef.h0);
-  return Math.max(PLANCHER_ENRICHI * x, y);   // plancher relatif (voir PLANCHER_ENRICHI)
+  const xs = sec(x, hh, coef.k || 0);
+  const q = coef.q || 0, dh = coef.dh || 0;
+  const y = coef.a * xs + q * xs * xs + coef.b + (coef.c || 0) * (hh - coef.h0) + dh * xs * (hh - coef.h0);
+  const borne = Math.max(PLANCHER_ENRICHI * x, y);   // plancher relatif (voir PLANCHER_ENRICHI)
+  return q || dh ? Math.min(PLAFOND_ETENDU * x, borne) : borne;
 }
 
 // Modèle enrichi (voir 8.) : une variable manquante prend sa valeur de référence (son terme vaut alors 0).
@@ -260,6 +267,25 @@ function ajusterModele(modele, d) {
   if (modele === "lineaire_hr") {
     const r = huber(d.x.map((x, i) => [1, x, d.h[i] - h0]), d.y);
     return r && { modele, a: r.beta[1], b: r.beta[0], c: r.beta[2], k: 0, h0 };
+  }
+  if (modele === "quadratique") {   // y = ax + b + q·x² : courbure (le capteur sature ou s'emballe à forte concentration)
+    const r = huber(d.x.map(x => [1, x, x * x]), d.y);
+    return r && { modele, a: r.beta[1], b: r.beta[0], c: 0, k: 0, h0, q: r.beta[2], dh: 0 };
+  }
+  if (modele === "interaction") {   // y = ax + b + c·(h − h0) + dh·x·(h − h0) : l'effet de l'humidité dépend du niveau
+    const r = huber(d.x.map((x, i) => [1, x, d.h[i] - h0, x * (d.h[i] - h0)]), d.y);
+    return r && { modele, a: r.beta[1], b: r.beta[0], c: r.beta[2], k: 0, h0, q: 0, dh: r.beta[3] };
+  }
+  if (modele === "complet") {   // masse sèche + courbure + humidité + interaction ; κ cherché sur la grille
+    const ligne = (x, i) => [1, x, x * x, d.h[i] - h0, x * (d.h[i] - h0)];
+    const base = huber(d.x.map((x, i) => ligne(x, i)), d.y);
+    if (!base) return null;
+    let meilleur = null;
+    for (const k of GRILLE_K) {
+      const r = huber(d.x.map((x, i) => ligne(sec(x, d.h[i], k), i)), d.y, base.echelle);
+      if (r && (!meilleur || r.perte < meilleur.perte)) meilleur = { ...r, k };
+    }
+    return meilleur && { modele, a: meilleur.beta[1], b: meilleur.beta[0], c: meilleur.beta[3], k: meilleur.k, h0, q: meilleur.beta[2], dh: meilleur.beta[4] };
   }
   if (modele === "hygroscopique") return ajusterHygro(modele, d, h0, true, false);
   if (modele === "hygro_hr") return ajusterHygro(modele, d, h0, true, true);
@@ -344,7 +370,7 @@ function coefficientsPlausibles(coef) {
   if (coef.modele === "enrichi") return Object.entries(BORNES.enrichi).every(([k, b]) => dansBornes(coef[k], b));
   const B = BORNES.pm;
   return dansBornes(coef.a, B.a) && dansBornes(coef.b, B.b) && dansBornes(coef.c, B.c) && dansBornes(coef.k, B.k)
-    && dansBornes(coef.h0, B.h0);
+    && dansBornes(coef.h0, B.h0) && dansBornes(coef.q || 0, B.q) && dansBornes(coef.dh || 0, B.dh);
 }
 
 // Part de la correction à appliquer (0 = mesure brute, 1 = correction complète) : celle qui minimise l'erreur des
@@ -360,7 +386,7 @@ const melanger = (x, p, w) => x.map((xi, i) => xi + w * (p[i] - xi));
 function replier(coef, w) {
   if (coef.modele === "decalage") return { ...coef, a: 1 - w + w * coef.a, b: w * coef.b };
   if (coef.modele === "enrichi") return { ...coef, a: 1 - w + w * coef.a, b: w * coef.b, c: w * coef.c, d: w * coef.d, e: w * coef.e };
-  return { ...coef, a: 1 - w + w * coef.a, b: w * coef.b, c: w * (coef.c || 0) };
+  return { ...coef, a: 1 - w + w * coef.a, b: w * coef.b, c: w * (coef.c || 0), q: w * (coef.q || 0), dh: w * (coef.dh || 0) };
 }
 
 // Calibre une grandeur. d = { x: [], y: [], h: [], f: [], T: [], jour: [], t: [] } (heures appariées). Renvoie le bilan
@@ -421,9 +447,11 @@ function calibrerStandard(champ, d) {
     modele: choix,
     poids: w,
     a: arrondi(coef.a, 4), b: arrondi(coef.b, 3),
-    ...(co2 ? {} : { c: arrondi(coef.c, 4), k: arrondi(coef.k, 3), h0: arrondi(coef.h0, 1) }),
+    ...(co2 ? {} : { c: arrondi(coef.c, 4), k: arrondi(coef.k, 3), h0: arrondi(coef.h0, 1),
+      ...(MODELES_ETENDUS.has(choix) ? { q: arrondi(coef.q, 6), dh: arrondi(coef.dh, 5) } : {}) }),
     complet: co2 ? { a: arrondi(complet.a, 4), b: arrondi(complet.b, 3) }
-                 : { a: arrondi(complet.a, 4), b: arrondi(complet.b, 3), c: arrondi(complet.c, 4), k: arrondi(complet.k, 3) },
+                 : { a: arrondi(complet.a, 4), b: arrondi(complet.b, 3), c: arrondi(complet.c, 4), k: arrondi(complet.k, 3),
+                     ...(MODELES_ETENDUS.has(choix) ? { q: arrondi(complet.q, 6), dh: arrondi(complet.dh, 5) } : {}) },
     apres: evals[choix].vc,   // erreur VALIDÉE (tranches non vues par l'ajustement), part w de la correction
     apres_ajuste: indicateurs(d.x.map((x, i) => predire(coef, x, d.h[i])), d.y, seuil),
   });
@@ -464,6 +492,7 @@ export function incertitudeComposee(inc, coef, x, h, y) {
 // Bootstrap PAR JOURS (les heures d'un même jour sont corrélées : on rééchantillonne des tranches entières) du modèle
 // retenu, puis repliement par le poids w. Renvoie la covariance de (a, b, c) et la validation Monte-Carlo.
 function incertitudeModele(champ, d, choix, w, blocs, coef, srmse) {
+  if (MODELES_ETENDUS.has(choix)) return null;   // budget (a, b, c) non étendu aux termes q et dh : pas d'incertitude affichée pour ces modèles
   const groupes = [...new Set(blocs)];
   if (groupes.length < 2) return null;
   const parGroupe = new Map(groupes.map(g => [g, []]));
@@ -727,7 +756,7 @@ export function ecarterCapteurFige(d, champ = "co2") {
 }
 
 // ---------- comparaison des modèles (voir 9.) ----------
-const coefCompact = c => Object.fromEntries(Object.entries(c).filter(([k, v]) => k !== "modele" && Number.isFinite(v)).map(([k, v]) => [k, arrondi(v, 4)]));
+const coefCompact = c => Object.fromEntries(Object.entries(c).filter(([k, v]) => k !== "modele" && Number.isFinite(v)).map(([k, v]) => [k, Number(v.toPrecision(6))]));
 
 // d : heures appariées d'une grandeur (apparier) ; bilan : son calibrage (calibrerGrandeur), pour savoir quel modèle
 // le site applique. Renvoie null s'il n'y a pas assez d'heures pour une validation croisée.
@@ -849,14 +878,15 @@ export function diagnosticDecalage(quarts, champ = "pm25") {
 }
 
 // Bloc compact envoyé à la carte (par le relais) : seulement les grandeurs dont la correction est appliquée.
-// Ordre des tableaux = celui que la carte déjà installée sait lire : [b (ordonnée), a (pente), c, k, h0] et [b, a] pour le CO2.
+// Ordre des tableaux = celui que la carte déjà installée sait lire : [b (ordonnée), a (pente), c, k, h0] et [b, a] pour le CO2 ;
+// un modèle étendu ajoute [q, dh] à la fin (7 nombres : une carte non reflashée l'ignore et garde son calibrage précédent).
 // v : empreinte des coefficients sur 31 bits (change seulement quand ils changent ; entier positif que la carte lit sans
 // perte), 0 = aucune correction.
 export function blocCarte(mesures, date) {
   const bloc = {};
   for (const champ of CHAMPS_PM) {
     const m = mesures[champ];
-    if (m && m.applique) bloc[champ] = [m.b, m.a, m.c, m.k, m.h0];
+    if (m && m.applique) bloc[champ] = m.q || m.dh ? [m.b, m.a, m.c, m.k, m.h0, m.q || 0, m.dh || 0] : [m.b, m.a, m.c, m.k, m.h0];
   }
   if (mesures.co2 && mesures.co2.applique) bloc.co2 = [mesures.co2.b, mesures.co2.a];
   const texte = JSON.stringify(bloc);

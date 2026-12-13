@@ -45,6 +45,17 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
   utilisé par la page doit être ajouté à cette ligne.
 - `.github/scripts/calibrer.mjs` et `surveiller-capteur.mjs` lisent `const URL_API = "…"` dans `js/config.js`.
 
+## 13 décembre 2026 : trois formules étendues (courbure, interaction humidité, modèle complet)
+
+Le concours des particules passe à neuf formules : `quadratique` (y = ax + b + q·x²), `interaction` (y = ax + b + c·(h − h₀) + dh·x·(h − h₀)) et
+`complet` (masse sèche + courbure + humidité + interaction, κ cherché sur grille). Deux coefficients de plus, `q` et `dh`, publiés dans
+`calibration.json` seulement pour ces modèles et envoyés à la carte en 6e et 7e position (7 nombres au lieu de 5). Garde-fous : bornes
+q ∈ [−0,05 ; 0,05] et dh ∈ [−0,2 ; 0,2], valeur corrigée plafonnée à 5 × la mesure brute (plancher 20 % inchangé), `complet` seulement à
+pleine confiance, pas de budget d'incertitude pour ces modèles. Récap'air : les 6 meilleures formules (plus celle du site) sont montrées.
+Fichiers : script de calibrage, `js/logique/correction.mjs`, `relais/src/index.js`, `Firmware/src/main.cpp` (`CoefPM`, `corrigerPM`,
+`lireCoefPM`, `CAL_FORMAT` 2), `js/recap.js`, `js/export-controles.js`, `lang/*.js`, tests.
+**Carte à reflasher** pour appliquer un modèle étendu ; une carte non reflashée ignore le calibrage à 7 nombres et garde le précédent.
+
 ## 13 décembre 2026 : deux nouvelles formules en compétition pour les particules
 
 Le calibrage essaie désormais six formules pour PM1, PM2.5 et PM10 (avant : quatre) : en plus de la règle de trois, de la droite, de la

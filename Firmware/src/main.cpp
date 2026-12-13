@@ -1005,12 +1005,13 @@ uint8_t statutPM = 0;
 // « cal », seulement quand la version change ; la carte annonce la sienne par l'en-tête X-Cal). Ils corrigent ce que
 // l'ÉCRAN montre (valeurs, niveaux, indice ATMO, alertes, AÉRER, courbe CO2). Les mesures ENVOYÉES restent BRUTES :
 // le site applique le même calibrage, et un calibrage meilleur plus tard s'applique ainsi à tout l'historique.
-//   PM  : y = a·x_sec + b + c·(h − h0), x_sec = x / (1 + k·aw/(1 − aw)), aw = h/100 (humidité interne du NextPM)
+//   PM  : y = a·x_sec + q·x_sec² + b + c·(h − h0) + dh·x_sec·(h − h0), x_sec = x / (1 + k·aw/(1 − aw)), aw = h/100 (humidité interne du NextPM)
+//         (q et dh : modèles étendus, 0 pour les autres ; le relais les envoie en 6e et 7e position seulement quand ils sont non nuls)
 //   CO2 : y = a·x + b
 //   (a = pente, b = ordonnée à l'origine ; le relais envoie [b, a, c, k, h0] et [b, a] : ordre inchangé, donc compatible
 //   avec les cartes déjà installées, et mêmes champs en mémoire.)
 // Mêmes formules et mêmes bornes que le script de calibrage (calibrage-calcul.mjs), le site et le relais.
-struct CoefPM { bool actif; float b, a, c, k, h0; };   // même ordre en mémoire que le tableau reçu : b (ordonnée), a (pente)…
+struct CoefPM { bool actif; float b, a, c, k, h0, q, dh; };   // même ordre en mémoire que le tableau reçu : b (ordonnée), a (pente)… puis q, dh (étendus)
 struct CalibrageCarte {
   uint8_t format;          // CAL_FORMAT : une structure d'une autre version, gardée en mémoire, est ignorée
   uint32_t version;        // empreinte des coefficients (0 = aucun calibrage)
@@ -1019,7 +1020,7 @@ struct CalibrageCarte {
   bool co2Actif;
   float co2B, co2A;        // CO2 : y = co2A·x + co2B (ordre en mémoire inchangé)
 };
-static const uint8_t CAL_FORMAT = 1;
+static const uint8_t CAL_FORMAT = 2;   // 2 : CoefPM avec q et dh (une structure enregistrée d'un autre format est ignorée)
 CalibrageCarte calEcran = {};      // celui de l'écran (lu et changé par loop() seulement)
 bool correctionCoupee = false;     // « correction off » : écran en valeurs brutes (mémorisé)
 // Reçu par la tâche du relais, appliqué et rangé en mémoire par loop() (appliquerCalibrageRecu) : jamais au milieu d'un dessin.
@@ -1031,7 +1032,8 @@ portMUX_TYPE verrouCal = portMUX_INITIALIZER_UNLOCKED;
 static bool dansBornes(float v, float bas, float haut) { return !isnan(v) && v >= bas && v <= haut; }
 bool coefPMValide(const CoefPM &c) {
   return !c.actif || (dansBornes(c.b, -30, 30) && dansBornes(c.a, 0.2f, 5) && dansBornes(c.c, -2, 2) &&
-                      dansBornes(c.k, 0, 2) && dansBornes(c.h0, 0, 100));
+                      dansBornes(c.k, 0, 2) && dansBornes(c.h0, 0, 100) &&
+                      dansBornes(c.q, -0.05f, 0.05f) && dansBornes(c.dh, -0.2f, 0.2f));
 }
 bool calibrageValide(const CalibrageCarte &k) {
   return k.format == CAL_FORMAT && coefPMValide(k.pm1) && coefPMValide(k.pm25) && coefPMValide(k.pm10) &&
@@ -1039,6 +1041,7 @@ bool calibrageValide(const CalibrageCarte &k) {
 }
 
 const float PLANCHER_PM = 0.2f;
+const float PLAFOND_PM = 5.0f;   // modèle étendu (q ou dh non nuls) : jamais plus de 5 × la mesure brute, comme PLAFOND_ETENDU du site
 float corrigerPM(const CoefPM &c, float x) {
   if (!c.actif || correctionCoupee) return x;
   float h = (!isnan(humPM) && humPM >= 0 && humPM <= 100) ? humPM : c.h0;
@@ -1047,10 +1050,12 @@ float corrigerPM(const CoefPM &c, float x) {
     float aw = constrain(h, 0.0f, 95.0f) / 100.0f;
     xs = x / (1.0f + c.k * aw / (1.0f - aw));
   }
-  float y = c.a * xs + c.b + c.c * (h - c.h0);
+  float y = c.a * xs + c.q * xs * xs + c.b + c.c * (h - c.h0) + c.dh * xs * (h - c.h0);
   // plancher : 20 % de la mesure brute (air très propre : la droite passe sous zéro), comme PLANCHER_ENRICHI du site
   float plancher = PLANCHER_PM * x;
-  return y > plancher ? y : plancher;
+  if (!(y >= plancher)) y = plancher;   // (couvre aussi un résultat NaN)
+  if ((c.q != 0 || c.dh != 0) && y > PLAFOND_PM * x) y = PLAFOND_PM * x;
+  return y;
 }
 float corrigerCO2(float x) {
   if (!calEcran.co2Actif || correctionCoupee || x <= 0) return x;   // 0 = « pas de mesure » (courbe) : reste 0
@@ -4854,17 +4859,18 @@ static bool ouvrirRequete(HTTPClient& http, const char* chemin, bool reutiliser 
   return true;
 }
 
-// Calibrage reçu du relais (champ « cal » de la réponse) : { v, d, pm1: [b,a,c,k,h0], pm25: [...], pm10: [...], co2: [b,a] }.
+// Calibrage reçu du relais (champ « cal » de la réponse) : { v, d, pm1: [b,a,c,k,h0(,q,dh)], pm25: [...], pm10: [...], co2: [b,a] }.
 // Grandeur absente = pas de correction pour elle ; v = 0 : aucun calibrage. Vérifié ici (nombres, bornes), puis confié
 // à loop(), qui l'applique entre deux dessins et le range en mémoire (appliquerCalibrageRecu).
 static bool lireCoefPM(JsonVariantConst t, CoefPM &c) {
   c = CoefPM{};
   if (t.isNull()) return true;
   JsonArrayConst a = t.as<JsonArrayConst>();
-  if (a.isNull() || a.size() != 5) return false;
+  if (a.isNull() || (a.size() != 5 && a.size() != 7)) return false;   // 7 : modèle étendu (q et dh en plus)
   for (JsonVariantConst x : a) if (!x.is<float>()) return false;
   c.actif = true;
   c.b = a[0].as<float>(); c.a = a[1].as<float>(); c.c = a[2].as<float>(); c.k = a[3].as<float>(); c.h0 = a[4].as<float>();
+  if (a.size() == 7) { c.q = a[5].as<float>(); c.dh = a[6].as<float>(); }
   return true;
 }
 static void recevoirCalibrage(JsonVariantConst cal) {
@@ -8510,6 +8516,8 @@ void afficherCorrection() {
     Console.printf("  %-5s : %.4f x brut %+.3f", p.nom, p.c->a, p.c->b);
     if (p.c->k > 0) Console.printf(" (séché, k = %.2f)", p.c->k);
     if (p.c->c != 0) Console.printf(" %+.4f x (HR - %.0f)", p.c->c, p.c->h0);
+    if (p.c->q != 0) Console.printf(" %+.5f x brut^2", p.c->q);
+    if (p.c->dh != 0) Console.printf(" %+.5f x brut x (HR - %.0f)", p.c->dh, p.c->h0);
     if (p.m->etat == CAPTEUR_OK) Console.printf("  | maintenant %.1f -> %.1f ug/m3", p.m->valeur, valeurCorrigee(*p.m));
     Console.println();
   }

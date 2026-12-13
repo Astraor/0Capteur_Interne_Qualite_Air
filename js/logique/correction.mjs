@@ -23,7 +23,9 @@ export function corrigerMesureAvec(etat, champ, x, p, force) {
   const h = Number.isFinite(hum) && hum >= 0 && hum <= 100 ? hum : h0;
   let xs = x;
   if (m.k > 0) { const aw = Math.min(Math.max(h, 0), 95) / 100; xs = x / (1 + m.k * aw / (1 - aw)); }
-  return Math.max(0.2 * x, m.a * xs + m.b + (m.c || 0) * (h - h0));   // plancher : 20 % de la brute (PLANCHER_ENRICHI, carte : PLANCHER_PM)
+  const q = estNombre(m.q) ? m.q : 0, dh = estNombre(m.dh) ? m.dh : 0;   // modèles étendus (termes x² et x·(h − h0)), 0 sinon
+  const y = Math.max(0.2 * x, m.a * xs + q * xs * xs + m.b + (m.c || 0) * (h - h0) + dh * xs * (h - h0));   // plancher : 20 % de la brute (PLANCHER_ENRICHI, carte : PLANCHER_PM)
+  return q || dh ? Math.min(5 * x, y) : y;   // modèle étendu : plafond à 5 × la brute (PLAFOND_ETENDU, carte : PLAFOND_PM)
 }
 
 export function incertitudeDisponibleAvec(etat, champ) {
@@ -31,7 +33,8 @@ export function incertitudeDisponibleAvec(etat, champ) {
   const m = calibrage && calibrage.mesures && calibrage.mesures[champ];
   const inc = m && m.incertitude;
   return !!(inc && Array.isArray(inc.cov) && inc.cov.length === 3 && estNombre(inc.s_res) && estNombre(inc.u_ref_rel)
-    && coefCorrectionAvec(etat, champ, null, true) && !(m.experimental && m.experimental.applique));
+    && coefCorrectionAvec(etat, champ, null, true) && !(m.experimental && m.experimental.applique)
+    && !m.q && !m.dh);   // modèles étendus : budget d'incertitude non étendu aux termes q et dh
 }
 export function incertitudeMesureAvec(etat, champ, xb, h) {
   const { calibrage } = etat;

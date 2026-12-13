@@ -105,7 +105,7 @@ export function prochaineHeure(heure, fuseau, apres) {
 // remis à la carte dans la réponse de /carte/sync seulement quand sa version (en-tête X-Cal) diffère. Il ne corrige que
 // l'AFFICHAGE de la carte : ses envois restent bruts.
 const CAL_RELIRE_MS = 3600000;
-const BORNES_CAL_PM = [[-30, 30], [0.2, 5], [-2, 2], [0, 2], [0, 100]];   // b (ordonnée), a (pente), c, k, h0 : mêmes bornes que la carte
+const BORNES_CAL_PM = [[-30, 30], [0.2, 5], [-2, 2], [0, 2], [0, 100], [-0.05, 0.05], [-0.2, 0.2]];   // b (ordonnée), a (pente), c, k, h0, puis q et dh (modèles étendus, facultatifs) : mêmes bornes que la carte
 // Bloc « carte » de calibration.json vérifié (nombres, bornes physiques) ; null = fichier inutilisable (on garde l'ancien).
 export function blocCalibrage(j) {
   if (!j || j.format !== 1 || j.indisponible || !j.carte || typeof j.carte !== "object") return null;
@@ -115,7 +115,7 @@ export function blocCalibrage(j) {
   for (const champ of ["pm1", "pm25", "pm10"]) {
     if (k[champ] === undefined) continue;
     const t = k[champ];
-    if (!Array.isArray(t) || t.length !== 5 || !t.every((x, i) => Number.isFinite(x) && x >= BORNES_CAL_PM[i][0] && x <= BORNES_CAL_PM[i][1])) return null;
+    if (!Array.isArray(t) || (t.length !== 5 && t.length !== 7) || !t.every((x, i) => Number.isFinite(x) && x >= BORNES_CAL_PM[i][0] && x <= BORNES_CAL_PM[i][1])) return null;
     bloc[champ] = t;
   }
   if (k.co2 !== undefined) {
