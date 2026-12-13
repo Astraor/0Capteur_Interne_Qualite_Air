@@ -45,6 +45,19 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
   utilisé par la page doit être ajouté à cette ligne.
 - `.github/scripts/calibrer.mjs` et `surveiller-capteur.mjs` lisent `const URL_API = "…"` dans `js/config.js`.
 
+## 13 décembre 2026 : CO2, température de la station de référence à la place du NextPM
+
+La température et l'humidité internes du NextPM (air chauffé dans le capteur) ne servent plus au CO2 ; elles restent utilisées pour les
+particules. Le script de calibrage lit désormais la température de l'air mesurée par la station AtmoSud (code 54, au quart d'heure, même
+datation que les polluants) et l'utilise comme variable T de `decalage_t`. La station ne mesure pas l'humidité : `decalage_th` est retiré.
+`decalage_t` devient un **témoin** : il figure dans la comparaison du Récap'air (marqué `temoin`) pour montrer l'effet de la température,
+mais il n'est jamais candidat au calibrage appliqué, car ni la carte ni le site ne connaissent la température de la station au moment de
+corriger, et hors colocalisation le capteur est dans une pièce. Le calibrage appliqué choisit entre `decalage`, `proportionnel`,
+`lineaire_co2` et `derive` (même parcimonie stricte, mêmes garde-fous) et la carte reçoit toujours `[b, a]`. Le firmware n'est pas modifié :
+le format à 10 nombres reste lisible par la carte et le relais, mais n'est plus produit.
+Fichiers : `.github/scripts/calibrer.mjs`, `.github/scripts/calibrage-calcul.mjs`, `js/recap.js`, `js/export-controles.js`, `lang/*.js`,
+tests.
+
 ## 13 décembre 2026 : quatre nouvelles corrections en compétition pour le CO2
 
 Le calibrage du CO2 essaie désormais six formules (avant : deux) : `decalage` (y = x + b), `proportionnel` (y = a·x, pente bornée

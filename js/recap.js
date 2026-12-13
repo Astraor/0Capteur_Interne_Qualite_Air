@@ -494,8 +494,10 @@
       .sort((x, y) => x.rmse - y.rmse);
     if (!brut || !candidats.length) return null;
     const meilleur = candidats[0];
+    // témoin (CO2 « decalage_t », température de la station) : comparé, jamais appliqué ; « corrigé » n'en est jamais un
+    const meilleurApplicable = candidats.find(m => !m.temoin) || null;
     const retenu = (M.retenu && candidats.find(m => m.id === M.retenu)) || null;
-    const corr = retenu || meilleur;
+    const corr = retenu || meilleurApplicable || meilleur;
     const moyY = moyenne(ser.y), moyX = moyenne(ser.x);
 
     // Indice ATMO heure par heure (même seuils que la page), station / brut / corrigé
@@ -524,7 +526,7 @@
     // Les autres grandeurs : erreur brute -> erreur corrigée
     const autres = ["pm1", "pm25", "pm10", "co2"].filter(k => k !== champ && C.mesures[k] && C.mesures[k].modeles).map(k => {
       const m = C.mesures[k], b = m.modeles.brut;
-      const ids = Object.keys(m.modeles).filter(id => id !== "brut" && m.modeles[id] && Number.isFinite(m.modeles[id].rmse));
+      const ids = Object.keys(m.modeles).filter(id => id !== "brut" && m.modeles[id] && Number.isFinite(m.modeles[id].rmse) && !m.modeles[id].temoin);
       if (!b || !Number.isFinite(b.rmse) || !ids.length) return null;
       const id = m.retenu && m.modeles[m.retenu] ? m.retenu : ids.sort((x, y) => m.modeles[x].rmse - m.modeles[y].rmse)[0];
       const c = m.modeles[id];
@@ -541,7 +543,7 @@
     return {
       station: true, periode: d.periode, champ, unite: uniteDe(champ),
       nom: (C.station && C.station.nom) || nomStationCourt(), court: nomStationCourt(C.station && C.station.nom),
-      heures: n, jours: M.jours || new Set(T.map(minuit)).size, T, ser, brut, candidats, meilleur, retenu, corr,
+      heures: n, jours: M.jours || new Set(T.map(minuit)).size, T, ser, brut, candidats, meilleur, meilleurApplicable, retenu, corr,
       poids: M.poids, validation: M.validation, refus: M.refus || null, moyY, moyX,
       surplus: moyY > 0 ? (moyX / moyY - 1) * 100 : null,
       gain: brut.rmse > 0 ? (1 - corr.rmse / brut.rmse) * 100 : 0,
@@ -1190,7 +1192,7 @@
           liste.append(ligneClassement({
             rang: S.candidats.indexOf(m) + 1, nom: nomModele(m.id), desc: t("st.m." + m.id + "_d"), val: erreurU(m.rmse, k),
             part: m.rmse / S.brut.rmse, classe: i === 0 ? "gagnant" : "",
-            badge: S.retenu && m.id === S.retenu.id ? t("st.tournoi.site") : "",
+            badge: S.retenu && m.id === S.retenu.id ? t("st.tournoi.site") : m.temoin ? t("st.tournoi.temoin") : "",
           }, 2 + i * 0.6));
         });
         liste.append(ligneClassement({ nom: nomModele("brut"), desc: t("st.m.brut_d"), val: erreurU(S.brut.rmse, k), part: 1, classe: "brut" }, 2 + montres.length * 0.6));
@@ -1208,13 +1210,16 @@
         const pire = montres[montres.length - 1];
         const egalite = S.candidats.length >= 2 && S.meilleur.rmse > 0 && (pire.rmse - S.meilleur.rmse) / S.meilleur.rmse < 0.05;
         const ORDRE = ["decalage", "proportionnel", "ratio", "lineaire", "lineaire_co2", "derive", "decalage_t", "decalage_th", "lineaire_hr", "ratio_sec", "hygroscopique", "hygro_hr", "quadratique", "interaction", "complet"];
-        const plusSimple = S.retenu && ORDRE.indexOf(S.retenu.id) >= 0 && ORDRE.indexOf(S.retenu.id) < ORDRE.indexOf(S.meilleur.id);
+        // vainqueur témoin (température de la station, inconnue de la carte) : le site se compare au meilleur modèle applicable
+        const rival = S.meilleur.temoin ? (S.meilleurApplicable || S.meilleur) : S.meilleur;
+        const plusSimple = S.retenu && ORDRE.indexOf(S.retenu.id) >= 0 && ORDRE.indexOf(S.retenu.id) < ORDRE.indexOf(rival.id);
         let phrase;
         if (!S.retenu) phrase = t(S.refus === "gain" ? "st.tournoi.aucun_gain" : S.refus === "bornes" ? "st.tournoi.aucun_bornes" : S.refus === "donnees" ? "st.tournoi.aucun_donnees" : "st.tournoi.aucun", { g: nb(Math.max(0, S.gain), 0), seuil: 10 });
         else if (egalite) phrase = t("st.tournoi.egalite_site", { p: 5, nom: nomModele(S.retenu.id) });
-        else if (S.retenu.id === S.meilleur.id) phrase = t("st.tournoi.applique");
-        else if (plusSimple) phrase = t("st.tournoi.simple", { nom: nomModele(S.retenu.id), gagnant: nomModele(S.meilleur.id), p: 3 });
+        else if (S.retenu.id === rival.id) phrase = t(S.meilleur.temoin ? "st.tournoi.applique_temoin" : "st.tournoi.applique");
+        else if (plusSimple) phrase = t("st.tournoi.simple", { nom: nomModele(S.retenu.id), gagnant: nomModele(rival.id), p: 3 });
         else phrase = t("st.tournoi.prudence", { nom: nomModele(S.retenu.id) });
+        if (S.meilleur.temoin) phrase = t("st.tournoi.temoin_gagne", { nom: nomModele(S.meilleur.id) }) + " " + phrase;
         if (!S.retenu && egalite) notes.splice(0, notes.length, t("st.tournoi.egalite", { p: 5 }), phrase);
         else if (egalite && S.retenu) notes.splice(0, notes.length, phrase);
         else notes.push(phrase);

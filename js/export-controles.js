@@ -340,7 +340,7 @@ function ficheMetrologie() {
   out.push("  decalage (CO2)   : y = x + b");
   out.push("  proportionnel    : y = a·x,  a ∈ [0,8 ; 1,25]   |   lineaire_co2 : y = a·x + b,  a ∈ [0,8 ; 1,25]");
   out.push("  derive (CO2)     : y = x + b + g·(t − t_fin)/1 j,  |g| ≤ 10 ppm/j   " + L("(dérive lente ; appliqué : y = x + b, décalage estimé à la fin de la colocalisation)", "(slow drift; applied: y = x + b, offset estimated at the end of the co-location)"));
-  out.push("  decalage_t       : y = x + b + e·(T − T0)   |   decalage_th : y = x + b + c·(h − h0) + e·(T − T0)   " + L("(T, h : température et humidité internes du NextPM, ramenées dans la plage apprise ; terme plafonné à ±100 ppm ; pas de budget d'incertitude)", "(T, h: NextPM internal temperature and humidity, clamped to the learned range; term capped at ±100 ppm; no uncertainty budget)"));
+  out.push("  decalage_t       : y = x + b + e·(T − T0)   " + L("(T : température de l'air à la station de référence ; témoin de la comparaison, jamais appliqué : le capteur ne connaît pas cette température)", "(T: air temperature at the reference station; comparison benchmark only, never applied: the sensor does not know this temperature)"));
   out.push(L("  CO2 : valeur corrigée jamais sous 350 ppm (sauf si la mesure brute y est déjà).", "  CO2: corrected value never below 350 ppm (unless the raw value already is)."));
   out.push(L("  Progressivité : y = x + w·(f(x) − x), w ∈ [0, 1] minimise l'erreur des prédictions validées (coefficients publiés déjà « repliés »).",
     "  Progressive correction: y = x + w·(f(x) − x), w ∈ [0, 1] minimises the error of the cross-validated predictions (published coefficients are already folded)."));
