@@ -530,7 +530,7 @@
       if (!b || !Number.isFinite(b.rmse) || !ids.length) return null;
       const id = m.retenu && m.modeles[m.retenu] ? m.retenu : ids.sort((x, y) => m.modeles[x].rmse - m.modeles[y].rmse)[0];
       const c = m.modeles[id];
-      return { k, id, brut: b.rmse, corr: c.rmse, biais: b.biais, gain: b.rmse > 0 ? (1 - c.rmse / b.rmse) * 100 : 0,
+      return { k, id, brut: b.rmse, corr: c.rmse, biais: b.biais, rmseDecalage: m.modeles.decalage && Number.isFinite(m.modeles.decalage.rmse) ? m.modeles.decalage.rmse : null, gain: b.rmse > 0 ? (1 - c.rmse / b.rmse) * 100 : 0,
         applique: !!(m.retenu && m.modeles[m.retenu]), refus: m.refus || null, exclues: m.exclues || null, heures: m.heures };
     }).filter(Boolean);
 
@@ -1379,7 +1379,14 @@
           if (co2.exclues && co2.exclues.heures > 0) phrases.push(t("st.autres.co2_fige", { v: nb(co2.exclues.valeur, 0), h: nb(co2.exclues.heures, 0) }));
           if (!co2.applique && co2.refus === "gain") phrases.push(t("st.autres.co2_proche", { e: nb(co2.brut, 0) }));
           else if (!co2.applique && co2.refus === "donnees") phrases.push(t("st.autres.co2_donnees", { h: nb(co2.heures || 0, 0) }));
-          else if (co2.applique && Number.isFinite(co2.biais) && Math.abs(co2.biais) >= 5) phrases.push(t("st.autres.co2", { v: (co2.biais > 0 ? "+" : "−") + nb(Math.abs(co2.biais), 0) }));
+          else if (co2.applique && Number.isFinite(co2.biais) && Math.abs(co2.biais) >= 5) {
+            // Le texte suit le modèle réellement retenu : « simple décalage » seulement si c'est lui, sinon le modèle et, quand
+            // on l'a, ce qu'un décalage seul aurait donné (une pente et un décalage ne corrigent pas comme un décalage).
+            const v = (co2.biais > 0 ? "+" : "−") + nb(Math.abs(co2.biais), 0);
+            if (co2.id === "decalage") phrases.push(t("st.autres.co2", { v }));
+            else if (Number.isFinite(co2.rmseDecalage) && co2.rmseDecalage > co2.corr * 1.05) phrases.push(t("st.autres.co2_modele_decalage", { v, modele: nomModele(co2.id), d: nb(co2.rmseDecalage, 0), c: nb(co2.corr, 0) }));
+            else phrases.push(t("st.autres.co2_modele", { v, modele: nomModele(co2.id), c: nb(co2.corr, 0) }));
+          }
         }
         const pmSans = S.autres.filter(x => x.k !== "co2" && !x.applique);
         if (pmSans.length) phrases.push(t("st.autres.pm_non", { liste: pmSans.map(x => nomDe(x.k)).join(", "), seuil: 10 }));

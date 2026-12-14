@@ -706,6 +706,8 @@ window.I18N_DICT.en = {
   "recap.st.autres.sur": "Other quantities",
   "recap.st.autres.sous": "Hourly root-mean-square error (RMSE), before → after correction.",
   "recap.st.autres.co2": "CO₂: mean bias of {v}\u00a0ppm relative to the station; a simple offset corrects it.",
+  "recap.st.autres.co2_modele": "CO₂: mean bias of {v}\u00a0ppm relative to the station; “{modele}” model applied, error reduced to ±\u00a0{c}\u00a0ppm.",
+  "recap.st.autres.co2_modele_decalage": "CO₂: mean bias of {v}\u00a0ppm relative to the station; a simple offset would leave ±\u00a0{d}\u00a0ppm of error, the “{modele}” model brings it down to ±\u00a0{c}\u00a0ppm.",
   "recap.st.autres.co2_fige": "CO₂: constant signal around {v}\u00a0ppm for {h}\u00a0h while the station varied: sensor frozen. Those hours are excluded from the calibration.",
   "recap.st.autres.co2_proche": "CO₂: already close to the station (±\u00a0{e}\u00a0ppm). No correction is applied: the raw reading is kept.",
   "recap.st.autres.co2_donnees": "CO₂: only {h}\u00a0h of usable data so far, too few to calibrate the sensor.",

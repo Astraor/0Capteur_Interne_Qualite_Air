@@ -695,6 +695,8 @@ window.I18N_DICT.ja = {
   "recap.st.autres.sur": "その他の項目",
   "recap.st.autres.sous": "1時間値の二乗平均平方根誤差（RMSE）、補正前 → 補正後。",
   "recap.st.autres.co2": "CO₂：測定局に対する平均バイアスは{v}\u00a0ppm。オフセット補正だけで解消できます。",
+  "recap.st.autres.co2_modele": "CO₂：測定局に対する平均バイアスは{v}\u00a0ppm。「{modele}」モデルを適用し、誤差は±\u00a0{c}\u00a0ppmに低減。",
+  "recap.st.autres.co2_modele_decalage": "CO₂：測定局に対する平均バイアスは{v}\u00a0ppm。オフセットだけでは誤差が±\u00a0{d}\u00a0ppm残りますが、「{modele}」モデルで±\u00a0{c}\u00a0ppmに低減。",
   "recap.st.autres.co2_fige": "CO₂：測定局が変動する中、約{v}\u00a0ppmで{h}\u00a0時間変化なし（センサー固着）。この時間は較正から除外しています。",
   "recap.st.autres.co2_proche": "CO₂：すでに測定局に近い値です（±\u00a0{e}\u00a0ppm）。補正は適用せず、生の測定値を保持します。",
   "recap.st.autres.co2_donnees": "CO₂：使えるデータは{h}\u00a0時間のみで、センサーの校正にはまだ足りません。",

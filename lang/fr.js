@@ -711,6 +711,8 @@ window.I18N_DICT.fr = {
   "recap.st.autres.sur": "Autres grandeurs",
   "recap.st.autres.sous": "Erreur quadratique moyenne (RMSE) horaire, avant → après correction.",
   "recap.st.autres.co2": "CO₂\u00a0: biais moyen de {v}\u00a0ppm par rapport à la station\u00a0; un simple décalage le corrige.",
+  "recap.st.autres.co2_modele": "CO₂\u00a0: biais moyen de {v}\u00a0ppm par rapport à la station\u00a0; modèle «\u00a0{modele}\u00a0» appliqué, erreur ramenée à ±\u00a0{c}\u00a0ppm.",
+  "recap.st.autres.co2_modele_decalage": "CO₂\u00a0: biais moyen de {v}\u00a0ppm par rapport à la station\u00a0; un simple décalage laisserait ±\u00a0{d}\u00a0ppm d’erreur, le modèle «\u00a0{modele}\u00a0» la ramène à ±\u00a0{c}\u00a0ppm.",
   "recap.st.autres.co2_fige": "CO₂\u00a0: signal constant autour de {v}\u00a0ppm pendant {h}\u00a0h alors que la station varie\u00a0: capteur figé. Ces heures sont exclues de l’étalonnage.",
   "recap.st.autres.co2_proche": "CO₂\u00a0: déjà proche de la station (±\u00a0{e}\u00a0ppm). Aucune correction n’est appliquée\u00a0: la mesure brute est conservée.",
   "recap.st.autres.co2_donnees": "CO₂\u00a0: seulement {h}\u00a0h utiles pour l’instant, trop peu pour caler le capteur.",
