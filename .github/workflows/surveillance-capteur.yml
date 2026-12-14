@@ -16,6 +16,10 @@
 # NOTE : GitHub ne garantit pas l'heure des tâches planifiées (souvent quelques minutes de retard aux heures
 # chargées). Avec un seuil de 10 min, compte donc 10 à 20 min entre la coupure et le mail.
 # Sur un dépôt public sans aucun commit pendant 60 jours, GitHub met ces tâches en pause : un commit les relance.
+#
+# PAUSE : tant que la date du jour est avant PAUSE_JUSQUA (heure UTC), le script ne s'exécute pas : aucune alerte mail.
+# Reprise automatique le 3 janvier 2027 à 15h (heure de Paris = 14:00 UTC). Pour réactiver plus tôt : supprimer la
+# ligne PAUSE_JUSQUA (ou la mettre à vide). Pour mettre en pause plus longtemps : changer la date.
 name: Surveillance du capteur
 
 on:
@@ -35,16 +39,30 @@ jobs:
   verifier:
     runs-on: ubuntu-latest
     timeout-minutes: 3
+    env:
+      PAUSE_JUSQUA: "2027-01-03T14:00:00Z"   # EN PAUSE jusqu'au 3 janvier 2027, 15h Paris
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7 (épinglé : une étiquette peut être déplacée, une empreinte non)
+      - name: Pause active ?
+        id: pause
+        run: |
+          if [ -n "$PAUSE_JUSQUA" ] && [ "$(date -u +%s)" -lt "$(date -u -d "$PAUSE_JUSQUA" +%s)" ]; then
+            echo "Surveillance en pause jusqu'au $PAUSE_JUSQUA : aucune vérification."
+            echo "actif=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "actif=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.pause.outputs.actif == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7 (épinglé : une étiquette peut être déplacée, une empreinte non)
         with:
           sparse-checkout: |
             js/config.js
             .github/scripts
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1   # v7 (épinglé : une étiquette peut être déplacée, une empreinte non)
+      - if: steps.pause.outputs.actif == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1   # v7 (épinglé : une étiquette peut être déplacée, une empreinte non)
         with:
           node-version: 24
-      - name: Le capteur envoie-t-il encore ?
+      - if: steps.pause.outputs.actif == 'true'
+        name: Le capteur envoie-t-il encore ?
         run: node .github/scripts/surveiller-capteur.mjs
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
