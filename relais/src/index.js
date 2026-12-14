@@ -1304,8 +1304,9 @@ export class Relais {
     this.diffuser(maintenant, true);
   }
   // Ce que la carte écrit dans son journal pendant la mise à jour fait avancer le suivi sans attendre un délai :
-  //  - « signature OK » / « préparation de l'emplacement » : la signature est bonne, la carte efface sa mémoire
-  //    (étape « preparation », avant le téléchargement) ;
+  //  - « préparation de l'emplacement » : la carte efface sa mémoire (étape « preparation », avant le téléchargement).
+  //    (« signature OK » n'en fait pas partie : une simple recherche « maj » l'affiche aussi, et le bouton
+  //    « Installer la mise à jour » restait alors grisé) ;
   //  - « à jour » / « Pour l'installer » : simple recherche terminée, plus rien à suivre ;
   //  - refus, annulation, relais injoignable... : la mise à jour est arrêtée, avec la raison.
   // Lues même quand le journal n'est pas gardé (quota).
@@ -1316,7 +1317,7 @@ export class Relais {
       const m = this.maj;
       if (!m) return;
       const amont = m.etape === "verification" || m.etape === "preparation";
-      if (m.etape === "verification" && /signature OK\)|préparation de l'emplacement/.test(l)) {
+      if (m.etape === "verification" && /préparation de l'emplacement/.test(l)) {
         this.noterPreparation(maintenant);
       } else if (amont && /La carte est à jour|Pour l'installer : maj installer/.test(l)) {
         this.maj = null;
