@@ -1361,7 +1361,7 @@ export class Relais {
     // un échec sur délai que rien n'a démenti au bout de 10 min devient définitif (et entre dans l'historique)
     if (m.provisoire && maintenant - m.t > 600000) m.provisoire = false;
     this.noterFinMaj();
-    if (maintenant - m.t > MAJ_VISIBLE_MS) { this.maj = null; return null; }
+    if (maintenant - m.t > (m.etape === "validee" ? 60000 : MAJ_VISIBLE_MS)) { this.maj = null; return null; }   // validée : 1 min suffit
     return m;
   }
 

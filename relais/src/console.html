@@ -1271,6 +1271,8 @@ function ko(n) { return Math.round(n / 1024).toLocaleString("fr-FR") + " Ko"; }
 function afficherMaj() {
   const m = majCourante, p = $("majPanneau");
   if (!m || (majMasquee && majMasquee === m.debut && !majEnCours())) { p.hidden = true; return; }
+  // mise à jour validée : le bandeau s'efface de lui-même après 20 s (l'historique garde la trace)
+  if (m.etape === "validee" && maintenantRelais() - m.t > 20000) { p.hidden = true; return; }
   p.hidden = false;
   const t = maintenantRelais();
   const etape = m.etape === "echec" ? majDerniereEtape : m.etape;
