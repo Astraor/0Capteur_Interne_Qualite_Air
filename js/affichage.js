@@ -220,9 +220,13 @@ function majLoupe(carte, s, v, u, autres) {
   L.lien.firstChild.setAttribute("d", `M${pa.toFixed(2)} 0L0 10M${pb.toFixed(2)} 0L100 10`);
 }
 
+// Les jauges montrent-elles des mesures prises pendant la colocation ? Sinon l'interrupteur « Station Longchamp » des
+// jauges est masqué et aucune référence ni écart n'est affiché (voir afficherDerniere).
+let jaugesEnColoc = true;
 // Dernière valeur de la station de référence pour une mesure (interrupteur « Station Longchamp » actif et données
 // reçues) : { v, t, res } ; t = début de l'intervalle (15 min, ou 1 h sur les longues périodes).
 function derniereStation(champ) {
+  if (!jaugesEnColoc) return null;
   const pts = refActive && refDonnees && refDonnees.series && refDonnees.series[champ];
   if (!pts || !pts.length) return null;
   const p = pts[pts.length - 1];
@@ -384,6 +388,9 @@ function afficherDerniere(stats, pasMs, variantes) {
   let plusRecent = 0;
   Object.keys(stats).forEach(c => { plusRecent = Math.max(plusRecent, stats[c].derniere.t); });
   const perime = Math.max(2 * pasMs, 30 * 60000);   // au-delà, on signale que la valeur est ancienne
+  jaugesEnColoc = enColoc(plusRecent);
+  const outilsJauges = document.getElementById("outils-jauges");
+  if (outilsJauges) outilsJauges.hidden = !jaugesEnColoc;
 
   Object.keys(CHAMPS).forEach(c => {
     const s = stats[c];

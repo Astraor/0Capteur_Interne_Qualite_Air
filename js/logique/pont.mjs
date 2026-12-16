@@ -7,5 +7,6 @@ import * as commun from "./commun.mjs?v=20261209d";
 import * as seuils from "./seuils.mjs?v=20261209d";
 import * as mesures from "./mesures.mjs?v=20261209d";
 import * as correction from "./correction.mjs?v=20261213c";
+import * as colocation from "./colocation.mjs?v=20261216a";
 
-Object.assign(globalThis, commun, seuils, mesures, correction);
+Object.assign(globalThis, commun, seuils, mesures, correction, colocation);

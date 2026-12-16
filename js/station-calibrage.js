@@ -46,16 +46,10 @@ let correctionVoulue = lireMemoire("correction-mesures") !== false;
 // null : périodes inconnues (calibration.json pas encore reçu ou ancien) : aucune restriction.
 let colocCache = { cal: undefined, liste: null };
 function periodesColoc() {
-  if (colocCache.cal !== calibrage) {
-    const brut = calibrage && calibrage.colocation && calibrage.colocation.periodes;
-    const liste = Array.isArray(brut)
-      ? brut.map(p => ({ debut: Date.parse(p.debut), fin: p.fin ? Date.parse(p.fin) : Infinity })).filter(p => Number.isFinite(p.debut))
-      : [];
-    colocCache = { cal: calibrage, liste: liste.length ? liste : null };
-  }
+  if (colocCache.cal !== calibrage) colocCache = { cal: calibrage, liste: periodesColocation(calibrage) };
   return colocCache.liste;
 }
-const enColoc = t => { const l = periodesColoc(); return !l || l.some(p => t >= p.debut && t < p.fin); };
+const enColoc = t => enColocationAvec(periodesColoc(), t);
 
 // ---------- correction des mesures ----------
 // Même formule que le script de calibrage (predire) et que la carte (corrigerPM / corrigerCO2) :
@@ -292,6 +286,7 @@ async function chargerCalibrage() {
     majOptionCorrection();
     majOptionExp();
     if (JSON.stringify(calibrage && calibrage.mesures) !== avant) relireMesures();
+    else if (cache) afficherTout();   // les périodes de colocation ont pu changer : interrupteur et écarts des jauges
     else ecrireEtatRef();
   } finally {
     PRE.calibrage = true;   // étape « calibrage » du préchargement (voir ETAPES_CHARGEMENT)

@@ -393,7 +393,7 @@
         <!-- Même interrupteur « Station Longchamp » que sous le titre du graphe (03) : synchronisé (voir BASCULES dans le script).
              Les repères « corrigé » et « modèle expérimental » des jauges sont toujours affichés (ils ne dépendent plus des
              interrupteurs du graphe). -->
-        <div class="comparer outils-jauges" role="group" aria-label="Affichage des jauges" data-i18n-attr="aria-label:jauges.outils">
+        <div class="comparer outils-jauges" id="outils-jauges" role="group" aria-label="Affichage des jauges" data-i18n-attr="aria-label:jauges.outils">
           <label class="option">
             <input type="checkbox" data-bascule="station">
             <span class="interrupteur" aria-hidden="true"></span>
@@ -706,7 +706,7 @@
 <script src="js/logo-led.js?v=20261129a"></script>
 
 <!-- Logique pure en modules ES (js/logique/), puis les scripts de l'application : modules et scripts « defer » s'exécutent dans l'ordre de la page. -->
-<script type="module" src="js/logique/pont.mjs?v=20261213c"></script>
+<script type="module" src="js/logique/pont.mjs?v=20261216a"></script>
 <script defer src="js/amorce.js?v=20261209d"></script>
 <script defer src="js/config.js?v=20261209d"></script>
 <script defer src="js/outils.js?v=20261209d"></script>

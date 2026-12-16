@@ -6,6 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { indiceNiveau, positionJauge } from "../js/logique/seuils.mjs";
 import { corrigerMesureAvec, incertitudeMesureAvec } from "../js/logique/correction.mjs";
+import { periodesColocation, enColocationAvec } from "../js/logique/colocation.mjs";
 import { ecarterIsoles, marquerPics, regrouper } from "../js/logique/mesures.mjs";
 
 
@@ -176,4 +177,15 @@ test("graphe 03 : la scène épinglée contient le graphe, la lecture est placé
   assert.ok(piste > 0 && piste < scene && scene < graphe && graphe < nav && nav < suite && suite < notes);
   assert.ok(!html.includes("bandeau-actif") && !html.includes("molette-etat"), "plus de bandeau « cliquez pour activer »");
   assert.ok(html.includes("zb-molette"), "interrupteur Molette présent");
+});
+
+test("colocation : périodes lues du calibrage, bornes [début, fin[, période ouverte, périodes inconnues", () => {
+  const liste = periodesColocation({ colocation: { periodes: [{ debut: "2026-01-01T00:00:00Z", fin: "2026-02-01T00:00:00Z" }, { debut: "2026-06-01T00:00:00Z" }] } });
+  const t = s => Date.parse(s);
+  assert.equal(enColocationAvec(liste, t("2026-01-01T00:00:00Z")), true);
+  assert.equal(enColocationAvec(liste, t("2026-02-01T00:00:00Z")), false);
+  assert.equal(enColocationAvec(liste, t("2026-03-15T00:00:00Z")), false);
+  assert.equal(enColocationAvec(liste, t("2027-01-01T00:00:00Z")), true);
+  assert.equal(periodesColocation(null), null);
+  assert.equal(enColocationAvec(null, 0), true);
 });

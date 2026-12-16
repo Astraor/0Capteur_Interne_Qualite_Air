@@ -83,7 +83,7 @@ html.mouvement-reduit .barre { transition: none; }
 /* Station de référence et calibrage : interrupteurs + une ligne d'état chacun (vide = cachée) */
 .comparer { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; }
 .comparer .option { font-size: .85rem; gap: 10px; }
-.comparer .option[hidden] { display: none; }
+.comparer .option[hidden], .comparer[hidden] { display: none; }
 .ref-etat { flex: 1 1 100%; margin: 0; font: 500 .74rem/1.5 var(--mono); color: var(--doux); }
 .notes-graphe { display: grid; gap: 8px; margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--filet); }
 .notes-graphe:not(:has(.ref-etat:not(:empty):not([hidden]))) { display: none; }
