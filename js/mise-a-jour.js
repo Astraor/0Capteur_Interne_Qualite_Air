@@ -122,8 +122,8 @@ function fermerPerso(rendreLeFocus) {
 }
 
 // Bouton « Sur mesure » : deux façons de choisir.
-//   « Dernières… » : un nombre + une unité (minutes, heures, jours), de 5 minutes à 31 jours, jusqu'à maintenant ;
-//   « Du … au … » : une plage de dates (31 jours au plus). Raccourcis (Hier, Cette semaine…) ou calendrier : premier
+//   par défaut : un nombre + une unité (minutes, heures, jours), de 5 minutes à 31 jours, jusqu'à maintenant ;
+//   bouton « Du … au … » enfoncé : une plage de dates (31 jours au plus). Raccourcis (Hier, Cette semaine…) ou calendrier : premier
 //   clic = premier jour ; sans second clic, la plage va jusqu'à aujourd'hui (et suit les nouvelles mesures).
 function initPerso() {
   const panneau = document.getElementById("perso");
@@ -168,7 +168,8 @@ function initPerso() {
     if (mode === "dates") calendrier.focus();
     else { champN.focus(); champN.select(); }
   }
-  modes.forEach(b => b.addEventListener("click", () => choisirMode(b.dataset.mode, true)));
+  // un seul bouton, « Du … au … » : enfoncé = plage de dates, relâché = durée glissante
+  modes.forEach(b => b.addEventListener("click", () => choisirMode(mode === "dates" ? "duree" : "dates", true)));
 
   puces.forEach(p => p.addEventListener("click", () => {
     const r = raccourciPlage(p.dataset.raccourci, Date.now());

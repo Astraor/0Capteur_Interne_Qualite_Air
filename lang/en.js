@@ -150,7 +150,6 @@ window.I18N_DICT.en = {
   "perso.aide": "From 5 minutes to 31 days.",
   "perso.erreur": "Choose a duration between 5 minutes and 31 days.",
   "perso.modes_aria": "How to choose the period",
-  "perso.mode_duree": "Last…",
   "perso.mode_dates": "From … to …",
   "plage.raccourcis_aria": "Date shortcuts",
   "plage.r_auj": "Today",

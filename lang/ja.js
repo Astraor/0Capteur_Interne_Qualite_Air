@@ -151,7 +151,6 @@ window.I18N_DICT.ja = {
   "perso.aide": "5分から31日までの間で指定してください。",
   "perso.erreur": "5分から31日の間で期間を選んでください。",
   "perso.modes_aria": "期間の選び方",
-  "perso.mode_duree": "直近…",
   "perso.mode_dates": "日付で指定",
   "plage.raccourcis_aria": "日付のショートカット",
   "plage.r_auj": "今日",

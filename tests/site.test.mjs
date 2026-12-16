@@ -252,11 +252,12 @@ test("« Sur mesure » : raccourcis, onglets et calendrier présents dans la pag
   for (const id of ["perso-cal", "perso-cal-grille", "perso-cal-semaine", "perso-cal-mois", "perso-cal-prec", "perso-cal-suiv", "perso-cal-choix", "perso-duree", "perso-dates"])
     assert.ok(html.includes(`id="${id}"`), id);
   const cles = new Set([...html.matchAll(/(?:data-i18n="|[:;"])((?:perso|plage)\.[a-z_]+)/g)].map(m => m[1]));
-  ["perso.mode_duree", "perso.mode_dates", "plage.aide", "plage.choisir_fin", "plage.erreur_vide", "plage.erreur_longue", "plage.depuis", "plage.depuis_court", "plage.aujourdhui", "statut.archive"].forEach(c => cles.add(c));
+  ["perso.mode_dates", "plage.aide", "plage.choisir_fin", "plage.erreur_vide", "plage.erreur_longue", "plage.depuis", "plage.depuis_court", "plage.aujourdhui", "statut.archive"].forEach(c => cles.add(c));
   for (const l of ["fr", "en", "ja"]) {
     const d = dictionnaire(l);
     for (const c of cles) assert.ok(typeof d[c] === "string" && d[c].length > 0, `${l} : ${c}`);
     assert.ok(d["plage.resume_ouvert.other"].includes("{du}") && d["plage.resume_ouvert.other"].includes("{n}"), `${l} : plage.resume_ouvert`);
+    assert.equal(d["perso.mode_duree"], undefined, `${l} : plus d'onglet « Dernières… »`);
     assert.ok(d["plage.aide"].includes("{n}") && d["plage.erreur_longue"].includes("{n}"), `${l} : {n}`);
   }
 });

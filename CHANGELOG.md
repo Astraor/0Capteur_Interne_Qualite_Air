@@ -48,7 +48,7 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
 
 ## 16 décembre 2026 : « Sur mesure » accepte une plage de dates
 
-- Le panneau « Sur mesure » a deux onglets : **Dernières…** (durée glissante, comme avant) et **Du … au …** (plage de dates).
+- Le panneau « Sur mesure » garde sa durée glissante par défaut ; le bouton **Du … au …** (enfoncé / relâché) bascule vers une plage de dates.
 - Plage de dates : raccourcis (Aujourd'hui, Hier, Cette semaine, Semaine dernière, Ce mois-ci, Mois dernier) et le même
   calendrier que l'export (jours sans mesure en noir). Premier clic = premier jour ; sans second clic, la plage va
   **jusqu'à aujourd'hui** et suit les nouvelles mesures. Même jour deux fois = un seul jour. 31 jours au plus.

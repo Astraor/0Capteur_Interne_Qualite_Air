@@ -411,13 +411,12 @@ html.mouvement-reduit .aller-mesures { animation: none; }
   .chapitre { min-height: auto; padding-top: 42px; padding-bottom: 48px; scroll-margin-top: 76px; }
 }
 
-/* « Sur mesure » : choix de la façon (durée glissante ou plage de dates), raccourcis de dates à côté du calendrier */
+/* « Sur mesure » : bouton « Du … au … » (enfoncé = plage de dates, sinon durée glissante), raccourcis de dates à côté du calendrier */
 .perso-modes { display: inline-flex; flex-basis: auto; border: 2px solid var(--encre); border-radius: 3px; }
 .perso-mode {
   min-height: 36px; padding: 6px 14px; border: 0; background: transparent; color: var(--encre);
   font: 600 .82rem/1 var(--sans); font-stretch: 112%; cursor: pointer; transition: background .2s, color .2s;
 }
-.perso-mode + .perso-mode { border-left: 2px solid var(--encre); }
 .perso-mode[aria-pressed="true"] { background: var(--encre); color: var(--fond); }
 @media (hover: hover) { .perso-mode[aria-pressed="false"]:hover { background: rgba(14, 27, 36, .08); } }
 .perso-mode:focus-visible, .perso-puce:focus-visible, .perso-ok:focus-visible { outline: 3px solid var(--cobalt); outline-offset: 2px; }
@@ -444,7 +443,7 @@ html.mouvement-reduit .aller-mesures { animation: none; }
   .perso-puce { flex: none; }
   .perso-dates .cal { max-width: none; padding: 10px; }
   .perso-modes { flex: 1 1 100%; }
-  .perso-mode { flex: 1 1 50%; }
+  .perso-mode { flex: 1 1 100%; }
   .perso-modes + .perso-duree { margin-left: 0; }
 }
 @media (pointer: coarse) { .perso-mode, .perso-puce { min-height: 44px; } }

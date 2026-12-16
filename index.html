@@ -40,7 +40,7 @@
 <link rel="stylesheet" href="css/base.css?v=20261209d">
 <link rel="stylesheet" href="css/hero.css?v=20261216p">
 <link rel="stylesheet" href="css/intro.css?v=20261209d">
-<link rel="stylesheet" href="css/controle.css?v=20261216p">
+<link rel="stylesheet" href="css/controle.css?v=20261216q">
 <link rel="stylesheet" href="css/mesures.css?v=20261216b">
 <link rel="stylesheet" href="css/footer.css?v=20261209f">
 <link rel="stylesheet" href="css/adaptatif.css?v=20261209d">
@@ -303,12 +303,11 @@
     <p id="etat" class="etat" role="status">Chargement…</p>
   </div>
 
-  <!-- « Sur mesure » : deux façons de choisir la période. « Dernières… » : une durée glissante jusqu'à maintenant ;
-       « Du … au … » : une plage de dates (raccourcis + calendrier ; un seul jour choisi = jusqu'à aujourd'hui). -->
+  <!-- « Sur mesure » : deux façons de choisir la période. Par défaut, une durée glissante jusqu'à maintenant ;
+       bouton « Du … au … » enfoncé : une plage de dates (raccourcis + calendrier ; un seul jour choisi = jusqu'à aujourd'hui). -->
   <form class="perso" id="perso" aria-label="Période personnalisée" data-i18n-attr="aria-label:perso.aria" novalidate hidden>
     <div class="conteneur perso-int">
       <div class="perso-modes" role="group" aria-label="Façon de choisir la période" data-i18n-attr="aria-label:perso.modes_aria">
-        <button type="button" class="perso-mode" data-mode="duree" aria-pressed="true"><span data-i18n="perso.mode_duree">Dernières…</span></button>
         <button type="button" class="perso-mode" data-mode="dates" aria-pressed="false"><span data-i18n="perso.mode_dates">Du … au …</span></button>
       </div>
 
@@ -732,9 +731,9 @@
 <!-- Traductions : un fichier par langue, puis le moteur. L'ordre compte (voir js/i18n.js).
      ?v=… : à changer à chaque modification de ces fichiers, sinon le navigateur peut garder l'ancienne version en cache
      (la page affichait alors les noms des clés, « pied.devise »…). -->
-<script src="lang/fr.js?v=20261216p"></script>
-<script src="lang/en.js?v=20261216p"></script>
-<script src="lang/ja.js?v=20261216p"></script>
+<script src="lang/fr.js?v=20261216q"></script>
+<script src="lang/en.js?v=20261216q"></script>
+<script src="lang/ja.js?v=20261216q"></script>
 <script src="js/i18n.js?v=20261124b"></script>
 <!-- Logo LED de la carte : onglet animé, écran d'entrée, introduction, chargement, pied de page (initLogosLed) -->
 <script src="js/logo-led.js?v=20261129a"></script>
@@ -752,7 +751,7 @@
 <script defer src="js/animations.js?v=20261209d"></script>
 <script defer src="js/chargement-plein-ecran.js?v=20261209d"></script>
 <script defer src="js/story-scrolling.js?v=20261209h"></script>
-<script defer src="js/mise-a-jour.js?v=20261216p"></script>
+<script defer src="js/mise-a-jour.js?v=20261216q"></script>
 <script defer src="js/export-controles.js?v=20261216p"></script>
 <script defer src="js/demarrage.js?v=20261209d"></script>
 </body>

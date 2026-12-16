@@ -155,7 +155,6 @@ window.I18N_DICT.fr = {
   "perso.aide": "De 5 minutes à 31 jours.",
   "perso.erreur": "Choisissez une durée entre 5 minutes et 31 jours.",
   "perso.modes_aria": "Façon de choisir la période",
-  "perso.mode_duree": "Dernières…",
   "perso.mode_dates": "Du … au …",
   "plage.raccourcis_aria": "Raccourcis de dates",
   "plage.r_auj": "Aujourd'hui",
