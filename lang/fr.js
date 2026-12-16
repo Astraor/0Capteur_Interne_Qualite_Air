@@ -8,7 +8,7 @@ window.I18N_DICT = window.I18N_DICT || {};
 window.I18N_DICT.fr = {
   /* ---------- Page ---------- */
   "meta.titre": "La Bonne M’air · Qualité de l’air en direct",
-  "meta.description": "Mesures en direct de notre capteur de qualité de l'air : particules fines, température, humidité et CO2.",
+  "meta.description": "Mesures en direct de notre capteur de qualité de l'air : particules fines et CO2.",
   "lang.groupe": "Langue",
 
   /* ---------- Écran d'entrée et plein écran ---------- */
@@ -39,7 +39,7 @@ window.I18N_DICT.fr = {
   /* ---------- Bandeau ---------- */
   "hero.marque": "Qualité de l'air intérieur · Marseille",
   "hero.question": "Quelle est la qualité de l'air <em>ici</em>\u00a0?",
-  "hero.intro": "Cette page affiche les mesures de notre capteur : particules fines, température, humidité et CO₂. Le capteur est installé à Marseille.",
+  "hero.intro": "Cette page affiche les mesures de notre capteur : particules fines et CO₂. Le capteur est installé à Marseille.",
   "hero.voir": "Voir les mesures <span aria-hidden='true'>↓</span>",
   "jeu.go": "Jouer avec les particules",
   "jeu.stop": "Reprendre le défilement",
@@ -58,7 +58,7 @@ window.I18N_DICT.fr = {
   "jeu.max_confirme": "⚠ Cliquez encore pour lancer (le PC va chauffer)",
   "jeu.max_marche": "{n} cœurs à fond · {s} s · arrêter",
   "jeu.max_info": "Tous les cœurs : {n} calculs en parallèle (≈ 100 % chacun) en plus de la page → CPU total estimé ≈ {cpu} % sur {coeurs} cœurs",
-  "tampon.texte": "EN DIRECT · PM1 PM2.5 PM10 · CO2 · TEMPÉRATURE · ",
+  "tampon.texte": "EN DIRECT · PM1 PM2.5 PM10 · CO2 · MARSEILLE · ",
 
   /* ---------- Verdict ---------- */
   "verdict.air_est": "L'air est",
@@ -96,7 +96,7 @@ window.I18N_DICT.fr = {
   "lecture.aucune": "Aucune mesure de particules (PM2.5, PM10, PM1) reçue.",
   /* ---------- Manifeste ---------- */
   "manifeste.aria": "Présentation du capteur",
-  "manifeste.texte": "Des capteurs mesurent en continu le CO₂, les particules fines, la température et l’humidité afin d’évaluer la qualité de l’air de votre habitat.",
+  "manifeste.texte": "Des capteurs mesurent en continu le CO₂ et les particules fines afin d’évaluer la qualité de l’air de votre habitat.",
 
   /* ---------- Ouverture « La Bonne M’air » et points forts ---------- */
   "ouv.alt": "Notre-Dame de la Garde, la « Bonne Mère » de Marseille, sous le ciel étoilé",
@@ -109,22 +109,23 @@ window.I18N_DICT.fr = {
   "reel.1.u": "mesures",
   "reel.1.t": "Tout ce qui compte dans l’air d’une pièce.",
   "reel.1.p": "Particules fines PM1, PM2.5 et PM10, et CO₂\u00a0: les indicateurs clés d’un air intérieur sain.",
-  "reel.2.u": "s",
-  "reel.2.t": "Une mesure toutes les 10 secondes.",
-  "reel.2.p": "Les capteurs sont lus chaque seconde ; chaque envoi donne la moyenne et le pic de ces 10 secondes.",
-  "reel.3.u": "capteurs",
-  "reel.3.t": "Un laser pour les particules. L’infrarouge pour le CO₂.",
-  "reel.3.p": "Le NextPM compte les particules par diffusion laser ; le MH-Z19C mesure le CO₂ par absorption infrarouge (NDIR).",
-  "reel.4.t": "On vous dit quand aérer.",
-  "reel.4.p": "Sur l’écran, le message «\u00a0AÉRER\u00a0» apparaît dès que le CO₂ dépasse 1\u00a0000\u00a0ppm.",
-  "reel.5.t": "Il remarque quand vous ouvrez la fenêtre.",
-  "reel.5.p": "Une chute rapide du CO₂, d’au moins 100\u00a0ppm en deux minutes environ, est repérée comme une aération.",
-  "reel.6.u": "jours",
-  "reel.6.t": "Coupure réseau ? Rien n’est perdu.",
-  "reel.6.p": "Sans Wi-Fi, la carte garde environ 4 jours de mesures en mémoire, puis les renvoie toute seule, à leur heure réelle.",
-  "reel.7.u": "niveaux",
-  "reel.7.t": "Les seuils officiels de l’indice ATMO.",
-  "reel.7.p": "Les particules sont jugées comme le fait Atmo France, de «\u00a0Bon\u00a0» à «\u00a0Extrêmement mauvais\u00a0».",
+  "reel.2.u": "capteurs",
+  "reel.2.t": "Un laser pour les particules. L’infrarouge pour le CO₂.",
+  "reel.2.p": "Le NextPM compte les particules par diffusion laser ; le MH-Z19C mesure le CO₂ par absorption infrarouge (NDIR).",
+  "reel.3.u": "s",
+  "reel.3.t": "Une mesure toutes les 10 secondes.",
+  "reel.3.p": "Les capteurs sont lus chaque seconde ; chaque mesure envoyée est la moyenne de ces 10 lectures.",
+  "reel.4.u": "niveaux",
+  "reel.4.t": "Les seuils officiels de l’indice ATMO.",
+  "reel.4.p": "Les particules sont jugées comme le fait Atmo France, de «\u00a0Bon\u00a0» à «\u00a0Extrêmement mauvais\u00a0», sur l’écran comme sur le site.",
+  "reel.5.t": "On vous dit quand aérer.",
+  "reel.5.p": "Dès que le CO₂ dépasse 1\u00a0000\u00a0ppm, l’écran affiche aussitôt «\u00a0AÉRER\u00a0», et y revient tant que l’air n’est pas renouvelé.",
+  "reel.6.u": "station",
+  "reel.6.t": "Calibré face à une station officielle.",
+  "reel.6.p": "Installé près de la station AtmoSud de Marseille-Longchamp, le capteur a appris à corriger ses mesures\u00a0: l’écran et le site affichent les valeurs corrigées.",
+  "reel.7.u": "jours",
+  "reel.7.t": "Coupure réseau\u00a0? Rien n’est perdu.",
+  "reel.7.p": "Sans Wi-Fi, la carte garde environ 4\u00a0jours de mesures, puis les renvoie seule, à leur heure réelle.",
 
   /* ---------- Barre de période ---------- */
   "p.aria": "Période affichée",

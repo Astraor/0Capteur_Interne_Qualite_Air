@@ -3,7 +3,7 @@ window.I18N_DICT = window.I18N_DICT || {};
 window.I18N_DICT.en = {
   /* ---------- Page ---------- */
   "meta.titre": "La Bonne M’air · Live air quality",
-  "meta.description": "Live readings from our air quality sensor: fine particles, temperature, humidity and CO2.",
+  "meta.description": "Live readings from our air quality sensor: fine particles and CO2.",
   "lang.groupe": "Language",
 
   /* ---------- Entry screen and full screen ---------- */
@@ -34,7 +34,7 @@ window.I18N_DICT.en = {
   /* ---------- Hero ---------- */
   "hero.marque": "Indoor air quality · Marseille",
   "hero.question": "What is the air quality <em>here</em>?",
-  "hero.intro": "This page shows the readings from our sensor: fine particles, temperature, humidity and CO₂. The sensor is installed in Marseille.",
+  "hero.intro": "This page shows the readings from our sensor: fine particles and CO₂. The sensor is installed in Marseille.",
   "hero.voir": "See the readings <span aria-hidden='true'>↓</span>",
   "jeu.go": "Play with the particles",
   "jeu.stop": "Resume scrolling",
@@ -53,7 +53,7 @@ window.I18N_DICT.en = {
   "jeu.max_confirme": "⚠ Click again to start (your PC will heat up)",
   "jeu.max_marche": "{n} cores flat out · {s} s · stop",
   "jeu.max_info": "All cores: {n} parallel computations (≈ 100% each) on top of the page → estimated total CPU ≈ {cpu}% across {coeurs} cores",
-  "tampon.texte": "LIVE · PM1 PM2.5 PM10 · CO2 · TEMPERATURE · ",
+  "tampon.texte": "LIVE · PM1 PM2.5 PM10 · CO2 · MARSEILLE · ",
 
   /* ---------- Verdict ---------- */
   "verdict.air_est": "The air is",
@@ -91,7 +91,7 @@ window.I18N_DICT.en = {
   "lecture.aucune": "No particle reading (PM2.5, PM10, PM1) received.",
   /* ---------- Manifesto ---------- */
   "manifeste.aria": "About the sensor",
-  "manifeste.texte": "Sensors continuously measure CO₂, fine particles, temperature and humidity to assess the air quality of your home.",
+  "manifeste.texte": "Sensors continuously measure CO₂ and fine particles to assess the air quality of your home.",
 
   /* ---------- Ouverture « La Bonne M’air » et points forts ---------- */
   "ouv.alt": "Notre-Dame de la Garde, Marseille’s “Bonne Mère”, under the starry sky",
@@ -104,22 +104,23 @@ window.I18N_DICT.en = {
   "reel.1.u": "readings",
   "reel.1.t": "Everything that matters in a room’s air.",
   "reel.1.p": "Fine particles PM1, PM2.5 and PM10, and CO₂: the key indicators of healthy indoor air.",
-  "reel.2.u": "s",
-  "reel.2.t": "A reading every 10 seconds.",
-  "reel.2.p": "The sensors are read every second; each upload carries the average and the peak of those 10 seconds.",
-  "reel.3.u": "sensors",
-  "reel.3.t": "A laser for particles. Infrared for CO₂.",
-  "reel.3.p": "The NextPM counts particles by laser scattering; the MH-Z19C measures CO₂ by infrared absorption (NDIR).",
-  "reel.4.t": "It tells you when to air the room.",
-  "reel.4.p": "On the screen, “AÉRER” (air the room) appears as soon as CO₂ goes above 1,000\u00a0ppm.",
-  "reel.5.t": "It notices when you open the window.",
-  "reel.5.p": "A fast drop in CO₂, at least 100\u00a0ppm in about two minutes, is detected as airing.",
-  "reel.6.u": "days",
-  "reel.6.t": "Network outage? Nothing is lost.",
-  "reel.6.p": "Without Wi-Fi, the board keeps about 4 days of readings in memory, then sends them on its own, at their real time.",
-  "reel.7.u": "levels",
-  "reel.7.t": "The official ATMO index thresholds.",
-  "reel.7.p": "Particles are rated the way Atmo France does it, from “Good” to “Extremely poor”.",
+  "reel.2.u": "sensors",
+  "reel.2.t": "A laser for particles. Infrared for CO₂.",
+  "reel.2.p": "The NextPM counts particles by laser scattering; the MH-Z19C measures CO₂ by infrared absorption (NDIR).",
+  "reel.3.u": "s",
+  "reel.3.t": "A reading every 10 seconds.",
+  "reel.3.p": "The sensors are read every second; each reading sent is the average of those 10 samples.",
+  "reel.4.u": "levels",
+  "reel.4.t": "The official ATMO index thresholds.",
+  "reel.4.p": "Particles are rated the way Atmo France does it, from “Good” to “Extremely poor”, on the screen and on this site.",
+  "reel.5.t": "It tells you when to air the room.",
+  "reel.5.p": "As soon as CO₂ goes above 1,000\u00a0ppm, the screen shows “AÉRER” (air the room) and keeps coming back to it until the air is renewed.",
+  "reel.6.u": "station",
+  "reel.6.t": "Calibrated against an official station.",
+  "reel.6.p": "Placed next to the AtmoSud Marseille-Longchamp station, the sensor learned to correct its readings: the screen and this site show the corrected values.",
+  "reel.7.u": "days",
+  "reel.7.t": "Network outage? Nothing is lost.",
+  "reel.7.p": "Without Wi-Fi, the board keeps about 4 days of readings, then sends them on its own, at their real time.",
 
   /* ---------- Period bar ---------- */
   "p.aria": "Displayed period",

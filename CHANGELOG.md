@@ -45,6 +45,18 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
   utilisé par la page doit être ajouté à cette ligne.
 - `.github/scripts/calibrer.mjs` et `surveiller-capteur.mjs` lisent `const URL_API = "…"` dans `js/config.js`.
 
+## 16 décembre 2026 : points forts de l'introduction revus d'après le firmware
+
+Chaque carte des points forts a été vérifiée par rapport au code de la carte et du site.
+- Retirée : la détection d'aération (chute de 100 ppm en ~2 min). Elle est calculée par la carte, mais n'est ni affichée ni envoyée.
+- Corrigée : « 10 s ». Le pic de la période n'est plus envoyé ; chaque mesure envoyée est la moyenne des 10 lectures.
+- Ajoutée : le calibrage face à la station AtmoSud de Marseille-Longchamp (valeurs corrigées sur l'écran et sur le site).
+- Précisées : l'alerte « AÉRER » (affichée aussitôt, puis répétée tant que le CO₂ reste au-dessus de 1 000 ppm) et les 6 niveaux ATMO
+  (mêmes niveaux sur l'écran et sur le site). Nouvel ordre : mesures, capteurs, rythme, indice, alerte, calibrage, hors ligne.
+- Température et humidité retirées de la présentation (manifeste), de l'accueil, de la description de la page et du tampon de
+  chargement : le site ne les affiche plus. Elles restent mentionnées là où elles servent réellement (calibrage, export, pied de page).
+Fichiers : `index.html`, `lang/fr.js`, `lang/en.js`, `lang/ja.js` (version `20261216a`).
+
 ## 13 décembre 2026 : calibrage refusé par une carte au programme ancien
 
 Depuis l'arrivée des modèles étendus (`quadratique`, `interaction`, `complet`), le bloc envoyé à la carte pouvait contenir 7 nombres

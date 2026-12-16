@@ -8,7 +8,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://mair-relais.astraor.workers.dev https://api.atmosud.org https://api.github.com; worker-src blob:; object-src 'none'; base-uri 'self'; form-action 'self'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>La Bonne M’air · Qualité de l’air en direct</title>
-<meta name="description" content="Mesures en direct de notre capteur de qualité de l'air : particules fines, température, humidité et CO2.">
+<meta name="description" content="Mesures en direct de notre capteur de qualité de l'air : particules fines et CO2.">
 <meta name="theme-color" content="#0e1b24">
 <!-- Aucun référent n'est envoyé aux sites tiers (API AtmoSud et GitHub) : leur adresse de page n'a pas à leur être transmise. -->
 <meta name="referrer" content="no-referrer">
@@ -135,7 +135,7 @@
 
 <section class="manifeste" id="manifeste" aria-label="Présentation du capteur" data-i18n-attr="aria-label:manifeste.aria">
   <div class="manifeste-scene conteneur">
-    <p class="manifeste-texte" id="manifeste-texte" data-i18n="manifeste.texte">Des capteurs mesurent en continu le CO₂, les particules fines, la température et l’humidité afin d’évaluer la qualité de l’air de votre habitat.</p>
+    <p class="manifeste-texte" id="manifeste-texte" data-i18n="manifeste.texte">Des capteurs mesurent en continu le CO₂ et les particules fines afin d’évaluer la qualité de l’air de votre habitat.</p>
   </div>
 </section>
 
@@ -154,34 +154,34 @@
           <p data-i18n="reel.1.p">Particules fines PM1, PM2.5 et PM10, et CO₂&nbsp;: les indicateurs clés d’un air intérieur sain.</p>
         </li>
         <li class="atout">
-          <p class="atout-chiffre">10<small data-i18n="reel.2.u">s</small></p>
-          <h3 data-i18n="reel.2.t">Une mesure toutes les 10 secondes.</h3>
-          <p data-i18n="reel.2.p">Les capteurs sont lus chaque seconde ; chaque envoi donne la moyenne et le pic de ces 10 secondes.</p>
+          <p class="atout-chiffre">2<small data-i18n="reel.2.u">capteurs</small></p>
+          <h3 data-i18n="reel.2.t">Un laser pour les particules. L’infrarouge pour le CO₂.</h3>
+          <p data-i18n="reel.2.p">Le NextPM compte les particules par diffusion laser&nbsp;; le MH-Z19C mesure le CO₂ par absorption infrarouge (NDIR).</p>
         </li>
         <li class="atout">
-          <p class="atout-chiffre">2<small data-i18n="reel.3.u">capteurs</small></p>
-          <h3 data-i18n="reel.3.t">Un laser pour les particules. L’infrarouge pour le CO₂.</h3>
-          <p data-i18n="reel.3.p">Le NextPM compte les particules par diffusion laser ; le MH-Z19C mesure le CO₂ par absorption infrarouge (NDIR).</p>
+          <p class="atout-chiffre">10<small data-i18n="reel.3.u">s</small></p>
+          <h3 data-i18n="reel.3.t">Une mesure toutes les 10 secondes.</h3>
+          <p data-i18n="reel.3.p">Les capteurs sont lus chaque seconde&nbsp;; chaque mesure envoyée est la moyenne de ces 10 lectures.</p>
+        </li>
+        <li class="atout">
+          <p class="atout-chiffre">6<small data-i18n="reel.4.u">niveaux</small></p>
+          <h3 data-i18n="reel.4.t">Les seuils officiels de l’indice ATMO.</h3>
+          <p data-i18n="reel.4.p">Les particules sont jugées comme le fait Atmo France, de «&nbsp;Bon&nbsp;» à «&nbsp;Extrêmement mauvais&nbsp;», sur l’écran comme sur le site.</p>
         </li>
         <li class="atout">
           <p class="atout-chiffre">1&#8239;000<small>ppm</small></p>
-          <h3 data-i18n="reel.4.t">On vous dit quand aérer.</h3>
-          <p data-i18n="reel.4.p">Sur l’écran, le message «&nbsp;AÉRER&nbsp;» apparaît dès que le CO₂ dépasse 1&nbsp;000&nbsp;ppm.</p>
+          <h3 data-i18n="reel.5.t">On vous dit quand aérer.</h3>
+          <p data-i18n="reel.5.p">Dès que le CO₂ dépasse 1&nbsp;000&nbsp;ppm, l’écran affiche aussitôt «&nbsp;AÉRER&nbsp;», et y revient tant que l’air n’est pas renouvelé.</p>
         </li>
         <li class="atout">
-          <p class="atout-chiffre">−100<small>ppm</small></p>
-          <h3 data-i18n="reel.5.t">Il remarque quand vous ouvrez la fenêtre.</h3>
-          <p data-i18n="reel.5.p">Une chute rapide du CO₂, d’au moins 100 ppm en deux minutes environ, est repérée comme une aération.</p>
+          <p class="atout-chiffre">1<small data-i18n="reel.6.u">station</small></p>
+          <h3 data-i18n="reel.6.t">Calibré face à une station officielle.</h3>
+          <p data-i18n="reel.6.p">Installé près de la station AtmoSud de Marseille-Longchamp, le capteur a appris à corriger ses mesures&nbsp;: l’écran et le site affichent les valeurs corrigées.</p>
         </li>
         <li class="atout">
-          <p class="atout-chiffre">4<small data-i18n="reel.6.u">jours</small></p>
-          <h3 data-i18n="reel.6.t">Coupure réseau ? Rien n’est perdu.</h3>
-          <p data-i18n="reel.6.p">Sans Wi-Fi, la carte garde environ 4 jours de mesures en mémoire, puis les renvoie toute seule, à leur heure réelle.</p>
-        </li>
-        <li class="atout">
-          <p class="atout-chiffre">6<small data-i18n="reel.7.u">niveaux</small></p>
-          <h3 data-i18n="reel.7.t">Les seuils officiels de l’indice ATMO.</h3>
-          <p data-i18n="reel.7.p">Les particules sont jugées comme le fait Atmo France, de « Bon » à « Extrêmement mauvais ».</p>
+          <p class="atout-chiffre">4<small data-i18n="reel.7.u">jours</small></p>
+          <h3 data-i18n="reel.7.t">Coupure réseau&nbsp;? Rien n’est perdu.</h3>
+          <p data-i18n="reel.7.p">Sans Wi-Fi, la carte garde environ 4&nbsp;jours de mesures, puis les renvoie seule, à leur heure réelle.</p>
         </li>
       </ol>
     </div>
@@ -251,7 +251,7 @@
 
     <div class="hero-bas">
       <div class="hero-gauche apparait" style="--d:3">
-        <p class="intro" data-i18n-html="hero.intro">Cette page affiche les mesures de notre capteur : particules fines, température, humidité et CO₂. Le capteur est installé à Marseille.</p>
+        <p class="intro" data-i18n-html="hero.intro">Cette page affiche les mesures de notre capteur : particules fines et CO₂. Le capteur est installé à Marseille.</p>
 
         <div class="hero-actions">
           <a class="descendre" href="#mesures" data-i18n-html="hero.voir">Voir les mesures <span aria-hidden="true">↓</span></a>
@@ -680,9 +680,9 @@
 <!-- Traductions : un fichier par langue, puis le moteur. L'ordre compte (voir js/i18n.js).
      ?v=… : à changer à chaque modification de ces fichiers, sinon le navigateur peut garder l'ancienne version en cache
      (la page affichait alors les noms des clés, « pied.devise »…). -->
-<script src="lang/fr.js?v=20261213e"></script>
-<script src="lang/en.js?v=20261213e"></script>
-<script src="lang/ja.js?v=20261213e"></script>
+<script src="lang/fr.js?v=20261216a"></script>
+<script src="lang/en.js?v=20261216a"></script>
+<script src="lang/ja.js?v=20261216a"></script>
 <script src="js/i18n.js?v=20261124b"></script>
 <!-- Logo LED de la carte : onglet animé, écran d'entrée, introduction, chargement, pied de page (initLogosLed) -->
 <script src="js/logo-led.js?v=20261129a"></script>
