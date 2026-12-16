@@ -58,6 +58,16 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
 - Le cadre de lecture affiche la dernière mesure au repos (au lieu d'un cadre vide) et ne réserve plus que la hauteur utile.
 - Aperçu et commandes de zoom sur une seule ligne ; panneau d'échelle flottant. FR / EN / JA mis à jour, tests ajoutés.
 
+## 16 décembre 2026 : modèle expérimental débloqué (borne sur la pente effective, plage de f)
+
+Cause : le modèle expérimental (enrichi) était refusé pour PM1 et PM2.5 (« coefficients hors des bornes physiques ») alors qu'il réduit l'erreur validée
+jour par jour d'environ 45 à 50 % par rapport à la correction retenue. Le coefficient d du terme d·x·(f − f₀) était borné à [−10 ; 10], or f (part en
+nombre des particules de moins de 1 µm) ne varie que de ≈ 0,99 à 1 : un d de plusieurs centaines est normal. Correction : la borne porte sur la pente
+effective a + d·(f − f₀), qui doit rester dans [0,2 ; 5] (comme a) sur toute la plage de f apprise ; et cette plage est désormais celle des centiles
+10-90 % de f (et non min-max), car dans la queue la pente devenait négative. Le site et le relais ramenaient déjà f dans la plage publiée : leur code et la
+formule ne changent pas. PM10 passe aussi les garde-fous (gain d'environ 5 % sur le calibrage actuel, validé jour par jour, mais l'intervalle de confiance
+inclut 0). Fichiers : `.github/scripts/calibrage-calcul.mjs`, `tests/calibrage.test.mjs`.
+
 ## 16 décembre 2026 : points forts de l'introduction revus d'après le firmware
 
 Chaque carte des points forts a été vérifiée par rapport au code de la carte et du site.

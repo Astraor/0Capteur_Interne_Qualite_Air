@@ -338,3 +338,40 @@ test("relais : ancien fichier (7 nombres dans « carte ») -> tableau retiré po
   // aucun calibrage (v = 0) : transmis tel quel
   assert.equal(calibragePourCarte(blocCalibrage({ format: 1, carte: { v: 0, d: "x" } }), "1").v, 0);
 });
+
+// ---------- modèle expérimental (enrichi) : borne sur la pente effective, pas sur d ----------
+// f = part EN NOMBRE des particules < 1 µm : elle ne varie que de ≈ 0,99 à 1, donc d (coefficient de x·(f − f0)) est grand sans être anormal.
+function jeuEnrichi(pente) {
+  const r = alea(11), d = { x: [], y: [], h: [], f: [], T: [], jour: [], t: [] };
+  const t0 = Date.parse("2026-12-01T00:00:00Z");
+  for (let i = 0; i < 6 * 24; i++) {
+    const t = t0 + i * 3600000, x = 5 + 30 * r(), f = 0.990 + 0.008 * r();
+    d.x.push(x); d.y.push(pente(f) * x + 1 + 0.3 * r());
+    d.h.push(50 + 10 * r()); d.f.push(f); d.T.push(20 + 2 * r());
+    d.jour.push(new Date(t).toISOString().slice(0, 10)); d.t.push(t);
+  }
+  return d;
+}
+
+test("modèle expérimental : f très serrée, d de plusieurs dizaines -> appliqué si la pente reste physique", () => {
+  const b = calibrerGrandeur("pm25", jeuEnrichi(f => 0.8 + 120 * (f - 0.994)));   // pente 0,32 à 1,28 sur la plage de f
+  const e = b.experimental;
+  assert.ok(Math.abs(e.coef.d) > 10, "d = " + e.coef.d + " : l'ancienne borne [-10 ; 10] l'aurait refusé");
+  assert.equal(e.applique, true, e.raison);
+  const [f1, f2] = e.coef.plage.f;
+  for (const f of [f1, f2]) { const p = e.coef.a + e.coef.d * (f - e.coef.f0); assert.ok(p >= 0.2 && p <= 5, "pente " + p); }
+});
+
+test("modèle expérimental : pente effective négative sur la plage de f -> refusé (bornes)", () => {
+  const e = calibrerGrandeur("pm25", jeuEnrichi(f => 1 + 600 * (f - 0.994))).experimental;   // pente −1,4 à 3,4
+  assert.equal(e.applique, false);
+  assert.match(e.raison, /bornes physiques/);
+});
+
+test("modèle expérimental : plage de f = centiles 10-90 %, pas min-max (la queue ne fait pas baisser la pente)", () => {
+  const d = jeuEnrichi(f => 0.8 + 120 * (f - 0.994));
+  const e = calibrerGrandeur("pm25", d).experimental;
+  const f = d.f.slice().sort((a, b) => a - b);
+  assert.ok(e.coef.plage.f[0] > f[0] && e.coef.plage.f[1] < f[f.length - 1]);
+  assert.ok(e.coef.plage.f[0] >= f[Math.floor(0.05 * f.length)] - 1e-3 && e.coef.plage.f[1] <= f[Math.floor(0.95 * f.length)] + 1e-3);
+});

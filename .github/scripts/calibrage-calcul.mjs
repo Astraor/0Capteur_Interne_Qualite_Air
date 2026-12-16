@@ -124,7 +124,10 @@ export const SEUILS_INCERTITUDE = { pm1: 25, pm25: 25, pm10: 50, co2: 1000 };
 export const PENTE_CO2 = [0.8, 1.25];   // pente permise au CO2 (la gamme extérieure, ≈ 420-550 ppm, ne dit rien d'une pente à 1500 ppm)
 export const BORNES = {
   pm: { a: [0.2, 5], b: [-30, 30], c: [-2, 2], k: [0, 2], h0: [0, 100], q: [-0.05, 0.05], dh: [-0.2, 0.2] },   // q (terme x²) et dh (terme x·(h − h0)) : modèles étendus, 0 sinon
-  enrichi: { a: [0.2, 5], b: [-30, 30], c: [-2, 2], d: [-10, 10], e: [-2, 2], h0: [0, 100], f0: [0, 1], T0: [-30, 70] },
+  // d (terme x·(f − f0)) n'est plus borné lui-même : f ne varie que de ≈ 0,99 à 1 (part EN NOMBRE de particules < 1 µm, dominée par
+  // les plus petites), donc un d de plusieurs centaines est normal. On borne l'effet : la PENTE EFFECTIVE a + d·(f − f0) doit rester dans
+  // « pente » (comme a) sur toute la plage de f apprise (plage.f). d_sans_plage : ancienne borne, pour un fichier sans plage.
+  enrichi: { a: [0.2, 5], b: [-30, 30], c: [-2, 2], e: [-2, 2], h0: [0, 100], f0: [0, 1], T0: [-30, 70], pente: [0.2, 5], d_sans_plage: [-10, 10] },
   co2: { a: [0.5, 2], b: [-300, 300], c: [-5, 5], e: [-10, 10], h0: [0, 100], T0: [-30, 70], g: [-DERIVE_MAX, DERIVE_MAX] },
 };
 
@@ -262,6 +265,7 @@ export function predireEnrichiBrut(coef, x, h, f, T) {
 }
 // Plancher relatif (air très propre : la droite ajustée passe sous zéro à faible concentration) : identique au site (PLANCHER_ENRICHI).
 export const PLANCHER_ENRICHI = 0.2;
+const PLAGE_F = [0.1, 0.9];   // centiles de f gardés comme plage d'apprentissage du modèle enrichi (voir ajusterEnrichi)
 export function predireEnrichi(coef, x, h, f, T) {
   return Math.max(PLANCHER_ENRICHI * x, predireEnrichiBrut(coef, x, h, f, T));
 }
@@ -271,7 +275,10 @@ function ajusterEnrichi(d) {
   if (!r || !r.beta.every(Number.isFinite)) return null;
   const [b, a, c, dd, e] = r.beta;   // colonnes : 1 (ordonnée b), x (pente a), h, x·f, T
   const etendue = v => { const w = v.filter(Number.isFinite); return w.length ? [Math.min(...w), Math.max(...w)] : undefined; };
-  return { modele: "enrichi", a, b, c, d: dd, e, h0, f0, T0, plage: { h: etendue(d.h), f: etendue(d.f), T: etendue(d.T) } };
+  // f : centiles 10-90 % et non min-max. f a une queue (quelques heures très grossières) où la pente a + d·(f − f0) deviendrait
+  // négative (la valeur corrigée baisserait quand la mesure monte) ; le site et la carte ramènent f dans cette plage, sans changer leur code.
+  const centrale = v => { const w = v.filter(Number.isFinite); return w.length ? [quantile(w, PLAGE_F[0]), quantile(w, PLAGE_F[1])] : undefined; };
+  return { modele: "enrichi", a, b, c, d: dd, e, h0, f0, T0, plage: { h: etendue(d.h), f: centrale(d.f), T: etendue(d.T) } };
 }
 
 // Modèles « masse sèche » : y = a·x_sec [+ b] [+ c·(h − h0)], x_sec = x / (1 + k·aw/(1 − aw)). k est cherché sur une grille, à échelle
@@ -454,7 +461,13 @@ function coefficientsPlausibles(coef) {
     return dansBornes(coef.a, B.a) && dansBornes(coef.b, B.b) && dansBornes(coef.c || 0, B.c) && dansBornes(coef.e || 0, B.e)
       && dansBornes(coef.g || 0, B.g) && (!th || (dansBornes(coef.h0, B.h0) && dansBornes(coef.T0, B.T0)));
   }
-  if (coef.modele === "enrichi") return Object.entries(BORNES.enrichi).every(([k, b]) => dansBornes(coef[k], b));
+  if (coef.modele === "enrichi") {
+    const { pente, d_sans_plage: bd, ...directes } = BORNES.enrichi;
+    if (!Object.entries(directes).every(([k, b]) => dansBornes(coef[k], b))) return false;
+    const pf = coef.plage && coef.plage.f;
+    if (!pf || pf.length !== 2) return dansBornes(coef.d, bd);
+    return Number.isFinite(coef.d) && pf.every(f => dansBornes(coef.a + coef.d * (f - coef.f0), pente));
+  }
   const B = BORNES.pm;
   return dansBornes(coef.a, B.a) && dansBornes(coef.b, B.b) && dansBornes(coef.c, B.c) && dansBornes(coef.k, B.k)
     && dansBornes(coef.h0, B.h0) && dansBornes(coef.q || 0, B.q) && dansBornes(coef.dh || 0, B.dh);
