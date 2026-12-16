@@ -225,12 +225,16 @@ function majLoupe(carte, s, v, u, autres) {
 let jaugesEnColoc = true;
 // Dernière valeur de la station de référence pour une mesure (interrupteur « Station Longchamp » actif et données
 // reçues) : { v, t, res } ; t = début de l'intervalle (15 min, ou 1 h sur les longues périodes).
-function derniereStation(champ) {
+function derniereStation(champ, t) {
   if (!jaugesEnColoc) return null;
   const pts = refActive && refDonnees && refDonnees.series && refDonnees.series[champ];
   if (!pts || !pts.length) return null;
-  for (let i = pts.length - 1; i >= 0; i--) {   // dernier intervalle pendant la colocation (la période choisie peut dépasser)
-    if (enColoc(pts[i].t)) return { v: pts[i].v, t: pts[i].t, res: refDonnees.res };
+  // Même période que la mesure affichée (instant t) : l'intervalle de la station qui la contient, et pendant la colocation.
+  // Sans lui (pas encore publié par AtmoSud), pas de référence ni d'écart : on ne compare pas des moments différents.
+  for (let i = pts.length - 1; i >= 0; i--) {
+    const p = pts[i];
+    if (p.t <= t && t < p.t + refDonnees.res) return enColoc(t) ? { v: p.v, t: p.t, res: refDonnees.res } : null;
+    if (p.t + refDonnees.res <= t) break;
   }
   return null;
 }
@@ -346,7 +350,7 @@ function majCarte(carte, s, perime, va) {
     carte.repereEl.style.setProperty("--pos", positionJauge(carte.champ, base) + "%");
     const pMin = positionJauge(carte.champ, sj.min), pMax = positionJauge(carte.champ, sj.max);
     const valMin = nb(sj.min, info.decimales), valMax = nb(sj.max, info.decimales);
-    const ref = derniereStation(carte.champ);   // station Longchamp (ou null)
+    const ref = derniereStation(carte.champ, d.t);   // station Longchamp (ou null)
     carte.plageEl.style.setProperty("--min", pMin.toFixed(2) + "%");
     carte.plageEl.style.setProperty("--max", pMax.toFixed(2) + "%");
     carte.plageTexteEl.style.setProperty("--c", ((pMin + pMax) / 2).toFixed(2) + "%");
