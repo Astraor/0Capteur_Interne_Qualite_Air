@@ -651,6 +651,11 @@ function groupesManquants() {
 
 // Pastille d'en-tête : capteur en ligne, en retard ou muet.
 function majStatut(tDerniere, pasMs) {
+  // Plage de dates passée : on regarde une archive, l'état du capteur en ce moment n'a pas de sens ici
+  if (periodeArchivee(periodeActuelle, Date.now())) {
+    definirStatut("archive", () => trad("statut.archive", { plage: libellePlage(periodeActuelle, "moyen") }));
+    return;
+  }
   if (!tDerniere) {
     definirStatut("erreur", () => trad("statut.aucune"));
     return;

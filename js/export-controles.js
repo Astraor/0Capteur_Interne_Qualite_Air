@@ -126,9 +126,10 @@ async function mesuresExport(debut, fin, pas, maintenant, progres) {
   if (!pas && duree > EXPORT_BRUT_MAX_MS + 2 * 3600000) throw erreurI18n("export.erreur_brut");
   let lus;
   // Mesures brutes déjà chargées par la page (6 h, 24 h…) et encore fraîches : aucune requête
+  const affichee = cache ? bornesPeriode(cache.periode, maintenant) : null;
   const enCache = cache && cache.lus.length && !reglagesPeriode(cache.periode).freq
-    && maintenant - reglagesPeriode(cache.periode).duree <= debut
-    && Date.now() - derniereMaj < RAFRAICHISSEMENT_MS + 60000;
+    && affichee.debut <= debut && Math.min(fin, maintenant) <= affichee.fin
+    && (periodeArchivee(cache.periode, maintenant) || Date.now() - derniereMaj < RAFRAICHISSEMENT_MS + 60000);
   if (enCache) {
     lus = cache.lus.filter(l => l.t >= debut && l.t <= fin);
   } else if (!pas || duree <= EXPORT_BRUT_LOCAL_MS) {
@@ -422,17 +423,22 @@ function telecharger(nom, texte, type) {
 // Grille d'un mois (semaine du lundi au dimanche). Jour blanc : des mesures existent, on peut le choisir.
 // Jour noir : aucune mesure (ou jour à venir), non sélectionnable. Premier clic = premier jour, second clic = dernier
 // jour ; un clic avant le premier jour le remplace. Flèches du clavier : jour voisin ; Page préc. / suiv. : mois voisin.
-let majCalendrierLangue = function () {};
-function creerCalendrier() {
-  const racine = document.getElementById("cal");
-  const grille = document.getElementById("cal-grille");
-  const semaine = document.getElementById("cal-semaine");
-  const titre = document.getElementById("cal-mois");
-  const prec = document.getElementById("cal-prec");
-  const suiv = document.getElementById("cal-suiv");
-  const choix = document.getElementById("cal-choix");
-  const hDu = document.getElementById("export-h-du");
-  const hAu = document.getElementById("export-h-au");
+// Deux calendriers sur la page : celui de l'export CSV (id "cal", avec heures) et celui du bouton « Sur mesure »
+// (id "perso-cal" : sans heures ; tant qu'un seul jour est choisi, la plage va jusqu'à aujourd'hui).
+// options : { id, heures: [id du champ de début, id du champ de fin] ou null, ouvert, surChoix(), maxJours }
+const calendriersLangue = [];
+function majCalendrierLangue() { calendriersLangue.forEach(f => f()); }
+function creerCalendrier(options) {
+  const o = Object.assign({ id: "cal", heures: null, ouvert: false, surChoix: () => {}, maxJours: 0 }, options);
+  const racine = document.getElementById(o.id);
+  const grille = document.getElementById(o.id + "-grille");
+  const semaine = document.getElementById(o.id + "-semaine");
+  const titre = document.getElementById(o.id + "-mois");
+  const prec = document.getElementById(o.id + "-prec");
+  const suiv = document.getElementById(o.id + "-suiv");
+  const choix = document.getElementById(o.id + "-choix");
+  const hDu = o.heures ? document.getElementById(o.heures[0]) : null;
+  const hAu = o.heures ? document.getElementById(o.heures[1]) : null;
   if (!racine || !grille) return null;
 
   const auj = new Date();
@@ -456,10 +462,17 @@ function creerCalendrier() {
     choix.classList.toggle("erreur", !!erreur);
     if (erreur) { choix.textContent = trad("cal.erreur", { message: texteErreur(erreur) }); return; }
     if (debut === null) { choix.textContent = trad(jours === null ? "cal.chargement" : "cal.choisir_debut"); return; }
+    if (o.ouvert && fin === null) {   // un seul jour choisi : jusqu'à aujourd'hui
+      const n = Math.round((minuit(Date.now()) - debut) / JOUR_MS) + 1;
+      choix.textContent = trad("plage.choisir_fin") + " " + tradp("plage.resume_ouvert", n, { du: dateCourte(debut), n: nb(n, 0) });
+      choix.classList.toggle("erreur", o.maxJours > 0 && n > o.maxJours);
+      return;
+    }
     const dernier = fin === null ? debut : fin;
     const n = Math.round((dernier - debut) / JOUR_MS) + 1;
     choix.textContent = (fin === null && n === 1 ? trad("cal.choisir_fin") + " " : "")
       + tradp("cal.resume", n, { du: dateCourte(debut), au: dateCourte(dernier), n: nb(n, 0) });
+    choix.classList.toggle("erreur", o.maxJours > 0 && n > o.maxJours);
   }
 
   // Construit la grille du mois affiché (état de chaque jour), puis la sélection.
@@ -503,7 +516,9 @@ function creerCalendrier() {
 
   // Met à jour la sélection (premier / dernier jour, jours entre les deux) sans reconstruire la grille.
   function majSelection(garderFocus) {
-    const finChoix = fin !== null ? fin : (debut !== null && survol !== null && survol >= debut ? survol : debut);
+    // (calendrier « Sur mesure » : un seul jour choisi = jusqu'à aujourd'hui, surligné comme tel)
+    const finChoix = fin !== null ? fin : (debut !== null && survol !== null && survol >= debut ? survol
+      : (o.ouvert && debut !== null ? Math.max(debut, minuit(Date.now())) : debut));
     boutons.forEach(b => {
       const t = Number(b.dataset.t);
       b.classList.toggle("dans", debut !== null && t >= debut && t <= finChoix);
@@ -561,7 +576,7 @@ function creerCalendrier() {
     focusJour = t;
     survol = null;
     majSelection(false);
-    messageExport("export.aide");
+    o.surChoix();
   });
   grille.addEventListener("pointerover", e => {
     if (debut === null || fin !== null || e.pointerType === "touch") return;
@@ -590,7 +605,13 @@ function creerCalendrier() {
     return m ? Number(m[1]) * 60 + Number(m[2]) : defaut;
   };
 
-  majCalendrierLangue = () => { if (!racine.hidden) rendre(); };
+  calendriersLangue.push(() => { if (!racine.hidden) rendre(); });
+  // Affiche le mois d'un jour (ms), sans changer le choix
+  const montrer = t => {
+    const d = new Date(t);
+    if (d.getFullYear() !== vue.annee || d.getMonth() !== vue.mois) { vue = { annee: d.getFullYear(), mois: d.getMonth() }; charger(); }
+    else majSelection(false);
+  };
 
   return {
     ouvrir() {
@@ -603,12 +624,19 @@ function creerCalendrier() {
         if (!racine.hidden) rendre();
       }, () => {});
     },
+    // Jours choisis : { debut, dernier } (minuits locaux ; dernier = null si un seul clic), ou null si aucun jour n'est choisi
+    jours() { return debut === null ? null : { debut, dernier: fin }; },
+    // Choisit une plage (raccourcis « Hier », « Ce mois-ci »…) et affiche le mois de son début
+    choisir(a, b) {
+      debut = a; fin = (b === null || b === undefined) ? null : b; survol = null; focusJour = a;
+      montrer(a);
+    },
     // { debut, fin } en ms (heures comprises), ou null si aucun jour n'est choisi
     bornes() {
       if (debut === null) return null;
       const dernier = fin === null ? debut : fin;
-      const a = new Date(debut); a.setMinutes(minutesDe(hDu, 0));
-      const b = new Date(dernier); b.setMinutes(minutesDe(hAu, 23 * 60 + 59), 59, 999);
+      const a = new Date(debut); if (hDu) a.setMinutes(minutesDe(hDu, 0));
+      const b = new Date(dernier); b.setMinutes(hAu ? minutesDe(hAu, 23 * 60 + 59) : 23 * 60 + 59, 59, 999);
       if (b.getTime() <= a.getTime()) return null;
       return { debut: a.getTime(), fin: b.getTime() };
     },
@@ -624,7 +652,7 @@ function initExport() {
   const champPas = document.getElementById("export-pas");
   const ok = document.getElementById("export-ok");
   const calRacine = document.getElementById("cal");
-  const calendrier = creerCalendrier();
+  const calendrier = creerCalendrier({ id: "cal", heures: ["export-h-du", "export-h-au"], surChoix: () => messageExport("export.aide") });
   let ouvertPar = null;
   messageExport("export.aide");
 
@@ -679,7 +707,7 @@ function initExport() {
         if (!bornes) { messageExport("export.erreur_dates", true); if (calendrier) calendrier.focus(); return; }
         bornes.fin = Math.min(bornes.fin, maintenant);
       } else if (choix.value === "affichee") {
-        bornes = { debut: maintenant - reglagesPeriode(periodeActuelle).duree, fin: maintenant };
+        bornes = bornesPeriode(periodeActuelle, maintenant);
       } else {
         bornes = { debut: maintenant - Number(choix.value) * 60000, fin: maintenant };
       }

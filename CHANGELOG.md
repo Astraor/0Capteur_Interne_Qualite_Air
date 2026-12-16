@@ -18,6 +18,7 @@ js/
     seuils.mjs                  SEUILS ATMO, INCERTITUDES, indiceNiveau, positionJauge
     mesures.mjs                 mesures isolées, doublons, durée rejouée, pics locaux, regroupement par pas
     correction.mjs              correction par le calibrage et incertitude (l'état arrive en paramètre : `etat`)
+    periodes.mjs                plages de dates du bouton « Sur mesure » (clés "@AAAA-MM-JJ_AAAA-MM-JJ", raccourcis)
     pont.mjs                    pose ces fonctions sur `window` pour les scripts classiques (mêmes noms qu'avant)
   amorce.js                   repli du moteur de traduction
   config.js                   réglages : adresse de l'API (URL_API), périodes, champs, couleurs
@@ -44,6 +45,17 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
 - Publication (`.github/workflows/pages.yml`) : copie `index.html css js lang img` dans le site. Un nouveau dossier
   utilisé par la page doit être ajouté à cette ligne.
 - `.github/scripts/calibrer.mjs` et `surveiller-capteur.mjs` lisent `const URL_API = "…"` dans `js/config.js`.
+
+## 16 décembre 2026 : « Sur mesure » accepte une plage de dates
+
+- Le panneau « Sur mesure » a deux onglets : **Dernières…** (durée glissante, comme avant) et **Du … au …** (plage de dates).
+- Plage de dates : raccourcis (Aujourd'hui, Hier, Cette semaine, Semaine dernière, Ce mois-ci, Mois dernier) et le même
+  calendrier que l'export (jours sans mesure en noir). Premier clic = premier jour ; sans second clic, la plage va
+  **jusqu'à aujourd'hui** et suit les nouvelles mesures. Même jour deux fois = un seul jour. 31 jours au plus.
+- Le bouton affiche la plage choisie (« 7–13 déc. », « 9 déc. → ») ; elle est retrouvée à la visite suivante.
+- Plage entièrement passée : la pastille d'état indique « Archive » au lieu de l'état du capteur, et aucune requête
+  n'est refaite toutes les 5 minutes. Export « Période affichée », station de référence et menu « Pas » suivent la plage.
+- Menu « Pas » : largeur plafonnée (il renvoyait « Export CSV » à la ligne sur les longues périodes). FR / EN / JA, tests ajoutés.
 
 ## 16 décembre 2026 : chapitre 03 (graphe) refondu en « scène »
 

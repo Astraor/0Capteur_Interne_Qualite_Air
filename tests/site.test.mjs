@@ -189,3 +189,74 @@ test("colocation : périodes lues du calibrage, bornes [début, fin[, période o
   assert.equal(periodesColocation(null), null);
   assert.equal(enColocationAvec(null, 0), true);
 });
+
+// ---------- « Sur mesure » : plage de dates (js/logique/periodes.mjs) ----------
+import { clePlage, lirePlage, normaliserPlage, bornesPlage, plageFermee, dureePlage, nbJoursPlage, plageValide, raccourciPlage, RACCOURCIS_PLAGE, JOURS_PLAGE_MAX } from "../js/logique/periodes.mjs";
+const local = (a, m, j, h = 0, mi = 0) => new Date(a, m - 1, j, h, mi).getTime();
+test("plage de dates : clé lue et réécrite, dates impossibles et clés étrangères refusées", () => {
+  assert.equal(clePlage(local(2026, 12, 7), local(2026, 12, 13)), "@2026-12-07_2026-12-13");
+  assert.equal(clePlage(local(2026, 12, 9), null), "@2026-12-09_");
+  const p = lirePlage("@2026-12-07_2026-12-13");
+  assert.deepEqual(p, { debut: local(2026, 12, 7), dernier: local(2026, 12, 13), finJour: local(2026, 12, 14) });
+  assert.deepEqual(lirePlage("@2026-12-09_"), { debut: local(2026, 12, 9), dernier: null, finJour: null });
+  for (const mauvaise of ["-24h", "@2026-02-30_", "@2026-12-13_2026-12-07", "@2026-12-07", "2026-12-07_2026-12-08", null, 42])
+    assert.equal(lirePlage(mauvaise), null, String(mauvaise));
+});
+test("plage de dates : bornes affichées (passée = jusqu'à minuit après le dernier jour, ouverte = jusqu'à maintenant)", () => {
+  const maintenant = local(2026, 12, 16, 14, 30);
+  const passee = lirePlage("@2026-12-07_2026-12-13");
+  assert.deepEqual(bornesPlage(passee, maintenant), { debut: local(2026, 12, 7), fin: local(2026, 12, 14) });
+  assert.equal(plageFermee(passee, maintenant), true);
+  assert.equal(nbJoursPlage(passee, maintenant), 7);
+  assert.equal(dureePlage(passee, maintenant), 7 * 86400000);
+  const ouverte = lirePlage("@2026-12-09_");
+  assert.deepEqual(bornesPlage(ouverte, maintenant), { debut: local(2026, 12, 9), fin: maintenant });
+  assert.equal(plageFermee(ouverte, maintenant), false);
+  assert.equal(nbJoursPlage(ouverte, maintenant), 8, "le jour en cours compte");
+  assert.equal(dureePlage(ouverte, maintenant), 8 * 86400000, "durée nominale : jusqu'à minuit ce soir");
+  // une plage qui finit aujourd'hui n'est pas « fermée » : elle suit les nouvelles mesures
+  assert.equal(plageFermee(lirePlage("@2026-12-10_2026-12-16"), maintenant), false);
+});
+test("plage de dates : changement d'heure (29 mars 2026 = 23 h) compté comme un jour", () => {
+  const p = lirePlage("@2026-03-28_2026-03-30");
+  assert.equal(nbJoursPlage(p, local(2026, 4, 2)), 3);
+  assert.equal(dureePlage(p, local(2026, 4, 2)), 3 * 86400000 - 3600000);
+});
+test("plage de dates : dernier jour = aujourd'hui -> plage ouverte ; 31 jours au plus ; pas de début dans le futur", () => {
+  const maintenant = local(2026, 12, 16, 9);
+  assert.deepEqual(normaliserPlage(local(2026, 12, 1), local(2026, 12, 16), maintenant), { debut: local(2026, 12, 1), dernier: null });
+  assert.deepEqual(normaliserPlage(local(2026, 12, 1), local(2026, 12, 15), maintenant), { debut: local(2026, 12, 1), dernier: local(2026, 12, 15) });
+  assert.equal(JOURS_PLAGE_MAX, 31);
+  assert.equal(plageValide(lirePlage("@2026-11-16_"), maintenant), true, "31 jours pile");
+  assert.equal(plageValide(lirePlage("@2026-11-15_"), maintenant), false, "32 jours");
+  assert.equal(plageValide(lirePlage("@2026-10-01_2026-10-31"), maintenant), true);
+  assert.equal(plageValide(lirePlage("@2026-12-17_"), maintenant), false);
+});
+test("plage de dates : raccourcis (semaines du lundi au dimanche, mois précédent complet)", () => {
+  const maintenant = local(2026, 12, 16, 14);   // mercredi
+  const j = (a, m, d) => local(a, m, d);
+  assert.deepEqual(raccourciPlage("auj", maintenant), { debut: j(2026, 12, 16), dernier: null });
+  assert.deepEqual(raccourciPlage("hier", maintenant), { debut: j(2026, 12, 15), dernier: j(2026, 12, 15) });
+  assert.deepEqual(raccourciPlage("semaine", maintenant), { debut: j(2026, 12, 14), dernier: null });
+  assert.deepEqual(raccourciPlage("semaine_prec", maintenant), { debut: j(2026, 12, 7), dernier: j(2026, 12, 13) });
+  assert.deepEqual(raccourciPlage("mois", maintenant), { debut: j(2026, 12, 1), dernier: null });
+  assert.deepEqual(raccourciPlage("mois_prec", maintenant), { debut: j(2026, 11, 1), dernier: j(2026, 11, 30) });
+  // un lundi : « cette semaine » = aujourd'hui ; en janvier, le mois précédent est décembre de l'année d'avant
+  assert.deepEqual(raccourciPlage("semaine", local(2026, 12, 14, 8)), { debut: j(2026, 12, 14), dernier: null });
+  assert.deepEqual(raccourciPlage("mois_prec", local(2027, 1, 3)), { debut: j(2026, 12, 1), dernier: j(2026, 12, 31) });
+  for (const r of RACCOURCIS_PLAGE) assert.ok(plageValide(lirePlage(clePlage(raccourciPlage(r, maintenant).debut, raccourciPlage(r, maintenant).dernier)), maintenant), r);
+  assert.equal(raccourciPlage("inconnu", maintenant), null);
+});
+test("« Sur mesure » : raccourcis, onglets et calendrier présents dans la page, textes en FR, EN et JA", () => {
+  for (const r of RACCOURCIS_PLAGE) assert.ok(html.includes(`data-raccourci="${r}" data-i18n="plage.r_${r}"`), r);
+  for (const id of ["perso-cal", "perso-cal-grille", "perso-cal-semaine", "perso-cal-mois", "perso-cal-prec", "perso-cal-suiv", "perso-cal-choix", "perso-duree", "perso-dates"])
+    assert.ok(html.includes(`id="${id}"`), id);
+  const cles = new Set([...html.matchAll(/(?:data-i18n="|[:;"])((?:perso|plage)\.[a-z_]+)/g)].map(m => m[1]));
+  ["perso.mode_duree", "perso.mode_dates", "plage.aide", "plage.choisir_fin", "plage.erreur_vide", "plage.erreur_longue", "plage.depuis", "plage.depuis_court", "plage.aujourdhui", "statut.archive"].forEach(c => cles.add(c));
+  for (const l of ["fr", "en", "ja"]) {
+    const d = dictionnaire(l);
+    for (const c of cles) assert.ok(typeof d[c] === "string" && d[c].length > 0, `${l} : ${c}`);
+    assert.ok(d["plage.resume_ouvert.other"].includes("{du}") && d["plage.resume_ouvert.other"].includes("{n}"), `${l} : plage.resume_ouvert`);
+    assert.ok(d["plage.aide"].includes("{n}") && d["plage.erreur_longue"].includes("{n}"), `${l} : {n}`);
+  }
+});

@@ -38,9 +38,9 @@
 
 <link rel="stylesheet" href="css/polices.css?v=20261209d">
 <link rel="stylesheet" href="css/base.css?v=20261209d">
-<link rel="stylesheet" href="css/hero.css?v=20261209d">
+<link rel="stylesheet" href="css/hero.css?v=20261216p">
 <link rel="stylesheet" href="css/intro.css?v=20261209d">
-<link rel="stylesheet" href="css/controle.css?v=20261216e">
+<link rel="stylesheet" href="css/controle.css?v=20261216p">
 <link rel="stylesheet" href="css/mesures.css?v=20261216b">
 <link rel="stylesheet" href="css/footer.css?v=20261209f">
 <link rel="stylesheet" href="css/adaptatif.css?v=20261209d">
@@ -279,7 +279,7 @@
 
       <button type="button" class="periode" data-periode="-7d" aria-label="7 jours" data-i18n-attr="aria-label:p.aria7d" aria-pressed="false">7<span class="long" data-i18n="p.long_j"> jours</span><span class="court" data-i18n="p.court_j"> j</span></button>
 
-      <button type="button" class="periode" id="bouton-perso" data-periode="perso" aria-label="Durée personnalisée" aria-pressed="false" aria-expanded="false" aria-controls="perso"><span id="perso-texte">Sur mesure</span></button>
+      <button type="button" class="periode" id="bouton-perso" data-periode="perso" aria-label="Période personnalisée" aria-pressed="false" aria-expanded="false" aria-controls="perso"><span id="perso-texte">Sur mesure</span></button>
     </div>
 
     <!-- Pas de la moyenne : les options sont écrites par le script (elles dépendent de la période choisie) -->
@@ -303,15 +303,51 @@
     <p id="etat" class="etat" role="status">Chargement…</p>
   </div>
 
-  <form class="perso" id="perso" aria-label="Durée personnalisée" data-i18n-attr="aria-label:perso.aria" novalidate hidden>
+  <!-- « Sur mesure » : deux façons de choisir la période. « Dernières… » : une durée glissante jusqu'à maintenant ;
+       « Du … au … » : une plage de dates (raccourcis + calendrier ; un seul jour choisi = jusqu'à aujourd'hui). -->
+  <form class="perso" id="perso" aria-label="Période personnalisée" data-i18n-attr="aria-label:perso.aria" novalidate hidden>
     <div class="conteneur perso-int">
-      <label for="perso-n" data-i18n="perso.label">Afficher les</label>
-      <input id="perso-n" type="number" inputmode="decimal" min="0" step="any" value="3" autocomplete="off">
-      <select id="perso-u" aria-label="Unité de la durée" data-i18n-attr="aria-label:perso.unite_aria">
-        <option value="m" data-i18n="perso.u_m">dernières minutes</option>
-        <option value="h" data-i18n="perso.u_h" selected>dernières heures</option>
-        <option value="d" data-i18n="perso.u_d">derniers jours</option>
-      </select>
+      <div class="perso-modes" role="group" aria-label="Façon de choisir la période" data-i18n-attr="aria-label:perso.modes_aria">
+        <button type="button" class="perso-mode" data-mode="duree" aria-pressed="true"><span data-i18n="perso.mode_duree">Dernières…</span></button>
+        <button type="button" class="perso-mode" data-mode="dates" aria-pressed="false"><span data-i18n="perso.mode_dates">Du … au …</span></button>
+      </div>
+
+      <div class="perso-duree" id="perso-duree">
+        <label for="perso-n" data-i18n="perso.label">Afficher les</label>
+        <input id="perso-n" type="number" inputmode="decimal" min="0" step="any" value="3" autocomplete="off">
+        <select id="perso-u" aria-label="Unité de la durée" data-i18n-attr="aria-label:perso.unite_aria">
+          <option value="m" data-i18n="perso.u_m">dernières minutes</option>
+          <option value="h" data-i18n="perso.u_h" selected>dernières heures</option>
+          <option value="d" data-i18n="perso.u_d">derniers jours</option>
+        </select>
+      </div>
+
+      <div class="perso-dates" id="perso-dates" hidden>
+        <div class="perso-raccourcis" role="group" aria-label="Raccourcis" data-i18n-attr="aria-label:plage.raccourcis_aria">
+          <button type="button" class="perso-puce" data-raccourci="auj" data-i18n="plage.r_auj">Aujourd'hui</button>
+          <button type="button" class="perso-puce" data-raccourci="hier" data-i18n="plage.r_hier">Hier</button>
+          <button type="button" class="perso-puce" data-raccourci="semaine" data-i18n="plage.r_semaine">Cette semaine</button>
+          <button type="button" class="perso-puce" data-raccourci="semaine_prec" data-i18n="plage.r_semaine_prec">Semaine dernière</button>
+          <button type="button" class="perso-puce" data-raccourci="mois" data-i18n="plage.r_mois">Ce mois-ci</button>
+          <button type="button" class="perso-puce" data-raccourci="mois_prec" data-i18n="plage.r_mois_prec">Mois dernier</button>
+        </div>
+        <!-- Même calendrier que l'export : jours blancs = mesures disponibles, jours noirs = aucune mesure -->
+        <div class="cal" id="perso-cal">
+          <div class="cal-tete">
+            <button type="button" class="cal-nav" id="perso-cal-prec" aria-label="Mois précédent" title="Mois précédent" data-i18n-attr="aria-label:cal.prec;title:cal.prec"><span aria-hidden="true">‹</span></button>
+            <p class="cal-mois" id="perso-cal-mois" aria-live="polite"></p>
+            <button type="button" class="cal-nav" id="perso-cal-suiv" aria-label="Mois suivant" title="Mois suivant" data-i18n-attr="aria-label:cal.suiv;title:cal.suiv"><span aria-hidden="true">›</span></button>
+          </div>
+          <div class="cal-semaine" id="perso-cal-semaine" aria-hidden="true"></div>
+          <div class="cal-grille" id="perso-cal-grille"></div>
+          <p class="cal-legende">
+            <span><i class="cal-pastille dispo" aria-hidden="true"></i><span data-i18n="cal.dispo">Mesures disponibles</span></span>
+            <span><i class="cal-pastille vide" aria-hidden="true"></i><span data-i18n="cal.vide">Aucune mesure</span></span>
+          </p>
+          <p class="cal-choix" id="perso-cal-choix" role="status"></p>
+        </div>
+      </div>
+
       <button type="submit" class="perso-ok" data-i18n="perso.ok">Afficher</button>
       <p class="perso-aide" id="perso-aide" role="status"></p>
     </div>
@@ -696,28 +732,28 @@
 <!-- Traductions : un fichier par langue, puis le moteur. L'ordre compte (voir js/i18n.js).
      ?v=… : à changer à chaque modification de ces fichiers, sinon le navigateur peut garder l'ancienne version en cache
      (la page affichait alors les noms des clés, « pied.devise »…). -->
-<script src="lang/fr.js?v=20261216d"></script>
-<script src="lang/en.js?v=20261216d"></script>
-<script src="lang/ja.js?v=20261216d"></script>
+<script src="lang/fr.js?v=20261216p"></script>
+<script src="lang/en.js?v=20261216p"></script>
+<script src="lang/ja.js?v=20261216p"></script>
 <script src="js/i18n.js?v=20261124b"></script>
 <!-- Logo LED de la carte : onglet animé, écran d'entrée, introduction, chargement, pied de page (initLogosLed) -->
 <script src="js/logo-led.js?v=20261129a"></script>
 
 <!-- Logique pure en modules ES (js/logique/), puis les scripts de l'application : modules et scripts « defer » s'exécutent dans l'ordre de la page. -->
-<script type="module" src="js/logique/pont.mjs?v=20261216a"></script>
+<script type="module" src="js/logique/pont.mjs?v=20261216p"></script>
 <script defer src="js/amorce.js?v=20261209d"></script>
 <script defer src="js/config.js?v=20261209d"></script>
-<script defer src="js/outils.js?v=20261209d"></script>
-<script defer src="js/lecture-mesures.js?v=20261209d"></script>
+<script defer src="js/outils.js?v=20261216p"></script>
+<script defer src="js/lecture-mesures.js?v=20261216p"></script>
 <script defer src="js/graphes.js?v=20261216a"></script>
 <script defer src="js/graphes-zoom.js?v=20261216b"></script>
-<script defer src="js/station-calibrage.js?v=20261216b"></script>
-<script defer src="js/affichage.js?v=20261209d"></script>
+<script defer src="js/station-calibrage.js?v=20261216p"></script>
+<script defer src="js/affichage.js?v=20261216p"></script>
 <script defer src="js/animations.js?v=20261209d"></script>
 <script defer src="js/chargement-plein-ecran.js?v=20261209d"></script>
 <script defer src="js/story-scrolling.js?v=20261209h"></script>
-<script defer src="js/mise-a-jour.js?v=20261209d"></script>
-<script defer src="js/export-controles.js?v=20261216a"></script>
+<script defer src="js/mise-a-jour.js?v=20261216p"></script>
+<script defer src="js/export-controles.js?v=20261216p"></script>
 <script defer src="js/demarrage.js?v=20261209d"></script>
 </body>
 </html>

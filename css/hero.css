@@ -241,6 +241,9 @@ html.mouvement-reduit .jeu-poussiere { display: none !important; }
 .statut.ok .point, .pied-statut.ok .point { background: transparent; }
 .statut.alerte .point { border-radius: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .statut.erreur .point { border-radius: 1px; }
+/* Plage de dates passée (« Sur mesure ») : une archive, ni en ligne ni en panne. Point creux, trait pointillé. */
+.statut.archive, .pied-statut.archive { border-style: dashed; }
+.statut.archive .point, .pied-statut.archive .point { background: transparent; box-shadow: inset 0 0 0 2px currentColor; }
 
 /* ---------- Sélecteur de langue (4 exemplaires : écran d'entrée, première page de l'introduction, bandeau, pied de page) ---------- */
 .langues { --fg: var(--encre); --inv: var(--fond); display: inline-flex; border: 2px solid currentColor; border-radius: 2px; }

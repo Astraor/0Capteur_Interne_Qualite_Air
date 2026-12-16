@@ -121,10 +121,47 @@ function enMs(freq) {
   return freq.endsWith("h") ? n * 3600000 : n * 60000;
 }
 
-// "-90m" -> 5 400 000 ms ; "-3h" ; "-2d". Renvoie 0 si la clé n'a pas ce format.
+// "-90m" -> 5 400 000 ms ; "-3h" ; "-2d". Plage de dates ("@2026-12-10_2026-12-14") : sa durée en jours entiers.
+// Renvoie 0 si la clé n'a aucun de ces formats.
 function dureeDeCle(cle) {
   const m = /^-(\d+)([mhd])$/.exec(cle);
-  return m ? enMs(m[1] + m[2]) : 0;
+  if (m) return enMs(m[1] + m[2]);
+  const p = lirePlage(cle);
+  return p ? dureePlage(p, Date.now()) : 0;
+}
+
+// Instants [debut, fin] (ms) de la période affichée : les dernières heures jusqu'à maintenant, ou une plage de dates
+// (js/logique/periodes.mjs), qui s'arrête à minuit après son dernier jour si elle est passée.
+function bornesPeriode(cle, maintenant) {
+  const p = lirePlage(cle);
+  if (p) return bornesPlage(p, maintenant);
+  return { debut: maintenant - reglagesPeriode(cle).duree, fin: maintenant };
+}
+// Plage de dates entièrement passée : la page montre une archive (ni « en ligne », ni mise à jour des mesures).
+function periodeArchivee(cle, maintenant) {
+  const p = lirePlage(cle);
+  return !!p && plageFermee(p, maintenant);
+}
+// Libellé d'une plage de dates. Court (bouton « Sur mesure », il doit tenir dans la barre) : « 7–13 déc. », « 28/11 – 3/12 »,
+// « 9 déc. → » (jusqu'à aujourd'hui) ; "moyen" (pastille d'état) : mois en toutes lettres ; "long" (lecteurs d'écran) : avec l'année.
+function libellePlage(cle, taille) {
+  const p = lirePlage(cle);
+  if (!p) return "";
+  const dernier = p.dernier === null ? minuit(Date.now()) : p.dernier;
+  const memeMois = new Date(p.debut).getMonth() === new Date(dernier).getMonth() && new Date(p.debut).getFullYear() === new Date(dernier).getFullYear();
+  const options = taille === "long" ? { day: "numeric", month: "long", year: "numeric" }
+    : taille === "moyen" ? { day: "numeric", month: "long" }
+    : memeMois || p.dernier === null ? { day: "numeric", month: "short" } : { day: "numeric", month: "numeric" };
+  if (p.dernier === null) {
+    if (p.debut >= dernier) return trad("plage.aujourdhui");
+    return taille ? trad("plage.depuis", { date: I18N.date(p.debut, options) }) : trad("plage.depuis_court", { date: I18N.date(p.debut, options) });
+  }
+  if (p.debut === dernier) return I18N.date(p.debut, options);
+  try {
+    return new Intl.DateTimeFormat(I18N.locale(), options).formatRange(new Date(p.debut), new Date(dernier));
+  } catch (e) {
+    return I18N.date(p.debut, options) + " – " + I18N.date(dernier, options);
+  }
 }
 
 // Tout ce qui dépend de la période, au même endroit : durée, moyenne affichée et "freq" demandée au serveur.
@@ -218,10 +255,10 @@ function ecrireStatut() {
   if (pied) { pied.className = "pied-statut " + statutCourant.classe; document.getElementById("pied-statut-texte").textContent = statutCourant.fabrique(); }
   // Le tampon « EN DIRECT » n'a de sens que si des mesures récentes arrivent
   const tampon = document.getElementById("tampon");
-  if (tampon) tampon.hidden = (statutCourant.classe === "erreur");
+  if (tampon) tampon.hidden = (statutCourant.classe === "erreur" || statutCourant.classe === "archive");
 }
 
-// classe : "ok", "alerte" ou "erreur". message : un texte, ou une fonction qui renvoie le texte.
+// classe : "ok", "alerte", "erreur" ou "archive" (plage de dates passée). message : un texte, ou une fonction qui renvoie le texte.
 function definirStatut(classe, message) {
   statutCourant = { classe, fabrique: typeof message === "function" ? message : () => message };
   ecrireStatut();

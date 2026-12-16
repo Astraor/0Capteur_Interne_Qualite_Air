@@ -8,5 +8,6 @@ import * as seuils from "./seuils.mjs?v=20261209d";
 import * as mesures from "./mesures.mjs?v=20261209d";
 import * as correction from "./correction.mjs?v=20261213c";
 import * as colocation from "./colocation.mjs?v=20261216a";
+import * as periodes from "./periodes.mjs?v=20261216p";
 
-Object.assign(globalThis, commun, seuils, mesures, correction, colocation);
+Object.assign(globalThis, commun, seuils, mesures, correction, colocation, periodes);

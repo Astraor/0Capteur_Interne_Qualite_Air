@@ -19,6 +19,10 @@ function texteErreur(erreur) {
 
 // Un appel à l'API. freq = "" : pas de moyenne côté serveur.
 async function appelerApi(periode, freq) {
+  if (lirePlage(periode)) {   // plage de dates : dates absolues
+    const b = bornesPeriode(periode, Date.now());
+    return appelerApiPlage(b.debut, b.fin, freq);
+  }
   const params = new URLSearchParams({ start: periode });
   if (freq) params.set("freq", freq);
   return interrogerApi(params);
@@ -99,9 +103,10 @@ function freqVoulue(periode) {
 }
 
 async function chargerPoints(periode) {
-  const reglages = reglagesPeriode(periode);
   const debutRequete = Date.now();
   const p = pointsBruts;
+  // plage de dates passée, déjà reçue (avec la même moyenne) : ses mesures ne changent plus, aucune requête
+  if (p && p.periode === periode && p.freq === freqVoulue(periode) && periodeArchivee(periode, p.fin)) return p.points;
   if (p && p.periode === periode && p.freq === freqVoulue(periode) && debutRequete - p.fin < INCREMENTAL_MAX_MS) {
     const fms = p.freq ? enMs(p.freq) : 0;
     const depuis = p.freq ? Math.floor((p.fin - 2 * fms) / fms) * fms : p.fin - RECOUVREMENT_MS;
@@ -109,7 +114,7 @@ async function chargerPoints(periode) {
     if (!complement.some(arriveParLot)) {
       const { points: nouveaux, fenetres } = await remplacerRejeus(complement, p.freq);
       // on oublie ce qui a été REÇU avant le début de la période (une mesure est toujours prise avant d'être reçue)
-      const limite = debutRequete - reglages.duree - fms;
+      const limite = bornesPeriode(periode, debutRequete).debut - fms;
       const tous = new Map();
       for (const x of p.points) {
         if (Date.parse(x.time) < limite) continue;
@@ -226,7 +231,7 @@ function heureReelle(p) {
 // copies d'une même mesure envoyée deux fois étaient comptées aussi).
 // Ce travail n'est fait qu'une fois par requête : changer de pas ne fait ensuite que regrouper « lus ».
 function lirePoints(points, periode, maintenant, freq) {
-  const debut = maintenant - reglagesPeriode(periode).duree;
+  const { debut, fin } = bornesPeriode(periode, maintenant);
   const noms = Object.keys(CHAMPS);
   const decalage = freq ? enMs(freq) : 0;
   const lus = [];
@@ -239,6 +244,7 @@ function lirePoints(points, periode, maintenant, freq) {
     if (h.age === null) sansAge++;
     const t = Math.min(h.t, maintenant);   // une horloge en avance ne crée pas de mesure « dans le futur »
     if (t < debut) return;                 // mesurée avant la période affichée
+    if (fin < maintenant && t >= fin) return;   // plage de dates passée : mesurée après son dernier jour
     // v : valeurs affichées sur le graphe (corrigées si l'interrupteur « Mesures corrigées » est actif) ;
     // vc : valeurs corrigées dans tous les cas, pour les jauges, le verdict et l'indice (même objet que v quand l'interrupteur est actif)
     const v = {}, vc = correctionVoulue ? v : {};

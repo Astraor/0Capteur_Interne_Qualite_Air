@@ -709,7 +709,7 @@ function donneesRef(debut, fin) {
 // Case plus fine (ex. pas de 1 min) : interpolation entre les milieux des intervalles de la station voisins.
 function serieRef(serie, pasMs, periode) {
   if (!serie.length) return null;
-  const fin = Date.now(), debut = fin - reglagesPeriode(periode).duree;
+  const { debut, fin } = bornesPeriode(periode, Date.now());
   const d = donneesRef(debut, fin);
   if (!d) return null;
   const res = d.res, sortie = {};
@@ -771,7 +771,7 @@ function ecrireEtatRef() {
         if (cache && !refsAffichees) ligneRef.append(sep + trad("ref.vide"));
         // période affichée qui commence avant l'installation du capteur à côté de la station : on dit pourquoi la courbe démarre plus tard
         const colocs = periodesColoc();
-        if (cache && colocs && Date.now() - reglagesPeriode(cache.periode).duree < colocs[0].debut) {
+        if (cache && colocs && bornesPeriode(cache.periode, Date.now()).debut < colocs[0].debut) {
           const debutColoc = Math.min(...colocs.map(p => p.debut));
           ligneRef.append(sep + trad("ref.coloc", { date: I18N.date(debutColoc, { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) }));
         }

@@ -227,6 +227,9 @@ html.mouvement-reduit .aller-mesures { animation: none; }
   border: 2px solid var(--encre); border-radius: 3px;
   background: var(--fond); color: var(--encre); cursor: pointer;
   font: 600 1rem/1.2 var(--mono);   /* 16 px : pas de zoom automatique sur iPhone */
+  /* largeur plafonnée : sur une longue période, l'option la plus longue (« 1 min · 11 520 pts ») élargissait le menu
+     fermé et renvoyait « Export CSV » à la ligne ; la liste ouverte montre toujours les options en entier */
+  max-width: 10.75em; text-overflow: ellipsis;
 }
 .pas select:focus-visible { outline: 3px solid var(--cobalt); outline-offset: 2px; }
 @media (pointer: coarse) { .pas select { min-height: 44px; } }
@@ -407,3 +410,42 @@ html.mouvement-reduit .aller-mesures { animation: none; }
   .hero { padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
   .chapitre { min-height: auto; padding-top: 42px; padding-bottom: 48px; scroll-margin-top: 76px; }
 }
+
+/* « Sur mesure » : choix de la façon (durée glissante ou plage de dates), raccourcis de dates à côté du calendrier */
+.perso-modes { display: inline-flex; flex-basis: auto; border: 2px solid var(--encre); border-radius: 3px; }
+.perso-mode {
+  min-height: 36px; padding: 6px 14px; border: 0; background: transparent; color: var(--encre);
+  font: 600 .82rem/1 var(--sans); font-stretch: 112%; cursor: pointer; transition: background .2s, color .2s;
+}
+.perso-mode + .perso-mode { border-left: 2px solid var(--encre); }
+.perso-mode[aria-pressed="true"] { background: var(--encre); color: var(--fond); }
+@media (hover: hover) { .perso-mode[aria-pressed="false"]:hover { background: rgba(14, 27, 36, .08); } }
+.perso-mode:focus-visible, .perso-puce:focus-visible, .perso-ok:focus-visible { outline: 3px solid var(--cobalt); outline-offset: 2px; }
+.perso-modes + .perso-duree { margin-left: 6px; }
+.perso-duree { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
+.perso-dates { flex-basis: 100%; display: grid; grid-template-columns: max-content minmax(0, 400px); gap: 14px; align-items: start; }
+.perso-duree[hidden], .perso-dates[hidden] { display: none; }
+.perso-raccourcis { display: flex; flex-direction: column; gap: 6px; }
+.perso-puce {
+  min-height: 34px; padding: 6px 14px; border: 1.5px solid var(--encre); border-radius: 999px;
+  background: var(--fond); color: var(--encre); text-align: left; white-space: nowrap;
+  font: 600 .8rem/1 var(--sans); cursor: pointer; transition: background .15s, color .15s, border-color .15s;
+}
+@media (hover: hover) { .perso-puce[aria-pressed="false"]:hover { background: #dce4f7; border-color: var(--cobalt); } }
+.perso-puce[aria-pressed="true"] { background: var(--cobalt); border-color: var(--cobalt); color: #fff; }
+.perso[data-mode="dates"] .perso-ok { min-width: 140px; }
+@media (min-width: 561px) { .periode.en-dates { padding-left: 12px; padding-right: 12px; } }
+.periode.en-dates #perso-texte { white-space: nowrap; }
+@media (max-width: 560px) {
+  /* téléphone : raccourcis en une ligne qui défile au doigt, calendrier sur toute la largeur */
+  .perso-dates { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .perso-raccourcis { flex-direction: row; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+  .perso-raccourcis::-webkit-scrollbar { display: none; }
+  .perso-puce { flex: none; }
+  .perso-dates .cal { max-width: none; padding: 10px; }
+  .perso-modes { flex: 1 1 100%; }
+  .perso-mode { flex: 1 1 50%; }
+  .perso-modes + .perso-duree { margin-left: 0; }
+}
+@media (pointer: coarse) { .perso-mode, .perso-puce { min-height: 44px; } }
+html.mouvement-reduit .perso-mode, html.mouvement-reduit .perso-puce { transition: none; }
