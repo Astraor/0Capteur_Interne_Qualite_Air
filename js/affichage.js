@@ -229,9 +229,10 @@ function derniereStation(champ) {
   if (!jaugesEnColoc) return null;
   const pts = refActive && refDonnees && refDonnees.series && refDonnees.series[champ];
   if (!pts || !pts.length) return null;
-  const p = pts[pts.length - 1];
-  if (!enColoc(p.t)) return null;
-  return { v: p.v, t: p.t, res: refDonnees.res };
+  for (let i = pts.length - 1; i >= 0; i--) {   // dernier intervalle pendant la colocation (la période choisie peut dépasser)
+    if (enColoc(pts[i].t)) return { v: pts[i].v, t: pts[i].t, res: refDonnees.res };
+  }
+  return null;
 }
 // Écart relatif (en %) d'une valeur à celle de la station : (valeur − station) / station. Null si la station est trop
 // basse (< 0,5) pour qu'un pourcentage ait un sens.
@@ -388,9 +389,6 @@ function afficherDerniere(stats, pasMs, variantes) {
   let plusRecent = 0;
   Object.keys(stats).forEach(c => { plusRecent = Math.max(plusRecent, stats[c].derniere.t); });
   const perime = Math.max(2 * pasMs, 30 * 60000);   // au-delà, on signale que la valeur est ancienne
-  jaugesEnColoc = enColoc(plusRecent);
-  const outilsJauges = document.getElementById("outils-jauges");
-  if (outilsJauges) outilsJauges.hidden = !jaugesEnColoc;
 
   Object.keys(CHAMPS).forEach(c => {
     const s = stats[c];
@@ -781,7 +779,25 @@ function afficherTout() {
     cache.variantes = variantesDerniere(lus, stats);
     cache.varLus = lus; cache.varStats = stats; cache.varCal = calibrage;
   }
-  const plusRecent = afficherDerniere(stats, pasRef, cache.variantes);
+  // Colocation : l'interrupteur « Longchamp » des jauges est proposé si la période affichée contient des mesures prises à
+  // côté de la station. Activé alors que les dernières mesures sont hors colocation, les jauges montrent la dernière
+  // mesure de la colocation (la station n'a de sens que là).
+  const lusColoc = lus.filter(l => enColoc(l.t));
+  jaugesEnColoc = lusColoc.length > 0;
+  const outilsJauges = document.getElementById("outils-jauges");
+  if (outilsJauges) outilsJauges.hidden = !jaugesEnColoc;
+  const dernierT = Math.max(0, ...Object.keys(stats).map(c => stats[c].derniere.t));
+  let statsJ = stats, variantesJ = cache.variantes;
+  if (refActive && jaugesEnColoc && !enColoc(dernierT)) {
+    if (cache.colocLus !== lus || cache.colocCal !== calibrage) {
+      cache.colocStats = statistiques(lusColoc, "vc");
+      cache.colocVar = variantesDerniere(lusColoc, cache.colocStats);
+      cache.colocLus = lus; cache.colocCal = calibrage;
+    }
+    statsJ = cache.colocStats; variantesJ = cache.colocVar;
+  }
+  const tJauges = afficherDerniere(statsJ, pasRef, variantesJ);
+  const plusRecent = statsJ !== stats ? dernierT : tJauges;
   tDerniere = plusRecent;
   pasAffiche = pasRef;
   majStatut(plusRecent, pasRef);
