@@ -311,6 +311,32 @@ async function chargerEvolution() {
   ecrireEvolutionCorrection();
 }
 
+// Graduations « rondes » (1, 2, 5 × 10^n) couvrant [mini, maxi] : 3 à 6 repères lisibles sur l'axe vertical.
+function graduationsEvolution(mini, maxi) {
+  const brut = (maxi - mini) / 6, p = Math.pow(10, Math.floor(Math.log10(brut)));
+  const pas = [1, 2, 5, 10].map(m => m * p).find(v => v >= brut) || 10 * p;
+  const reperes = [];
+  for (let v = Math.ceil(mini / pas) * pas; v <= maxi + pas * 1e-6; v += pas) reperes.push(Math.abs(v) < pas * 1e-6 ? 0 : v);
+  return reperes;
+}
+
+// Stabilité : sur les derniers jours (5 au plus), de combien chaque courbe a-t-elle bougé ? Sous la tolérance = stable.
+const FENETRE_STABLE = 5;
+function stabiliteEvolution(jours, champ) {
+  if (jours.length < 3) return null;
+  const fin = jours.slice(-FENETRE_STABLE);
+  const amplitude = Math.max(...[0, 1, 2].map(i => {
+    const v = fin.map(j => j.corr[i]);
+    return Math.max(...v) - Math.min(...v);
+  }));
+  const grandeur = Math.max(...fin.flatMap(j => j.corr.map(Math.abs)));
+  const tolerance = Math.max(CHAMPS[champ].decimales === 0 ? 8 : 0.3, grandeur * 0.15);
+  return { stable: amplitude <= tolerance, amplitude, tolerance, jours: fin.length };
+}
+
+const FORMAT_JOUR_COURT = { day: "numeric", month: "short" };
+const FORMAT_JOUR_LONG = { weekday: "long", day: "numeric", month: "long" };
+
 function ecrireEvolutionCorrection() {
   const zone = document.getElementById("evol-correction");
   if (!zone) return;
@@ -323,15 +349,23 @@ function ecrireEvolutionCorrection() {
   if (!champs.includes(evolutionChamp)) evolutionChamp = champs.includes("pm25") ? "pm25" : champs[0];
 
   const champ = evolutionChamp, ev = mesures[champ].evolution, info = CHAMPS[champ];
-  const dec = info.decimales === 0 ? 0 : 1;
-  const signe = v => (v > 0 ? "+" : v < 0 ? "−" : "") + nb(Math.abs(v), dec);
+  const dec = info.decimales === 0 ? 0 : 1, u = info.unite;
+  const signe = v => (v > 0 ? "+" : v < 0 ? "−" : "±") + nb(Math.abs(v), dec);
   const jours = ev.jours.map(j => ({ t: Date.parse(j.jour + "T12:00:00Z"), corr: j.corr }));
-  const courtes = [trad("evol.bas"), trad("evol.median"), trad("evol.haut")];
+  const COURBES = ["bas", "median", "haut"];
+  const noms = COURBES.map(c => trad("evol.nom_" + c));
+  const courtes = COURBES.map(c => trad("evol." + c));
+  const traits = ["2 4", "", "7 3"], largeurs = [2, 3, 2], opacites = [0.65, 1, 0.65];
 
+  // En-tête : question simple + choix de la grandeur
   const tete = el("div", "evol-tete");
-  tete.append(el("p", "evol-titre", trad("evol.titre")));
+  const titres = el("div", "evol-titres");
+  titres.append(el("p", "evol-titre", trad("evol.titre")), el("p", "evol-sous-titre", trad("evol.sous_titre")));
+  tete.append(titres);
   if (champs.length > 1) {
     const choix = el("div", "evol-choix");
+    choix.setAttribute("role", "group");
+    choix.setAttribute("aria-label", trad("evol.choix"));
     champs.forEach(c => {
       const b = el("button", "", nomChamp(c));
       b.type = "button";
@@ -341,66 +375,196 @@ function ecrireEvolutionCorrection() {
     });
     tete.append(choix);
   }
-  zone.append(tete, el("p", "evol-aide", trad("evol.aide")));
+  zone.append(tete, el("p", "evol-aide", trad("evol.aide", { champ: nomChamp(champ) })));
+
+  // Verdict en une phrase : la correction est-elle stable ?
+  const stab = stabiliteEvolution(jours, champ);
+  const verdict = el("p", "evol-verdict " + (stab ? (stab.stable ? "stable" : "mouvement") : "recul"));
+  verdict.append(el("strong", "", trad(stab ? (stab.stable ? "evol.stable_titre" : "evol.mouvement_titre") : "evol.recul_titre")));
+  verdict.append(" " + (stab
+    ? trad(stab.stable ? "evol.stable" : "evol.mouvement", { n: stab.jours, v: nb(stab.amplitude, dec), tol: nb(stab.tolerance, dec), u })
+    : trad("evol.recul")));
+  zone.append(verdict);
+
+  // Légende / lecture : une carte par courbe (nom, valeur du capteur, valeur corrigée). Suit le jour visé sur le graphique.
+  const cartes = el("div", "evol-cartes");
+  cartes.setAttribute("aria-live", "polite");
+  const titreJour = el("p", "evol-jour");
+  const fiches = COURBES.map((c, i) => {
+    const f = el("div", "evol-carte");
+    const nom = el("p", "evol-carte-nom");
+    const echantillon = el("i", "evol-echantillon");
+    nom.append(echantillon, el("span", "", noms[i]));
+    echantillon.style.borderTopStyle = i === 1 ? "solid" : "dashed";
+    echantillon.style.borderTopWidth = largeurs[i] + "px";
+    echantillon.style.opacity = opacites[i];
+    echantillon.style.borderTopColor = info.couleur;
+    const ligne = el("p", "evol-carte-ligne");
+    const valeur = el("p", "evol-carte-valeur");
+    f.append(nom, ligne, valeur);
+    return { f, ligne, valeur };
+  });
+  const remplirCartes = j => {
+    titreJour.textContent = trad("evol.jour", { date: I18N.date(j.t, FORMAT_JOUR_LONG) });
+    fiches.forEach((fi, i) => {
+      const brute = ev.x_ref[i], c = j.corr[i];
+      fi.ligne.textContent = trad("evol.capteur", { v: nb(brute, dec), u });
+      fi.valeur.replaceChildren(
+        trad("evol.corrige") + " ", el("b", "", nb(brute + c, dec) + " " + u + " "),
+        el("span", "evol-delta " + (c > 0 ? "plus" : c < 0 ? "moins" : "nul"), "(" + signe(c) + ")"));
+      fi.f.title = trad(["evol.def_bas", "evol.def_median", "evol.def_haut"][i]) + " " + trad(c > 0 ? "evol.sens_plus" : c < 0 ? "evol.sens_moins" : "evol.sens_nul");
+    });
+  };
+  cartes.append(...fiches.map(fi => fi.f));
 
   // Dessin (SVG fait main : pas besoin de Chart.js)
-  const L = 420, H = 210, g = 38, d = 74, hau = 12, bas = 26;   // marges gauche / droite / haut / bas
+  // Largeur du dessin = largeur réelle de la zone (texte à taille constante, ni étiré sur grand écran ni écrasé sur mobile)
+  const L = Math.max(300, Math.min(860, Math.round(zone.clientWidth || 480)));
+  largeurEvolution = zone.clientWidth;
+  const H = L < 520 ? 250 : 290, g = 50, d = 62, hau = 14, bas = 30;   // marges gauche / droite / haut / bas
   const NS = "http://www.w3.org/2000/svg";
   const n = (tag, attrs, texte) => { const e = document.createElementNS(NS, tag); Object.entries(attrs || {}).forEach(([k, v]) => e.setAttribute(k, v)); if (texte !== undefined) e.textContent = texte; return e; };
   const tous = jours.flatMap(j => j.corr).concat(0);
   let mini = Math.min(...tous), maxi = Math.max(...tous);
-  const marge = (maxi - mini) * 0.12 || 1;
+  const marge = (maxi - mini) * 0.14 || 1;
   mini -= marge; maxi += marge;
+  const reperes = graduationsEvolution(mini, maxi);
+  mini = Math.min(mini, reperes[0]); maxi = Math.max(maxi, reperes[reperes.length - 1]);
   const t0 = jours[0].t, t1 = jours[jours.length - 1].t;
   const X = t => g + (t1 > t0 ? (t - t0) / (t1 - t0) : 0.5) * (L - g - d);
   const Y = v => hau + (1 - (v - mini) / (maxi - mini)) * (H - hau - bas);
+  const y0 = Y(0);
 
-  const svg = n("svg", { class: "evol-svg", viewBox: `0 0 ${L} ${H}`, role: "img", "aria-label": trad("evol.titre") + " : " + nomChamp(champ) });
-  [mini + marge, 0, maxi - marge].forEach((v, i) => {
-    if (i !== 1 && Math.abs(v) < (maxi - mini) * 0.05) return;
-    svg.append(n("line", { class: i === 1 ? "evol-zero" : "evol-grille", x1: g, x2: L - d, y1: Y(v), y2: Y(v) }));
-    svg.append(n("text", { x: g - 5, y: Y(v) + 4, "text-anchor": "end" }, v === 0 ? "0" : signe(v)));
+  const svg = n("svg", { class: "evol-svg", viewBox: `0 0 ${L} ${H}`, role: "img", tabindex: "0",
+    "aria-label": trad("evol.titre") + " : " + nomChamp(champ) + ". " + trad("evol.aria_clavier") });
+  // Fonds : au-dessus de 0 (le calibrage ajoute) et sous 0 (le calibrage retire)
+  svg.append(n("rect", { class: "evol-zone plus", x: g, y: hau, width: L - g - d, height: Math.max(0, y0 - hau) }));
+  svg.append(n("rect", { class: "evol-zone moins", x: g, y: y0, width: L - g - d, height: Math.max(0, H - bas - y0) }));
+  reperes.forEach(v => {
+    if (v === 0) return;
+    svg.append(n("line", { class: "evol-grille", x1: g, x2: L - d, y1: Y(v), y2: Y(v) }));
+    svg.append(n("text", { x: g - 6, y: Y(v) + 4, "text-anchor": "end" }, (v > 0 ? "+" : "−") + nb(Math.abs(v))));
   });
-  svg.append(n("text", { x: g, y: H - 6, "text-anchor": "start" }, I18N.date(t0, { day: "numeric", month: "short" })));
-  if (t1 > t0) svg.append(n("text", { x: L - d, y: H - 6, "text-anchor": "end" }, I18N.date(t1, { day: "numeric", month: "short" })));
-  const traits = ["2 4", "", "7 3"], largeurs = [1.8, 2.8, 1.8], opacites = [0.6, 1, 0.6];
+  svg.append(n("line", { class: "evol-zero", x1: g, x2: L - d, y1: y0, y2: y0 }));
+  svg.append(n("text", { class: "evol-zero-texte", x: g - 6, y: y0 + 4, "text-anchor": "end" }, "0"));
+  // Annotations : ce que veut dire « au-dessus » et « sous » zéro
+  if (y0 - hau > 26) svg.append(n("text", { class: "evol-sens plus", x: g + 6, y: hau + 13 }, "▲ " + trad("evol.sens_haut")));
+  if (H - bas - y0 > 26) svg.append(n("text", { class: "evol-sens moins", x: g + 6, y: H - bas - 7 }, "▼ " + trad("evol.sens_bas")));
+  // Titre de l'axe vertical
+  svg.append(n("text", { class: "evol-axe", transform: `translate(11 ${(hau + H - bas) / 2}) rotate(-90)`, "text-anchor": "middle" }, trad("evol.axe", { u })));
+  // Axe du temps : 3 à 5 dates réparties selon la largeur
+  const nbDates = Math.min(L < 420 ? 3 : L < 600 ? 4 : 5, jours.length), vues = new Set();
+  for (let k = 0; k < nbDates; k++) {
+    const j = jours[Math.round(k * (jours.length - 1) / Math.max(1, nbDates - 1))];
+    if (vues.has(j.t)) continue;
+    vues.add(j.t);
+    const x = X(j.t);
+    svg.append(n("line", { class: "evol-repere", x1: x, x2: x, y1: H - bas, y2: H - bas + 4 }));
+    svg.append(n("text", { x, y: H - bas + 16, "text-anchor": k === 0 && nbDates > 1 ? "start" : k === nbDates - 1 && nbDates > 1 ? "end" : "middle" }, I18N.date(j.t, FORMAT_JOUR_COURT)));
+  }
+  // Bande entre la courbe basse et la courbe haute, puis les trois courbes
+  const haut = jours.map(j => `${X(j.t).toFixed(1)},${Y(j.corr[2]).toFixed(1)}`);
+  const bass = jours.map(j => `${X(j.t).toFixed(1)},${Y(j.corr[0]).toFixed(1)}`).reverse();
+  svg.append(n("polygon", { points: haut.concat(bass).join(" "), fill: info.couleur, opacity: 0.1 }));
   [0, 1, 2].forEach(i => {
     const points = jours.map(j => `${X(j.t).toFixed(1)},${Y(j.corr[i]).toFixed(1)}`).join(" ");
     const trait = n("polyline", { points, fill: "none", stroke: info.couleur, "stroke-width": largeurs[i], "stroke-linejoin": "round", "stroke-linecap": "round", opacity: opacites[i] });
     if (traits[i]) trait.setAttribute("stroke-dasharray", traits[i]);
     svg.append(trait);
-    const dernier = jours[jours.length - 1];
-    svg.append(n("circle", { cx: X(dernier.t), cy: Y(dernier.corr[i]), r: 3, fill: info.couleur, opacity: opacites[i] }));
-    svg.append(n("text", { x: X(dernier.t) + 7, y: Y(dernier.corr[i]) + 4 }, nb(ev.x_ref[i], dec) + " " + info.unite));
   });
+  // Étiquettes au bout des courbes (écartées l'une de l'autre si elles se touchent)
+  const dernier = jours[jours.length - 1];
+  const ys = [0, 1, 2].map(i => Y(dernier.corr[i]));
+  const etiq = ys.slice(), ecart = 13;
+  for (let i = 1; i < 3; i++) if (etiq[i - 1] - etiq[i] < ecart) etiq[i] = etiq[i - 1] - ecart;
+  [0, 1, 2].forEach(i => {
+    svg.append(n("circle", { cx: X(dernier.t), cy: ys[i], r: 3.5, fill: info.couleur, opacity: opacites[i] }));
+    svg.append(n("text", { class: "evol-fin", x: X(dernier.t) + 8, y: etiq[i] + 4 }, courtes[i]));
+  });
+  // Curseur et points du jour visé
   const curseur = n("line", { class: "evol-curseur", y1: hau, y2: H - bas, visibility: "hidden" });
-  svg.append(curseur);
-  zone.append(svg);
+  const pastilles = [0, 1, 2].map(() => n("circle", { r: 4.5, fill: "var(--fond)", stroke: info.couleur, "stroke-width": 2, visibility: "hidden" }));
+  svg.append(curseur, ...pastilles);
 
-  const lecture = el("p", "evol-lecture");
-  lecture.setAttribute("aria-live", "polite");
-  const dire = j => {
-    const date = I18N.date(j.t, { day: "numeric", month: "long" });
-    return date + " : " + j.corr.map((v, i) => courtes[i] + " " + signe(v)).join(" · ") + " " + info.unite;
+  const cadre = el("div", "evol-cadre");
+  const info_bulle = el("div", "evol-bulle");
+  info_bulle.hidden = true;
+  info_bulle.setAttribute("aria-hidden", "true");
+  cadre.append(svg, info_bulle);
+  zone.append(titreJour, cartes, cadre);
+
+  let courant = jours.length - 1;
+  const montrer = (k, avecBulle) => {
+    courant = k;
+    const j = jours[k];
+    curseur.setAttribute("x1", X(j.t)); curseur.setAttribute("x2", X(j.t));
+    curseur.setAttribute("visibility", avecBulle ? "visible" : "hidden");
+    pastilles.forEach((p, i) => { p.setAttribute("cx", X(j.t)); p.setAttribute("cy", Y(j.corr[i])); p.setAttribute("visibility", avecBulle ? "visible" : "hidden"); });
+    remplirCartes(j);
+    if (!avecBulle) { info_bulle.hidden = true; return; }
+    info_bulle.replaceChildren(el("p", "evol-bulle-date", I18N.date(j.t, FORMAT_JOUR_LONG)));
+    [2, 1, 0].forEach(i => {
+      const l = el("p", "evol-bulle-ligne");
+      const pt = el("i", "evol-echantillon");
+      pt.style.borderTopColor = info.couleur; pt.style.borderTopStyle = i === 1 ? "solid" : "dashed"; pt.style.borderTopWidth = largeurs[i] + "px";
+      l.append(pt, el("span", "", courtes[i] + " "), el("b", "", signe(j.corr[i]) + " " + u));
+      info_bulle.append(l);
+    });
+    info_bulle.hidden = false;
+    // Position : près du curseur, côté gauche ou droit selon la place restante
+    const r = svg.getBoundingClientRect(), echelle = r.width / L;
+    const x = X(j.t) * echelle, w = info_bulle.offsetWidth;
+    info_bulle.style.left = Math.max(0, Math.min(r.width - w, x + (x + w + 14 > r.width ? -w - 12 : 12))) + "px";
+    info_bulle.style.top = Math.max(0, (hau + 4) * echelle) + "px";
   };
-  lecture.textContent = dire(jours[jours.length - 1]);
   const viser = e => {
     const r = svg.getBoundingClientRect();
     if (!r.width) return;
     const x = (e.clientX - r.left) / r.width * L;
-    let k = 0, ecart = Infinity;
-    jours.forEach((j, i) => { const dx = Math.abs(X(j.t) - x); if (dx < ecart) { ecart = dx; k = i; } });
-    curseur.setAttribute("x1", X(jours[k].t)); curseur.setAttribute("x2", X(jours[k].t)); curseur.setAttribute("visibility", "visible");
-    lecture.textContent = dire(jours[k]);
+    let k = 0, ecartMin = Infinity;
+    jours.forEach((j, i) => { const dx = Math.abs(X(j.t) - x); if (dx < ecartMin) { ecartMin = dx; k = i; } });
+    montrer(k, true);
   };
+  const repos = () => montrer(jours.length - 1, false);
   svg.addEventListener("pointermove", viser);
   svg.addEventListener("pointerdown", viser);
-  svg.addEventListener("pointerleave", () => { curseur.setAttribute("visibility", "hidden"); lecture.textContent = dire(jours[jours.length - 1]); });
-  zone.append(lecture);
+  svg.addEventListener("pointerleave", repos);
+  svg.addEventListener("blur", repos);
+  svg.addEventListener("keydown", e => {
+    const pas = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : e.key === "Home" ? -jours.length : e.key === "End" ? jours.length : 0;
+    if (!pas) { if (e.key === "Escape") repos(); return; }
+    e.preventDefault();
+    montrer(Math.max(0, Math.min(jours.length - 1, courant + pas)), true);
+  });
+  repos();
+
+  // Comment lire ce graphique, en trois phrases simples
+  const lire = el("ul", "evol-lire");
+  [["plus", "evol.lire_plus"], ["moins", "evol.lire_moins"], ["stable", "evol.lire_stable"]].forEach(([k, cle]) => {
+    const li = el("li", "");
+    li.append(el("i", "evol-puce " + k), el("span", "", trad(cle)));
+    lire.append(li);
+  });
+  zone.append(lire);
 
   const h = ev.h_ref !== null && ev.h_ref !== undefined && champ !== "co2";
   zone.append(el("p", "evol-note", h ? trad("evol.note_h", { h: nb(ev.h_ref, 0) }) : trad("evol.note")));
 }
+
+// Le dessin suit la largeur de la zone : on le refait si elle change nettement (rotation du téléphone, fenêtre
+// redimensionnée, chapitre qui devient visible alors que le dessin a été fait quand il était encore caché).
+let largeurEvolution = 0;
+(function () {
+  const zone = document.getElementById("evol-correction");
+  if (!zone || typeof ResizeObserver !== "function") return;
+  let attente = 0;
+  new ResizeObserver(() => {
+    const l = zone.clientWidth;
+    if (!l || zone.hidden || Math.abs(l - largeurEvolution) < 40) return;
+    clearTimeout(attente);
+    attente = setTimeout(ecrireEvolutionCorrection, 150);
+  }).observe(zone);
+})();
 
 function majOptionCorrection() {
   const visible = !!(calibrage && calibrage.mesures && Object.values(calibrage.mesures).some(m => m && m.applique));
