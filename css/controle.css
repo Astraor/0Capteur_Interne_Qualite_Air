@@ -141,10 +141,6 @@ html.mouvement-reduit .barre { transition: none; }
 .evol-puce.moins { background: #b01e1e; }
 @media (max-width: 640px) {
   .evol-cartes { grid-template-columns: 1fr; }
-  .evol-carte { grid-template-columns: auto 1fr; grid-template-areas: "nom nom" "ligne valeur"; column-gap: 12px; }
-  .evol-carte-nom { grid-area: nom; }
-  .evol-carte-ligne { grid-area: ligne; }
-  .evol-carte-valeur { grid-area: valeur; justify-self: end; text-align: right; }
   .evol-choix { margin-left: 0; }
 }
 .ref-etat .ref-r2 { font: inherit; color: inherit; background: none; border: 1px solid currentColor; border-radius: 999px; padding: 0 .6em; cursor: pointer; }

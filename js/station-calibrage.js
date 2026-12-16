@@ -348,8 +348,9 @@ function ecrireEvolutionCorrection() {
   const signe = v => (v > 0 ? "+" : v < 0 ? "−" : "±") + nb(Math.abs(v), dec);
   const jours = ev.jours.map(j => ({ t: Date.parse(j.jour + "T12:00:00Z"), corr: j.corr }));
   const COURBES = ["bas", "median", "haut"];
-  const noms = COURBES.map(c => trad("evol.nom_" + c));
-  const courtes = COURBES.map(c => trad("evol." + c));
+  // Chaque courbe est nommée par la valeur brute du capteur à laquelle elle s'applique (ex. « 17,5 µg/m³ »)
+  const brutes = COURBES.map((c, i) => nb(ev.x_ref[i], dec) + " " + u);
+  const noms = COURBES.map((c, i) => trad("evol.capteur", { v: nb(ev.x_ref[i], dec), u }));
   const traits = ["2 4", "", "7 3"], largeurs = [2, 3, 2], opacites = [0.65, 1, 0.65];
 
   // En-tête : question simple + choix de la grandeur
@@ -394,7 +395,7 @@ function ecrireEvolutionCorrection() {
     echantillon.style.borderTopWidth = largeurs[i] + "px";
     echantillon.style.opacity = opacites[i];
     echantillon.style.borderTopColor = info.couleur;
-    const ligne = el("p", "evol-carte-ligne");
+    const ligne = el("p", "evol-carte-ligne", trad("evol.niv_" + c));
     const valeur = el("p", "evol-carte-valeur");
     f.append(nom, ligne, valeur);
     return { f, ligne, valeur };
@@ -403,11 +404,10 @@ function ecrireEvolutionCorrection() {
     titreJour.textContent = trad("evol.jour", { date: I18N.date(j.t, FORMAT_JOUR_LONG) });
     fiches.forEach((fi, i) => {
       const brute = ev.x_ref[i], c = j.corr[i];
-      fi.ligne.textContent = trad("evol.capteur", { v: nb(brute, dec), u });
       fi.valeur.replaceChildren(
         trad("evol.corrige") + " ", el("b", "", nb(brute + c, dec) + " " + u + " "),
         el("span", "evol-delta " + (c > 0 ? "plus" : c < 0 ? "moins" : "nul"), "(" + signe(c) + ")"));
-      fi.f.title = trad(["evol.def_bas", "evol.def_median", "evol.def_haut"][i]) + " " + trad(c > 0 ? "evol.sens_plus" : c < 0 ? "evol.sens_moins" : "evol.sens_nul");
+      fi.f.title = trad("evol.niv_" + COURBES[i]) + ". " + trad(c > 0 ? "evol.sens_plus" : c < 0 ? "evol.sens_moins" : "evol.sens_nul");
     });
   };
   cartes.append(...fiches.map(fi => fi.f));
@@ -416,7 +416,7 @@ function ecrireEvolutionCorrection() {
   // Largeur du dessin = largeur réelle de la zone (texte à taille constante, ni étiré sur grand écran ni écrasé sur mobile)
   const L = Math.max(300, Math.min(860, Math.round(zone.clientWidth || 480)));
   largeurEvolution = zone.clientWidth;
-  const H = L < 520 ? 250 : 290, g = 50, d = 62, hau = 14, bas = 30;   // marges gauche / droite / haut / bas
+  const H = L < 520 ? 250 : 290, g = 50, d = 82, hau = 14, bas = 30;   // marges gauche / droite / haut / bas
   const NS = "http://www.w3.org/2000/svg";
   const n = (tag, attrs, texte) => { const e = document.createElementNS(NS, tag); Object.entries(attrs || {}).forEach(([k, v]) => e.setAttribute(k, v)); if (texte !== undefined) e.textContent = texte; return e; };
   const tous = jours.flatMap(j => j.corr).concat(0);
@@ -474,7 +474,7 @@ function ecrireEvolutionCorrection() {
   for (let i = 1; i < 3; i++) if (etiq[i - 1] - etiq[i] < ecart) etiq[i] = etiq[i - 1] - ecart;
   [0, 1, 2].forEach(i => {
     svg.append(n("circle", { cx: X(dernier.t), cy: ys[i], r: 3.5, fill: info.couleur, opacity: opacites[i] }));
-    svg.append(n("text", { class: "evol-fin", x: X(dernier.t) + 8, y: etiq[i] + 4 }, courtes[i]));
+    svg.append(n("text", { class: "evol-fin", x: X(dernier.t) + 8, y: etiq[i] + 4 }, brutes[i]));
   });
   // Curseur et points du jour visé
   const curseur = n("line", { class: "evol-curseur", y1: hau, y2: H - bas, visibility: "hidden" });
@@ -502,7 +502,7 @@ function ecrireEvolutionCorrection() {
       const l = el("p", "evol-bulle-ligne");
       const pt = el("i", "evol-echantillon");
       pt.style.borderTopColor = info.couleur; pt.style.borderTopStyle = i === 1 ? "solid" : "dashed"; pt.style.borderTopWidth = largeurs[i] + "px";
-      l.append(pt, el("span", "", courtes[i] + " "), el("b", "", signe(j.corr[i]) + " " + u));
+      l.append(pt, el("span", "", brutes[i] + " : "), el("b", "", signe(j.corr[i]) + " " + u));
       info_bulle.append(l);
     });
     info_bulle.hidden = false;
