@@ -143,3 +143,37 @@ test("pics locaux : une hausse qui dure plus de 10 minutes est de la vraie pollu
   const lus = serie(t0, 120, 30000, i => (i >= 40 && i < 80 ? 120 : 5));   // 20 minutes
   assert.equal(marquerPics(lus, null), 0);
 });
+
+// ---------- Interface du graphe (03) : textes FR / EN / JA et structure de la scène ----------
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+const dictionnaire = langue => {
+  const fenetre = {};
+  vm.runInNewContext(readFileSync(new URL(`../lang/${langue}.js`, import.meta.url), "utf8"), { window: fenetre });
+  return fenetre.I18N_DICT[langue];
+};
+const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+test("graphe 03 : les textes de la nouvelle interface existent dans les trois langues, les anciens ont disparu", () => {
+  for (const l of ["fr", "en", "ja"]) {
+    const d = dictionnaire(l);
+    for (const cle of ["graphe.molette", "graphe.molette_titre", "graphe.aide_zoom_souris", "graphe.aide_zoom_tactile", "graphe.lecture_derniere"])
+      assert.ok(typeof d[cle] === "string" && d[cle].length > 0, `${l} : ${cle}`);
+    assert.ok(d["graphe.lecture_derniere"].includes("{heure}"), `${l} : {heure} dans graphe.lecture_derniere`);
+    for (const cle of ["graphe.molette_actif", "graphe.molette_astuce"]) assert.equal(d[cle], undefined, `${l} : ${cle} n'est plus utilisée`);
+  }
+});
+test("graphe 03 : chaque clé de traduction du graphe utilisée dans index.html existe en FR, EN et JA", () => {
+  const cles = new Set([...html.matchAll(/(?:data-i18n(?:-html)?="|[:;"]|data-i18n-attr="[^"]*?:)(graphe\.[a-z_]+)/g)].map(m => m[1]));
+  assert.ok(cles.size > 5);
+  for (const l of ["fr", "en", "ja"]) {
+    const d = dictionnaire(l);
+    for (const c of cles) assert.ok(d[c], `${l} : ${c}`);
+  }
+});
+test("graphe 03 : la scène épinglée contient le graphe, la lecture est placée juste avant lui, les notes sont après la scène", () => {
+  const piste = html.indexOf('id="air-piste"'), scene = html.indexOf('class="air-scene"'), graphe = html.indexOf('id="graphe-air"');
+  const nav = html.indexOf('data-graphe="graphe-air"'), suite = html.indexOf('class="air-suite"'), notes = html.indexOf('id="ref-etat"');
+  assert.ok(piste > 0 && piste < scene && scene < graphe && graphe < nav && nav < suite && suite < notes);
+  assert.ok(!html.includes("bandeau-actif") && !html.includes("molette-etat"), "plus de bandeau « cliquez pour activer »");
+  assert.ok(html.includes("zb-molette"), "interrupteur Molette présent");
+});

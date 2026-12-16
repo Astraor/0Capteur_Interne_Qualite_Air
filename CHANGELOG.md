@@ -45,6 +45,19 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
   utilisé par la page doit être ajouté à cette ligne.
 - `.github/scripts/calibrer.mjs` et `surveiller-capteur.mjs` lisent `const URL_API = "…"` dans `js/config.js`.
 
+## 16 décembre 2026 : chapitre 03 (graphe) refondu en « scène »
+
+- **Tout tient à l'écran.** Sur ordinateur, la scène du graphe (titre, mesures cochées, lecture, graphe, aperçu et commandes)
+  est épinglée en haut et s'adapte à la hauteur de la fenêtre, plein écran ou non : la lecture des valeurs n'est plus
+  masquée et on n'est plus « trop bas » après un clic.
+- **Le graphe grandit au défilement**, comme dans l'introduction, jusqu'aux bords de la fenêtre, puis se resserre en
+  remontant. Plus de clic pour l'élargir.
+- **Zoom sans « activer » le graphe** : glisser sur le graphe choisit une plage, double-clic pour tout voir, Ctrl + molette,
+  boutons − / + / réinitialiser, aperçu et interrupteur « Molette » (la molette zoome tant que la souris est sur le graphe).
+  Le bandeau et l'étiquette « cliquez pour activer » sont supprimés ; une ligne d'aide discrète les remplace.
+- Le cadre de lecture affiche la dernière mesure au repos (au lieu d'un cadre vide) et ne réserve plus que la hauteur utile.
+- Aperçu et commandes de zoom sur une seule ligne ; panneau d'échelle flottant. FR / EN / JA mis à jour, tests ajoutés.
+
 ## 16 décembre 2026 : points forts de l'introduction revus d'après le firmware
 
 Chaque carte des points forts a été vérifiée par rapport au code de la carte et du site.

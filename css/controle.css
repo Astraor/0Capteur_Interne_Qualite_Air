@@ -310,26 +310,60 @@ html.mouvement-reduit .aller-mesures { animation: none; }
 .chapitre .zone-graphe { height: clamp(260px, 42vh, 430px); }
 .bloc.large.chapitre { min-height: auto; padding-top: clamp(44px, 8vw, 100px); }
 
-/* Ordinateur : chapitre du graphe (03). La mise en page est la même de bout en bout (titre au-dessus, graphe dessous) : rien
-   ne change de hauteur, donc la page ne saute pas. En arrivant sur le chapitre, le GRAPHE s'élargit
-   jusqu'aux bords de la fenêtre, par une simple transition des marges ; il se resserre quand on s'en éloigne.
-   --elar-g / --elar-d (posées par le script) : distance de la section aux bords de la fenêtre.
-   Sur téléphone et tablette, le graphe a déjà presque toute la largeur : rien ne change. */
-@media (min-width: 1000px) and (hover: hover) and (pointer: fine) {
-  #chapitre-air { grid-template-columns: 1fr; }
-  #chapitre-air .bloc-tete { position: static; display: grid; grid-template-columns: minmax(220px, 300px) 1fr; column-gap: clamp(24px, 4vw, 56px); align-items: start; }
-  #chapitre-air .bloc-tete .numero-chapitre { grid-row: 1 / span 2; }
-  #chapitre-air .bloc-tete h2, #chapitre-air .bloc-tete .note { grid-column: 2; }
-  #chapitre-air .bloc-tete .note { max-width: 70ch; }
-  #chapitre-air .zone-graphe { height: clamp(300px, 46vh, 560px); }
-  /* --p (0 à 1) suit le défilement : le script la met à jour à chaque image, la largeur grandit avec la page qu'on fait défiler */
-  /* Seul le graphe s'élargit : les textes (interrupteurs, lignes sous le graphe, zoom) gardent leur largeur et ne se
-     réécrivent plus à chaque image du défilement. */
-  #chapitre-air .zone-graphe { margin-left: calc(var(--p, 0) * (96px - var(--elar-g, 96px))); margin-right: calc(var(--p, 0) * (var(--gouttiere) - var(--elar-d, 0px))); }
+/* Chapitre du graphe (03), en « scène ». Sur ordinateur (≥ 900 px de large, ≥ 540 px de haut), la scène (titre, mesures
+   cochées, lecture, graphe, aperçu et commandes) reste épinglée en haut de la fenêtre et TIENT dans la hauteur de la
+   fenêtre : le graphe prend la place qui reste (flex), la lecture des valeurs et les commandes sont donc toujours à
+   l'écran avec lui, que la fenêtre soit en plein écran ou non. La piste (.air-piste) est plus haute que la scène : en la
+   faisant défiler, le graphe s'élargit jusqu'aux bords de la fenêtre (--p de 0 à 1, voir initGrapheLarge), comme les
+   chiffres de l'introduction grossissent au défilement ; en remontant, il se resserre. Rien ne change de hauteur : la
+   page ne saute pas. Sur téléphone et tablette étroite, pas d'épinglage : la mise en page est empilée et compacte.
+   --haut-scene : distance de la scène épinglée au haut de la fenêtre. La barre des mesures est repliée par défaut (seule sa
+   languette dépasse) : la scène utilise donc toute la hauteur ; si on déplie la barre à la main, elle passe par-dessus.
+   --elar-g / --elar-d (posées par le script) : distance de la section aux bords de la fenêtre. */
+@media (min-width: 900px) and (min-height: 540px) {
+  #chapitre-air { display: block; min-height: 0; padding-top: 0; padding-bottom: clamp(26px, 4vw, 48px); scroll-margin-top: var(--haut-scene, 8px); }
+  #chapitre-air .air-piste { --air-h: max(520px, calc(100vh - var(--haut-scene, 8px) - 6px)); --air-defile: clamp(160px, 38vh, 380px); height: calc(var(--air-h) + var(--air-defile)); }
+  @supports (height: 100svh) {   /* longueurs « petit écran » : la piste ne change pas de hauteur quand la barre d'adresse se range */
+    #chapitre-air .air-piste { --air-h: max(520px, calc(100svh - var(--haut-scene, 8px) - 6px)); --air-defile: clamp(160px, 38svh, 380px); }
+  }
+  #chapitre-air .air-scene {
+    position: sticky; top: var(--haut-scene, 8px); box-sizing: border-box; height: var(--air-h);
+    display: flex; flex-direction: column; gap: 10px; padding: 16px 0 10px;
+  }
+  /* en-tête compact : grand numéro à gauche, titre et consigne à droite */
+  #chapitre-air .bloc-tete { position: static; flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: clamp(16px, 2.4vw, 30px); align-items: center; }
+  #chapitre-air .numero-chapitre { grid-row: 1 / span 2; margin: 0; display: grid; grid-template-columns: auto auto; justify-content: start; align-items: baseline; gap: 0 10px; }
+  #chapitre-air .numero-chapitre .n { font-size: clamp(2.6rem, 4.4vw, 3.6rem); }
+  #chapitre-air .numero-chapitre .accroche { display: none; }
+  #chapitre-air .numero-chapitre::after { grid-column: 1 / -1; margin-top: 6px; }
+  #chapitre-air .bloc-tete h2 { grid-column: 2; margin: 0; font-size: clamp(1.5rem, 2.5vw, 2.1rem); }
+  #chapitre-air .bloc-tete h2 .u { display: inline; margin: 0 0 0 .7em; }
+  #chapitre-air .bloc-tete .note { grid-column: 2; max-width: none; margin-top: 4px; font-size: .84rem; line-height: 1.35; }
+  /* le corps prend toute la hauteur restante : outils, lecture, graphe (qui s'étire), aperçu */
+  #chapitre-air .air-scene > .bloc-corps { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+  #chapitre-air .outils-graphe { flex: none; margin: 0 0 8px; align-items: center; }
+  #chapitre-air .outils-graphe .puces { flex: 0 1 auto; }
+  #chapitre-air .comparer { flex: 1 1 auto; justify-content: flex-end; }
+  #chapitre-air .lecture-graphe { flex: none; margin: 0 0 8px; }
+  #chapitre-air .zone-graphe { flex: 1 1 0; height: auto; min-height: 150px; }
+  #chapitre-air .graphe-nav { flex: none; margin-top: 8px; }
+  /* Le corps de la scène (mesures cochées, lecture, graphe, aperçu) s'élargit d'un bloc : tout reste aligné sur le graphe. */
+  #chapitre-air .air-scene > .bloc-corps { margin-left: calc(var(--p, 0) * (96px - var(--elar-g, 96px))); margin-right: calc(var(--p, 0) * (var(--gouttiere) - var(--elar-d, 0px))); contain: layout style; }   /* contain : la largeur qui change ne fait pas recalculer le reste de la page */
   /* Pendant que la largeur change, le graphe n'est pas redessiné à chaque image : son dessin est étiré (GPU), puis redessiné net d'un coup à l'arrêt */
   #chapitre-air #graphe-air { transform-origin: 0 0; }
   #chapitre-air.largeur-gele #graphe-air { will-change: transform; }
-  #chapitre-air .zone-graphe { contain: layout style; }   /* la largeur qui change ne fait pas recalculer le reste de la page */
+  #chapitre-air .air-suite { padding-top: 6px; }
+}
+/* Fenêtre peu haute : la consigne du titre cède sa place au graphe */
+@media (min-width: 900px) and (min-height: 540px) and (max-height: 820px) {
+  #chapitre-air .bloc-tete .note { display: none; }
+  #chapitre-air .air-scene { padding-top: 12px; gap: 8px; }
+}
+/* Pas de scène épinglée (écran étroit ou très peu haut) : les blocs s'empilent, le graphe a une hauteur proportionnée à l'écran */
+@media (max-width: 899px), (max-height: 539px) {
+  #chapitre-air { grid-template-columns: 1fr; }
+  #chapitre-air .air-piste, #chapitre-air .air-scene { display: contents; }
+  #chapitre-air .zone-graphe { height: clamp(250px, 46svh, 440px); }
 }
 
 @media (min-width: 900px) {

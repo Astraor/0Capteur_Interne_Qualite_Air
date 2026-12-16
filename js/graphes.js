@@ -241,13 +241,18 @@ function fixerHauteurLecture(chart) {
     ecrireLecture(chart, i);
     h = Math.max(h, cadre.getBoundingClientRect().height);
   });
-  // Pire cas : chaque mesure avec ses trois sources (capteur, station, modèle expérimental). La hauteur ne dépend donc
-  // ni des interrupteurs ni des courbes cochées : activer ou couper une option ne fait plus bouger le graphe.
-  const plein = lecturePleine(chart, cadre);
+  // Page en colonne (téléphone, tablette) : pire cas, chaque mesure avec ses trois sources (capteur, station, modèle
+  // expérimental). La hauteur ne dépend donc ni des interrupteurs ni des courbes cochées : activer ou couper une option ne
+  // fait plus bouger le graphe. En SCÈNE (ordinateur : le graphe prend toute la hauteur que la lecture lui laisse), on réserve
+  // seulement ce que les interrupteurs actuels peuvent afficher : un cadre de 190 px presque vide mangeait la place du graphe.
+  // Changer un interrupteur redessine le graphe, qui se cale alors sur la nouvelle hauteur de la lecture.
+  const enScene = !!(window.matchMedia && window.matchMedia("(min-width: 900px) and (min-height: 540px)").matches) && !!cadre.closest(".air-scene");
+  const plein = enScene ? null : lecturePleine(chart, cadre);
   if (plein) { ecrireLecture(plein, 0); h = Math.max(h, cadre.getBoundingClientRect().height); }
   // et la ligne « pic local » en plus (elle n'apparaît qu'au-dessus d'un pic : sans elle, la réserve était dépassée la première
   // fois qu'on passait sur un pic, et le cadre grandissait en poussant le graphe)
-  if (chart.canvas && chart.canvas.id === "graphe-air") { const note = el("p", "lg-pic", trad("pic.lecture")); cadre.append(note); h = Math.max(h, cadre.getBoundingClientRect().height); note.remove(); }
+  const optionPics = document.getElementById("option-pics");
+  if (chart.canvas && chart.canvas.id === "graphe-air" && (!enScene || (optionPics && !optionPics.hidden))) { const note = el("p", "lg-pic", trad("pic.lecture")); cadre.append(note); h = Math.max(h, cadre.getBoundingClientRect().height); note.remove(); }
   chart.__idx = undefined;
   ecrireLecture(chart, sauve);
   cadre.style.minHeight = Math.ceil(h) + "px";
@@ -278,14 +283,21 @@ function ecrireLecture(chart, idx) {
   chart.__idx = idx;
   cadre.replaceChildren();
   const affiches = chart.data.datasets.filter((d, i) => chart.isDatasetVisible(i));
-  cadre.classList.toggle("vide", idx == null || !affiches.length);
+  cadre.classList.toggle("vide", !affiches.length);
   if (!affiches.length) { cadre.textContent = trad("graphe.aucune_serie"); return; }
-  if (idx == null) {
-    cadre.textContent = trad(ecranTactile() ? "graphe.aide_tactile" : "graphe.aide_souris");
-    rehausserLecture(cadre);
-    return;
+  // Au repos (rien de survolé), le cadre n'est plus un cadre vide qui explique quoi faire : il affiche la DERNIÈRE mesure du
+  // graphe, avec la consigne en petit sur la même ligne que l'heure. Ainsi les valeurs sont lisibles dès l'arrivée sur le
+  // graphe, et le cadre garde la même forme (donc la même hauteur) qu'au survol.
+  const repos = idx == null;
+  if (repos) {
+    idx = chart.data.labels.length - 1;
+    while (idx > 0 && !affiches.some(d => d.data[idx] != null)) idx--;
   }
-  cadre.append(el("div", "lg-titre", chart.data.labels[idx]));
+  cadre.classList.toggle("repos", repos);
+  const titre = el("div", "lg-titre");
+  titre.append(el("span", "", repos ? trad("graphe.lecture_derniere", { heure: chart.data.labels[idx] }) : chart.data.labels[idx]));
+  if (repos) titre.append(el("span", "lg-astuce", trad(ecranTactile() ? "graphe.aide_tactile" : "graphe.aide_souris")));
+  cadre.append(titre);
   let picVu = false;
   // Station ou modèle expérimental affichés : une ligne par mesure, une colonne par source (capteur, station,
   // modèle expérimental). En vrac, une dizaine de valeurs s'entassaient et débordaient du cadre.

@@ -491,7 +491,6 @@ function initZoomGraphe(id) {
   canvas.addEventListener("pointerdown", e => {
     const chart = graphe();
     if (!chart || e.pointerType !== "mouse" || e.button !== 0) return;
-    if (!molette) return;     // graphe pas encore activé : ce premier clic sert seulement à l'activer (pas de sélection involontaire)
     const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, zone = chart.chartArea;
     if (x < zone.left || x > zone.right || y < zone.top || y > zone.bottom) return;
     choix = { x0: x, x1: x, pointeur: e.pointerId };
@@ -566,7 +565,7 @@ function initZoomGraphe(id) {
   }
   canvas.addEventListener("pointerup", finChoix);
   canvas.addEventListener("pointercancel", e => { if (choix && e.pointerId === choix.pointeur) { choix = null; selection.hidden = true; } });
-  canvas.addEventListener("dblclick", () => { const chart = graphe(); if (molette && chart && zooms[id]) { delete zooms[id]; rafraichirVue(chart); } });
+  canvas.addEventListener("dblclick", () => { const chart = graphe(); if (chart && zooms[id]) { delete zooms[id]; rafraichirVue(chart); } });
   // dernière position de la souris sur le graphe (pour relire la valeur sous le curseur après un zoom sans bouger)
   const noterSouris = e => {
     const chart = graphe();
@@ -577,45 +576,26 @@ function initZoomGraphe(id) {
   canvas.addEventListener("pointermove", noterSouris);
   canvas.addEventListener("pointerenter", noterSouris);
   canvas.addEventListener("pointerleave", () => { const chart = graphe(); if (chart) chart.__souris = null; });
-  // Molette : le graphe occupe maintenant toute la largeur de la page, une molette qui zoomerait en permanence empêcherait de
-  // descendre. La molette fait donc DÉFILER LA PAGE, comme partout. Pour zoomer à la molette ou choisir une plage en
-  // glissant, on CLIQUE d'abord sur le graphe : il est alors « actif » (cadre en pointillés). On en sort en faisant sortir la
-  // souris du graphe, et seulement ainsi (Échap garde son rôle habituel, comme quitter le plein écran). Une étiquette noire
-  // l'indique en haut à droite : « Cliquez pour activer » au survol, puis « Graphe actif » une fois dedans. Le pincement du
-  // pavé tactile (qui arrive avec Ctrl) et Ctrl + molette zooment toujours ; sur écran tactile, rien de tout cela.
+  // Souris : plus d'étape « cliquer pour activer ». Glisser sur le graphe choisit une plage, un double-clic revoit tout,
+  // Ctrl + molette (ou le pincement du pavé tactile) zooment autour du curseur, et les boutons − / + / Tout voir sont
+  // toujours sous le graphe. La molette seule fait défiler la page, comme partout ; l'interrupteur « Molette »
+  // (sous le graphe) la fait zoomer à la place tant qu'on est sur le graphe : il reste réglé jusqu'à un nouveau clic dessus,
+  // sans jamais exiger de cliquer ailleurs pour en sortir. Sur écran tactile, rien de tout cela (aperçu et doigts).
   const zone = canvas.parentElement;
-  const etiquette = el("span", "molette-etat");
-  etiquette.setAttribute("aria-hidden", "true");
-  zone.append(etiquette);
-  // Bandeau « graphe actif » : hors du graphe, sous lui, pour ne cacher aucune courbe
-  const bandeau = el("p", "bandeau-actif");
-  bandeau.setAttribute("aria-hidden", "true");
-  zone.after(bandeau);
   let molette = false;
-  // « Cliquez pour activer » est affiché tout le temps tant que le graphe n'est pas actif (même souris ailleurs), sauf sur
-  // écran tactile ; le cadre bleu, lui, n'apparaît qu'au survol.
-  let survol = false;
+  const boutonMolette = nav.querySelector(".zb-molette");
   const afficherEtat = () => {
     const souris = !ecranTactile();
+    if (!souris) molette = false;
     zone.classList.toggle("molette-active", molette);
-    zone.classList.toggle("molette-invite", !molette && souris);
-    zone.classList.toggle("molette-survol", !molette && survol);
-    etiquette.textContent = molette ? "" : souris ? trad("graphe.molette_astuce") : "";
-    bandeau.textContent = molette ? trad("graphe.molette_actif") : "";
-    // le graphe actif prend toute la largeur de la page (voir initGrapheLarge) ; il se resserre en le quittant
-    if (canvas.id === "graphe-air") window.dispatchEvent(new CustomEvent("graphe-actif", { detail: molette }));
+    if (boutonMolette) {
+      boutonMolette.hidden = !souris;
+      boutonMolette.setAttribute("aria-pressed", String(molette));
+      const point = boutonMolette.querySelector(".zb-mode");
+      if (point) point.classList.toggle("actif", molette);
+    }
   };
-  canvas.addEventListener("pointerenter", e => { if (e.pointerType === "mouse") { survol = true; afficherEtat(); } });
-  canvas.addEventListener("click", () => { if (!ecranTactile()) { molette = true; afficherEtat(); } });
-  // La souris peut quitter le graphe : il reste actif (large). On en sort par un clic n'importe où ailleurs sur la page,
-  // sauf sur le bandeau du haut et sa languette, ni sur le graphe lui-même et ses boutons de zoom.
-  canvas.addEventListener("pointerleave", () => { survol = false; afficherEtat(); });
-  document.addEventListener("click", e => {
-    if (!molette) return;
-    const t = e.target;
-    if (!(t instanceof Element) || t.closest(".zone-graphe, .graphe-nav, #mesures, #barre-pliage, .bandeau-actif")) return;
-    molette = false; afficherEtat();
-  });
+  if (boutonMolette) boutonMolette.addEventListener("click", () => { molette = !molette; afficherEtat(); });
   afficherEtat();
   I18N.surChangement(afficherEtat);
   canvas.addEventListener("wheel", e => {

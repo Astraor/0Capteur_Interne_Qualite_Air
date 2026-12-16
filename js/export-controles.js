@@ -746,28 +746,38 @@ function initChiffresReel() {
 // Section masquée (l'introduction, aux visites suivantes) : on retombe sur la première section suivante qui est affichée.
 // Pas de retour si l'adresse contient un #lien.
 // ---------- Graphe sur toute la largeur (ordinateur) ----------
-// La largeur du graphe du chapitre 03 est liée au CLIC : quand le graphe est actif (clic dedans), --p (0 à 1) grandit et
-// le graphe s'étire jusqu'aux bords de la fenêtre ; il se resserre quand on en sort. Plus rien n'est recalculé au défilement. La hauteur ne
-// change jamais (la page ne saute pas). Redessiner Chart.js à chaque image serait lourd (texte, courbes, aperçu) : pendant
-// le mouvement, son dessin est donc simplement étiré (transformation GPU) et le redessin net n'a lieu qu'une fois, quand
-// la largeur ne bouge plus (60 ms). Les mouvements d'aller-retour sont absorbés : on ne fait que suivre une valeur.
+// Le graphe du chapitre 03 grandit avec le DÉFILEMENT, comme les chiffres de l'introduction : la scène du graphe est
+// épinglée en haut de la fenêtre (voir « Chapitre du graphe (03), en scène » dans css/controle.css) et, pendant que la
+// piste défile derrière elle, --p (0 à 1) grandit : le graphe s'étire jusqu'aux bords de la fenêtre. En remontant, il se
+// resserre. Aucun clic n'est nécessaire. La hauteur ne change jamais (la page ne saute pas). Redessiner Chart.js à chaque
+// image serait lourd (texte, courbes, aperçu) : pendant le mouvement, son dessin est donc simplement étiré (transformation
+// GPU) et le redessin net n'a lieu qu'une fois, quand la largeur ne bouge plus (60 ms). Les à-coups de la molette sont
+// absorbés : on ne fait que suivre une valeur.
 function initGrapheLarge() {
   const section = document.getElementById("chapitre-air");
-  const pc = window.matchMedia ? window.matchMedia("(min-width: 1000px) and (hover: hover) and (pointer: fine)") : null;
+  const pc = window.matchMedia ? window.matchMedia("(min-width: 900px) and (min-height: 540px)") : null;
   const main = document.querySelector("main");
   const canvas = document.getElementById("graphe-air");
-  if (!section || !pc || !main || !canvas) return;
+  const piste = document.getElementById("air-piste");
+  if (!section || !pc || !main || !canvas || !piste) return;
   const sobre = () => document.documentElement.classList.contains("mouvement-reduit");
-  let p = 0, appliquee = 0, raf = 0, calme = 0, gele = false, dernierT = 0, actif = false;
+  let p = 0, appliquee = 0, raf = 0, calme = 0, gele = false, dernierT = 0;
+  let hautScene = 8;       // où la scène s'épingle (--haut-scene, CSS), relu à chaque changement de taille
   const regler = () => {   // bords de la fenêtre par rapport au contenu normal de la page (mesurés sur <main>)
     const cs = getComputedStyle(main), r = main.getBoundingClientRect();
+    hautScene = parseFloat(getComputedStyle(section).getPropertyValue("--haut-scene")) || 8;
     section.style.setProperty("--elar-g", Math.max(0, r.left + parseFloat(cs.paddingLeft)) + "px");
     section.style.setProperty("--elar-d", Math.max(0, document.documentElement.clientWidth - (r.right - parseFloat(cs.paddingRight))) + "px");
   };
-  // progression voulue d'après la position du chapitre : 1 quand son centre est à moins de 0,35 écran du centre de l'écran,
-  // 0 quand il est à plus de 0,75 écran, courbe douce entre les deux
+  // progression voulue d'après le défilement : 0 tant que la scène n'est pas épinglée, 1 aux trois quarts de la course
+  // de la piste, courbe douce entre les deux
   const voulue = () => {
-    return (!pc.matches || section.hidden || !actif) ? 0 : 1;
+    if (!pc.matches || section.hidden) return 0;
+    const defile = hautScene - piste.getBoundingClientRect().top;     // pixels défilés depuis l'épinglage
+    const scene = piste.firstElementChild;
+    const course = Math.max(1, piste.offsetHeight - (scene ? scene.offsetHeight : 0));   // longueur de défilement de la piste, scène épinglée
+    const q = Math.max(0, Math.min(1, defile / (course * 0.75)));
+    return q * q * (3 - 2 * q);
   };
   // Chart.js appelle chart.resize() à chaque changement de largeur : suspendu pendant le mouvement. (Le graphe est
   // détruit et recréé à chaque redessin : on s'assure à chaque image que celui en cours est bien suspendu.)
@@ -838,10 +848,17 @@ function initGrapheLarge() {
     if (!raf) raf = requestAnimationFrame(image);
   };
   regler();
-  window.addEventListener("graphe-actif", e => { actif = !!e.detail; lancer(); });   // clic dans le graphe : il s'élargit ; on en sort : il se resserre
+  let vuePrec = -1;
+  window.addEventListener("scroll", () => {
+    const v = voulue();
+    if (Math.abs(v - vuePrec) < 0.0005 && p === v) return;   // rien à suivre (graphe déjà en place, ou page loin de la scène)
+    vuePrec = v;
+    lancer();
+  }, { passive: true });
   window.addEventListener("resize", () => { regler(); lancer(); });
   const change = () => lancer();
   if (pc.addEventListener) pc.addEventListener("change", change); else if (pc.addListener) pc.addListener(change);
+  window.addEventListener("load", change);
   lancer();
 }
 
