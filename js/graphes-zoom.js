@@ -578,31 +578,12 @@ function initZoomGraphe(id) {
   canvas.addEventListener("pointerleave", () => { const chart = graphe(); if (chart) chart.__souris = null; });
   // Souris : plus d'étape « cliquer pour activer ». Glisser sur le graphe choisit une plage, un double-clic revoit tout,
   // Ctrl + molette (ou le pincement du pavé tactile) zooment autour du curseur, et les boutons − / + / Tout voir sont
-  // toujours sous le graphe. La molette seule fait défiler la page, comme partout ; l'interrupteur « Molette »
-  // (sous le graphe) la fait zoomer à la place tant qu'on est sur le graphe : il reste réglé jusqu'à un nouveau clic dessus,
-  // sans jamais exiger de cliquer ailleurs pour en sortir. Sur écran tactile, rien de tout cela (aperçu et doigts).
-  const zone = canvas.parentElement;
-  let molette = false;
-  const boutonMolette = nav.querySelector(".zb-molette");
-  const afficherEtat = () => {
-    const souris = !ecranTactile();
-    if (!souris) molette = false;
-    zone.classList.toggle("molette-active", molette);
-    if (boutonMolette) {
-      boutonMolette.hidden = !souris;
-      boutonMolette.setAttribute("aria-pressed", String(molette));
-      const point = boutonMolette.querySelector(".zb-mode");
-      if (point) point.classList.toggle("actif", molette);
-    }
-  };
-  if (boutonMolette) boutonMolette.addEventListener("click", () => { molette = !molette; afficherEtat(); });
-  afficherEtat();
-  I18N.surChangement(afficherEtat);
+  // toujours sous le graphe. La molette seule fait défiler la page, comme partout. Sur écran tactile : aperçu et doigts.
   canvas.addEventListener("wheel", e => {
     const chart = graphe();
     if (!chart) return;
     noterSouris(e);
-    if (!e.ctrlKey && !molette) return;   // défilement normal de la page
+    if (!e.ctrlKey) return;   // molette seule : défilement normal de la page
     // Zoom actif : jusqu'au bout, même quand tout est déjà affiché (ou au zoom maximal), la page ne défile pas.
     // Seul un geste surtout horizontal est laissé au navigateur.
     if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;

@@ -231,8 +231,6 @@ window.I18N_DICT.fr = {
   "graphe.aide_zoom_souris": "Glissez sur le graphe pour zoomer sur une plage · Ctrl + molette · double-clic pour tout voir",
   "graphe.aide_zoom_tactile": "Faites glisser la fenêtre de l'aperçu, ou ses bords, pour zoomer.",
   "graphe.lecture_derniere": "Dernière mesure du graphe · {heure}",
-  "graphe.molette_titre": "Zoomer avec la molette tant que la souris est sur le graphe (sinon, Ctrl + molette)",
-  "graphe.molette": "Zoom molette",
   "graphe.puces": "Mesures affichées sur le graphe",
   "graphe.resume_intro": "Résumé du graphique : {n} points, du {debut} au {fin}.",
   "graphe.resume_serie": "{nom} : dernière valeur {dernier} {unite}, minimum {min}, maximum {max}, moyenne {moy}.",

@@ -226,8 +226,6 @@ window.I18N_DICT.en = {
   "graphe.aide_zoom_souris": "Drag on the chart to zoom on a range · Ctrl + wheel · double-click to see everything",
   "graphe.aide_zoom_tactile": "Drag the overview window, or its edges, to zoom.",
   "graphe.lecture_derniere": "Latest point on the chart · {heure}",
-  "graphe.molette_titre": "Zoom with the mouse wheel while the pointer is over the chart (otherwise Ctrl + wheel)",
-  "graphe.molette": "Wheel zoom",
   "graphe.puces": "Readings shown on the chart",
   "graphe.resume_intro": "Chart summary: {n} points, from {debut} to {fin}.",
   "graphe.resume_serie": "{nom}: latest value {dernier} {unite}, minimum {min}, maximum {max}, average {moy}.",

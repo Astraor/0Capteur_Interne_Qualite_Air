@@ -157,10 +157,10 @@ const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 test("graphe 03 : les textes de la nouvelle interface existent dans les trois langues, les anciens ont disparu", () => {
   for (const l of ["fr", "en", "ja"]) {
     const d = dictionnaire(l);
-    for (const cle of ["graphe.molette", "graphe.molette_titre", "graphe.aide_zoom_souris", "graphe.aide_zoom_tactile", "graphe.lecture_derniere"])
+    for (const cle of ["graphe.aide_zoom_souris", "graphe.aide_zoom_tactile", "graphe.lecture_derniere"])
       assert.ok(typeof d[cle] === "string" && d[cle].length > 0, `${l} : ${cle}`);
     assert.ok(d["graphe.lecture_derniere"].includes("{heure}"), `${l} : {heure} dans graphe.lecture_derniere`);
-    for (const cle of ["graphe.molette_actif", "graphe.molette_astuce"]) assert.equal(d[cle], undefined, `${l} : ${cle} n'est plus utilisée`);
+    for (const cle of ["graphe.molette_actif", "graphe.molette_astuce", "graphe.molette", "graphe.molette_titre"]) assert.equal(d[cle], undefined, `${l} : ${cle} n'est plus utilisée`);
   }
 });
 test("graphe 03 : chaque clé de traduction du graphe utilisée dans index.html existe en FR, EN et JA", () => {
@@ -176,7 +176,7 @@ test("graphe 03 : la scène épinglée contient le graphe, la lecture est placé
   const nav = html.indexOf('data-graphe="graphe-air"'), suite = html.indexOf('class="air-suite"'), notes = html.indexOf('id="ref-etat"');
   assert.ok(piste > 0 && piste < scene && scene < graphe && graphe < nav && nav < suite && suite < notes);
   assert.ok(!html.includes("bandeau-actif") && !html.includes("molette-etat"), "plus de bandeau « cliquez pour activer »");
-  assert.ok(html.includes("zb-molette"), "interrupteur Molette présent");
+  assert.ok(!html.includes("zb-molette"), "pas de bouton Molette : Ctrl + molette suffit");
 });
 
 test("colocation : périodes lues du calibrage, bornes [début, fin[, période ouverte, périodes inconnues", () => {

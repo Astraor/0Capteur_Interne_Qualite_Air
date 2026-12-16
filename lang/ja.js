@@ -224,8 +224,6 @@ window.I18N_DICT.ja = {
   "graphe.aide_zoom_souris": "グラフ上でドラッグして範囲を拡大 · Ctrl + ホイール · ダブルクリックで全体表示",
   "graphe.aide_zoom_tactile": "概要の枠、またはその端をドラッグして拡大します。",
   "graphe.lecture_derniere": "グラフの最新値 · {heure}",
-  "graphe.molette_titre": "ポインターがグラフ上にある間、ホイールで拡大します（それ以外は Ctrl + ホイール）",
-  "graphe.molette": "ホイール拡大",
   "graphe.puces": "グラフに表示する測定項目",
   "graphe.resume_intro": "グラフの要約:{n}点、{debut}から{fin}まで。",
   "graphe.resume_serie": "{nom}:最新値 {dernier} {unite}、最小 {min}、最大 {max}、平均 {moy}。",
