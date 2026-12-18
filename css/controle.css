@@ -321,9 +321,9 @@ html.mouvement-reduit .aller-mesures { animation: none; }
    --elar-g / --elar-d (posées par le script) : distance de la section aux bords de la fenêtre. */
 @media (min-width: 900px) and (min-height: 540px) {
   #chapitre-air { display: block; min-height: 0; padding-top: 0; padding-bottom: clamp(26px, 4vw, 48px); scroll-margin-top: var(--haut-scene, 8px); }
-  #chapitre-air .air-piste { --air-h: max(520px, calc(100vh - var(--haut-scene, 8px) - 6px)); --air-defile: clamp(160px, 38vh, 380px); height: calc(var(--air-h) + var(--air-defile)); }
+  #chapitre-air .air-piste { --air-h: max(520px, calc(100vh - var(--haut-scene, 8px) - 6px)); --air-defile: clamp(220px, 52vh, 520px); height: calc(var(--air-h) + var(--air-defile)); }
   @supports (height: 100svh) {   /* longueurs « petit écran » : la piste ne change pas de hauteur quand la barre d'adresse se range */
-    #chapitre-air .air-piste { --air-h: max(520px, calc(100svh - var(--haut-scene, 8px) - 6px)); --air-defile: clamp(160px, 38svh, 380px); }
+    #chapitre-air .air-piste { --air-h: max(520px, calc(100svh - var(--haut-scene, 8px) - 6px)); --air-defile: clamp(220px, 52svh, 520px); }
   }
   #chapitre-air .air-scene {
     position: sticky; top: var(--haut-scene, 8px); box-sizing: border-box; height: var(--air-h);

@@ -790,6 +790,7 @@ function initGrapheLarge() {
   const canvas = document.getElementById("graphe-air");
   const piste = document.getElementById("air-piste");
   if (!section || !pc || !main || !canvas || !piste) return;
+  const FRAC = 0.6;        // part de la course où le graphe atteint sa largeur maximale ; le reste est un palier épinglé
   const sobre = () => document.documentElement.classList.contains("mouvement-reduit");
   let p = 0, appliquee = 0, raf = 0, calme = 0, gele = false, dernierT = 0;
   let hautScene = 8;       // où la scène s'épingle (--haut-scene, CSS), relu à chaque changement de taille
@@ -806,7 +807,7 @@ function initGrapheLarge() {
     const defile = hautScene - piste.getBoundingClientRect().top;     // pixels défilés depuis l'épinglage
     const scene = piste.firstElementChild;
     const course = Math.max(1, piste.offsetHeight - (scene ? scene.offsetHeight : 0));   // longueur de défilement de la piste, scène épinglée
-    const q = Math.max(0, Math.min(1, defile / (course * 0.75)));
+    const q = Math.max(0, Math.min(1, defile / (course * FRAC)));
     return q * q * (3 - 2 * q);
   };
   // Chart.js appelle chart.resize() à chaque changement de largeur : suspendu pendant le mouvement. (Le graphe est
@@ -880,14 +881,14 @@ function initGrapheLarge() {
   // ---------- Petit verrou à l'élargissement maximal ----------
   // Une fois le graphe déployé au maximum (q = 1), le défilement s'y arrête un court instant : molette, pavé tactile et
   // clavier ne dépassent pas ce point en un seul geste (et le même verrou retient aussi la remontée). Il reste bref et
-  // jamais piégeant : il se relâche après une pause du geste, ou au plus ~0,9 s, et un nouveau geste passe toujours.
+  // jamais piégeant : il se relâche après une pause du geste, ou au plus ~1,3 s, et un nouveau geste passe toujours.
   // Au doigt ou à la barre de défilement (défilement natif), un graphe laissé à mi-largeur est ramené doucement au plus
   // proche des deux états (resserré ou déployé) quand le mouvement s'arrête.
   const reperes = () => {
     const scene = piste.firstElementChild;
     const course = Math.max(1, piste.offsetHeight - (scene ? scene.offsetHeight : 0));
     const debut = window.scrollY + piste.getBoundingClientRect().top - hautScene;
-    return { debut, course, max: debut + course * 0.75 };
+    return { debut, course, max: debut + course * FRAC };
   };
   const verrouPossible = () => {
     const r = document.documentElement.classList;
@@ -920,9 +921,9 @@ function initGrapheLarge() {
     dernierWheel = t; dernierePoussee = force;
     // verrou en cours : retient la même direction (élan qui retombe compris), puis se relâche
     if (t < tenuJusqua && sens === tenuSens) {
-      const fraiche = pause && t - tenuDebut > 350;       // nouveau geste après une vraie pause : on laisse passer
-      const elan = !pause && decroit && t - tenuDebut < 900;
-      if (!fraiche && (elan || t - tenuDebut < 350)) { e.preventDefault(); return; }
+      const fraiche = pause && t - tenuDebut > 500;       // nouveau geste après une vraie pause : on laisse passer
+      const elan = !pause && decroit && t - tenuDebut < 1300;
+      if (!fraiche && (elan || t - tenuDebut < 500)) { e.preventDefault(); return; }
       tenuJusqua = 0;
     }
     const y = window.scrollY, r = reperes();
@@ -931,7 +932,7 @@ function initGrapheLarge() {
     if ((sens > 0 && y < r.max - 2 && y + pas >= r.max - 2 && y >= r.debut - 2) || (sens < 0 && y > r.max + 2 && y + pas <= r.max + 2 && y <= r.debut + r.course + 2)) {
       e.preventDefault();
       window.scrollTo({ top: Math.round(r.max), behavior: "instant" });
-      tenuSens = sens; tenuDebut = t; tenuJusqua = t + 900;
+      tenuSens = sens; tenuDebut = t; tenuJusqua = t + 1300;
     }
   }, { passive: false });
   window.addEventListener("keydown", e => {
@@ -962,7 +963,7 @@ function initGrapheLarge() {
     clearTimeout(minuterieSnap);
     minuterieSnap = setTimeout(() => {
       if (doigtPose || boutonPose || animVerrou || !verrouPossible() || performance.now() - geste > 1800) return;   // seulement après un geste de la personne
-      const r = reperes(), q = (window.scrollY - r.debut) / (r.course * 0.75);
+      const r = reperes(), q = (window.scrollY - r.debut) / (r.course * FRAC);
       if (q > 0.04 && q < 0.96) allerDoucement(Math.round(q < 0.5 ? r.debut : r.max));
     }, 220);
   }, { passive: true });
