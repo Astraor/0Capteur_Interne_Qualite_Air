@@ -492,7 +492,7 @@ window.I18N_DICT.fr = {
   "pied.version": "Version en ligne :",
   "pied.version_attente": "mise en ligne de {sha} en cours",
   "pied.version_nouvelle": "nouvelle version en ligne : rechargez la page",
-  "pied.version_a_jour": "à jour",
+  "pied.version_actualise": "actualisé",
   "pied.haut": "Haut de page <span aria-hidden='true'>↑</span>",
 
   /* ---------- Récap’air (js/recap.js) : bilan de l’année ou des 7 derniers jours, en story ---------- */

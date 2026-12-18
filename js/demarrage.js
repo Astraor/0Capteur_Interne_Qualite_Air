@@ -285,7 +285,7 @@ function initRecap() {
 // version.json est généré à chaque publication (workflow pages.yml) : il contient le commit réellement servi par
 // GitHub Pages. On le compare au dernier commit de GitHub : s'ils diffèrent, la mise en ligne est encore en cours.
 const DEPOT_GITHUB = "Astraor/0Capteur_Interne_Qualite_Air";
-const versionSite = { sha: "", date: "", attente: "", chargee: "", etat: "" };
+const versionSite = { sha: "", date: "", attente: "", chargee: "", etat: "", releve: 0 };
 function ecrireVersion() {
   const p = document.getElementById("pied-version");
   if (!p) return;
@@ -305,12 +305,48 @@ function ecrireVersion() {
   lien.style.fontFamily = "var(--mono)";
   p.append(trad("pied.version") + " ", lien);
   if (quand) p.append(" · " + quand);
-  if (versionSite.etat) p.append(" · " + trad(versionSite.etat));
+  if (versionSite.etat === "pied.version_nouvelle") p.append(" · " + trad(versionSite.etat));
+  if (versionSite.releve) {
+    const age = document.createElement("span");
+    age.id = "pied-version-age";
+    p.append(" · ", age);
+    ecrireAgeVersion();
+  }
   if (versionSite.attente) p.append(" · " + trad("pied.version_attente", { sha: versionSite.attente.slice(0, 7) }));
   p.hidden = false;
 }
 // Bouton d'actualisation du pied de page : relit seulement version.json (sans cache) et met à jour le numéro affiché.
 // Aucun rechargement de la page ni des données ; si le site publié est plus récent que celui chargé, le texte l'indique.
+// « actualisé il y a … » : compte la dernière lecture de version.json, manuelle (flèche) ou automatique (toutes les 5 min).
+function ecrireAgeVersion() {
+  const el = document.getElementById("pied-version-age");
+  if (!el || !versionSite.releve) return;
+  const s = Math.max(0, Math.round((Date.now() - versionSite.releve) / 1000));
+  const [n, unite] = s < 60 ? [s, "second"] : s < 3600 ? [Math.floor(s / 60), "minute"] : [Math.floor(s / 3600), "hour"];
+  let txt;
+  try { txt = new Intl.RelativeTimeFormat(I18N.locale(), { numeric: "always" }).format(-n, unite); }
+  catch (e) { txt = n + " " + unite; }
+  el.textContent = trad("pied.version_actualise") + " " + txt;
+}
+setInterval(ecrireAgeVersion, 5000);
+// Relecture automatique de version.json : même effet que la flèche, sans animation, tant que la page est visible.
+async function relireVersionAuto() {
+  if (document.hidden || versionEnCours || !versionSite.sha) return;
+  try {
+    const r = await fetch("version.json?t=" + Date.now(), { cache: "no-store" });
+    const j = r.ok ? await r.json() : null;
+    if (j && typeof j.sha === "string" && /^[0-9a-f]{7,40}$/.test(j.sha)) appliquerVersion(j);
+  } catch (e) { /* hors ligne */ }
+}
+setInterval(relireVersionAuto, 300000);
+function appliquerVersion(j) {
+  versionSite.sha = j.sha; versionSite.date = j.date || "";
+  if (!versionSite.chargee) versionSite.chargee = j.sha;
+  versionSite.etat = j.sha === versionSite.chargee ? "" : "pied.version_nouvelle";
+  if (j.sha === versionSite.chargee && versionSite.attente && versionSite.attente.startsWith(j.sha.slice(0, 7))) versionSite.attente = "";
+  versionSite.releve = Date.now();
+  ecrireVersion();
+}
 let versionEnCours = false;
 async function actualiserVersion(bouton) {
   if (versionEnCours) return;
@@ -321,11 +357,7 @@ async function actualiserVersion(bouton) {
     const r = await fetch("version.json?t=" + Date.now(), { cache: "no-store" });
     const j = r.ok ? await r.json() : null;
     if (j && typeof j.sha === "string" && /^[0-9a-f]{7,40}$/.test(j.sha)) {
-      versionSite.sha = j.sha; versionSite.date = j.date || "";
-      if (!versionSite.chargee) versionSite.chargee = j.sha;
-      versionSite.etat = j.sha === versionSite.chargee ? "pied.version_a_jour" : "pied.version_nouvelle";
-      if (j.sha === versionSite.chargee) versionSite.attente = versionSite.attente && versionSite.attente.startsWith(j.sha.slice(0, 7)) ? "" : versionSite.attente;
-      ecrireVersion();
+      appliquerVersion(j);
     }
   } catch (e) { /* hors ligne : on garde l'affichage actuel */ }
   setTimeout(() => { bouton.classList.remove("tourne"); versionEnCours = false; }, Math.max(0, 600 - (Date.now() - debut)));
@@ -349,7 +381,7 @@ async function initVersion() {
     if (!r.ok) return;
     const j = await r.json();
     if (!j || typeof j.sha !== "string" || !/^[0-9a-f]{7,40}$/.test(j.sha)) return;
-    versionSite.sha = j.sha; versionSite.date = j.date || ""; versionSite.chargee = j.sha;
+    versionSite.sha = j.sha; versionSite.date = j.date || ""; versionSite.chargee = j.sha; versionSite.releve = Date.now();
     ecrireVersion();
   } catch (e) { return; }
   // Dernier commit de GitHub : différent de celui qui est servi = mise en ligne en cours.

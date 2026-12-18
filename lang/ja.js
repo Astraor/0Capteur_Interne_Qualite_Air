@@ -481,7 +481,7 @@ window.I18N_DICT.ja = {
   "pied.version": "公開中のバージョン:",
   "pied.version_attente": "{sha} を公開中",
   "pied.version_nouvelle": "新しいバージョンが公開されています。ページを再読み込みしてください",
-  "pied.version_a_jour": "最新です",
+  "pied.version_actualise": "更新:",
   "pied.haut": "ページの先頭へ <span aria-hidden='true'>↑</span>",
 
   /* ---------- Récap’air（js/recap.js）：1年または直近7日間のふりかえり ---------- */
