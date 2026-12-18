@@ -486,6 +486,8 @@ window.I18N_DICT.en = {
   "pied.outils": "Chart.js 4.4.1 · Archivo, Chivo Mono, Cinzel Decorative",
   "pied.version": "Live version:",
   "pied.version_attente": "{sha} is being published",
+  "pied.version_nouvelle": "new version online: reload the page",
+  "pied.version_a_jour": "up to date",
   "pied.haut": "Back to top <span aria-hidden='true'>↑</span>",
 
   /* ---------- Récap’air (js/recap.js): year or last 7 days in review, as a story ---------- */

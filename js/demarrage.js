@@ -285,7 +285,7 @@ function initRecap() {
 // version.json est généré à chaque publication (workflow pages.yml) : il contient le commit réellement servi par
 // GitHub Pages. On le compare au dernier commit de GitHub : s'ils diffèrent, la mise en ligne est encore en cours.
 const DEPOT_GITHUB = "Astraor/0Capteur_Interne_Qualite_Air";
-const versionSite = { sha: "", date: "", attente: "" };
+const versionSite = { sha: "", date: "", attente: "", chargee: "", etat: "" };
 function ecrireVersion() {
   const p = document.getElementById("pied-version");
   if (!p) return;
@@ -305,9 +305,35 @@ function ecrireVersion() {
   lien.style.fontFamily = "var(--mono)";
   p.append(trad("pied.version") + " ", lien);
   if (quand) p.append(" · " + quand);
+  if (versionSite.etat) p.append(" · " + trad(versionSite.etat));
   if (versionSite.attente) p.append(" · " + trad("pied.version_attente", { sha: versionSite.attente.slice(0, 7) }));
   p.hidden = false;
 }
+// Bouton d'actualisation du pied de page : relit seulement version.json (sans cache) et met à jour le numéro affiché.
+// Aucun rechargement de la page ni des données ; si le site publié est plus récent que celui chargé, le texte l'indique.
+let versionEnCours = false;
+async function actualiserVersion(bouton) {
+  if (versionEnCours) return;
+  versionEnCours = true;
+  bouton.classList.add("tourne");
+  const debut = Date.now();
+  try {
+    const r = await fetch("version.json?t=" + Date.now(), { cache: "no-store" });
+    const j = r.ok ? await r.json() : null;
+    if (j && typeof j.sha === "string" && /^[0-9a-f]{7,40}$/.test(j.sha)) {
+      versionSite.sha = j.sha; versionSite.date = j.date || "";
+      if (!versionSite.chargee) versionSite.chargee = j.sha;
+      versionSite.etat = j.sha === versionSite.chargee ? "pied.version_a_jour" : "pied.version_nouvelle";
+      if (j.sha === versionSite.chargee) versionSite.attente = versionSite.attente && versionSite.attente.startsWith(j.sha.slice(0, 7)) ? "" : versionSite.attente;
+      ecrireVersion();
+    }
+  } catch (e) { /* hors ligne : on garde l'affichage actuel */ }
+  setTimeout(() => { bouton.classList.remove("tourne"); versionEnCours = false; }, Math.max(0, 600 - (Date.now() - debut)));
+}
+document.addEventListener("click", e => {
+  const b = e.target && e.target.closest && e.target.closest("#pied-actualiser");
+  if (b) actualiserVersion(b);
+});
 // Résolue quand le pied de page entre dans l'écran (tout de suite si le navigateur ne sait pas l'observer).
 function piedVisible() {
   const pied = document.querySelector("footer");
@@ -323,7 +349,7 @@ async function initVersion() {
     if (!r.ok) return;
     const j = await r.json();
     if (!j || typeof j.sha !== "string" || !/^[0-9a-f]{7,40}$/.test(j.sha)) return;
-    versionSite.sha = j.sha; versionSite.date = j.date || "";
+    versionSite.sha = j.sha; versionSite.date = j.date || ""; versionSite.chargee = j.sha;
     ecrireVersion();
   } catch (e) { return; }
   // Dernier commit de GitHub : différent de celui qui est servi = mise en ligne en cours.
