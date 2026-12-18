@@ -43,3 +43,32 @@ document.addEventListener("error", function (e) {
   if (!el || !el.id) return;
   if (el.id === "chartjs") window.__chartKO = true;
 }, true);
+/* Version du site sur l'écran de chargement : numéro du commit publié, lu dans version.json (écrit à chaque déploiement
+   par le workflow pages.yml). Silencieux si le fichier est absent (aperçu local). */
+(function () {
+  fetch("version.json?t=" + Date.now(), { cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+    if (!j || typeof j.sha !== "string" || !/^[0-9a-f]{7,40}$/.test(j.sha)) return;
+    function ecrire() {
+      var el = document.getElementById("chargement-version");
+      if (el) { el.textContent = "v" + j.sha.slice(0, 7); el.hidden = false; }
+      var pied = document.getElementById("pied-actualiser");
+      if (pied) pied.hidden = false;
+    }
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", ecrire); else ecrire();
+  }).catch(function () {});
+})();
+/* Actualisation manuelle (pied de page) : vide les caches du navigateur et des éventuels service workers, puis recharge
+   la page avec un paramètre unique pour contourner le cache HTTP. */
+document.addEventListener("click", function (e) {
+  var b = e.target && e.target.closest && e.target.closest("#pied-actualiser");
+  if (!b) return;
+  b.classList.add("tourne");
+  var taches = [];
+  try { if (window.caches) taches.push(caches.keys().then(function (k) { return Promise.all(k.map(function (n) { return caches.delete(n); })); })); } catch (x) {}
+  try { if (navigator.serviceWorker) taches.push(navigator.serviceWorker.getRegistrations().then(function (r) { return Promise.all(r.map(function (g) { return g.unregister(); })); })); } catch (x) {}
+  Promise.all(taches).catch(function () {}).then(function () {
+    var u = new URL(location.href);
+    u.searchParams.set("actu", Date.now());
+    location.replace(u.toString());
+  });
+});

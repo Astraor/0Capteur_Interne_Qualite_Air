@@ -66,3 +66,8 @@ html.mouvement-reduit .pied-statut .point .onde .anneau { display: none; }
 .pied-logo { flex: none; display: block; width: 1.25em; height: 1.25em; border-radius: 14%; box-shadow: 0 0 0 1px rgba(242, 244, 240, .14); }
 .haut { font-size: .85rem; font-weight: 700; font-stretch: 115%; text-decoration: none; border-bottom: 2px solid currentColor; padding-bottom: 3px; }
 @media (max-width: 560px) { .pied-annee { margin-left: 0 !important; flex-basis: 100%; order: 3; } }
+.pied-actualiser { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; margin: 4px 0 0; border: 1px solid rgba(242, 244, 240, .25); border-radius: 50%; background: none; color: rgba(242, 244, 240, .6); cursor: pointer; transition: color .2s, border-color .2s; }
+.pied-actualiser[hidden] { display: none; }
+.pied-actualiser:hover, .pied-actualiser:focus-visible { color: #fff; border-color: rgba(242, 244, 240, .6); }
+.pied-actualiser.tourne svg { animation: tourne-act .8s linear infinite; }
+@keyframes tourne-act { to { transform: rotate(360deg); } }

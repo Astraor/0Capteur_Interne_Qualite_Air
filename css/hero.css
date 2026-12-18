@@ -190,6 +190,7 @@ html.charge-fin .chargement-led .module-led { transform: scale(1.04); }
 .chargement-barre { width: min(60vw, 320px); height: 3px; border-radius: 2px; background: rgba(242, 244, 240, .14); overflow: hidden; margin-top: -8px; }
 .chargement-barre i { display: block; height: 100%; width: 0; background: var(--cyan, #2ee6d3); transition: width .35s ease; }
 .chargement-n { margin: -10px 0 0; font: 500 .68rem/1 var(--mono); letter-spacing: .12em; color: rgba(242, 244, 240, .4); min-height: .7rem; }
+.chargement-version { position: absolute; left: max(14px, env(safe-area-inset-left)); bottom: max(10px, env(safe-area-inset-bottom)); margin: 0; font: 500 .62rem/1 var(--mono); letter-spacing: .08em; color: rgba(242, 244, 240, .32); pointer-events: none; user-select: none; }
 @keyframes led-entree { from { opacity: 0; transform: scale(.94); } }
 @media print { .chargement-led { display: none !important; } }
 /* Dès que le bandeau commence à se ranger (défilement), le bouton disparaît et le doigt redevient libre. */
