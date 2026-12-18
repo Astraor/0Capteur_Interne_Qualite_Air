@@ -377,14 +377,18 @@ html.mouvement-reduit .aller-mesures { animation: none; }
   .js .chapitre:not(.en-cours) .bloc-tete h2, .js .chapitre:not(.en-cours) .numero-chapitre .n { color: var(--doux); }
 }
 /* 04 : seul le bloc du numéro suit la lecture, comme celui de 02 : on voit toujours « 04 » et sa barre de progression.
-   Les intitulés des lignes occupent déjà la colonne de gauche : une fois collé en haut (classe badge-colle, posée par le
-   script), le bloc glisse dans la marge, à gauche du texte, pour ne jamais passer sur un intitulé. Le script pose
-   gutter-ok seulement si la marge est assez large (--gout = place disponible) ; sinon le bloc défile avec le chapitre. */
+   Les intitulés des lignes occupent déjà la colonne de gauche. Marge assez large (classe gutter-ok, posée par le script,
+   --gout = place disponible) : une fois collé en haut (classe badge-colle), le bloc glisse dans la marge, à gauche du
+   texte. Marge trop étroite : le bloc reste dans la colonne de gauche, sur un fond de la couleur de la page, et
+   l'intitulé de la ligne en cours se cale juste dessous (--haut-badge = hauteur du bloc, mesurée par le script) : les
+   intitulés ne passent sous le bloc qu'en quittant l'écran, à la fin de leur ligne. */
 @media (min-width: 900px) {
   #aller-plus-loin { display: flex; flex-direction: column; gap: 20px; }
   #aller-plus-loin > .numero-chapitre { align-self: flex-start; }   /* largeur du contenu (mesurée par le script) */
-  #aller-plus-loin.gutter-ok > .numero-chapitre { position: sticky; top: 96px; z-index: 30; transition: margin-left .35s ease, opacity .9s var(--courbe), transform .9s var(--courbe); }
-  #aller-plus-loin.badge-colle > .numero-chapitre { pointer-events: none; margin-left: calc(-1 * var(--gout, 0px)); }
+  #aller-plus-loin > .numero-chapitre { position: sticky; top: 96px; z-index: 30; transition: margin-left .35s ease, opacity .9s var(--courbe), transform .9s var(--courbe); }
+  #aller-plus-loin.gutter-ok.badge-colle > .numero-chapitre { pointer-events: none; margin-left: calc(-1 * var(--gout, 0px)); }
+  #aller-plus-loin:not(.gutter-ok) > .numero-chapitre { background: var(--fond); padding-bottom: 12px; margin-bottom: -12px; }
+  #aller-plus-loin:not(.gutter-ok) .texte-ligne h3 { position: sticky; top: calc(96px + var(--haut-badge, 140px) + 14px); align-self: start; }
 }
 @media (max-width: 899px) {
   .sommaire-story {

@@ -389,6 +389,9 @@ function initStoryScrolling() {
       const ok = gout >= f.numero.offsetWidth + 24;   // le bloc du numéro doit tenir dans la marge
       if (ok !== f.gutterOk) { f.gutterOk = ok; f.el.classList.toggle("gutter-ok", ok); }
       if (ok && gout !== f.gout) { f.gout = gout; f.el.style.setProperty("--gout", gout + "px"); }
+      // marge trop étroite : les intitulés des lignes se calent sous le bloc collé (voir controle.css)
+      const hb = ok ? f.hautBadge : f.numero.offsetHeight;
+      if (hb !== f.hautBadge) { f.hautBadge = hb; f.el.style.setProperty("--haut-badge", hb + "px"); }
       const colle = ok && f.numero.getBoundingClientRect().top <= 97;   // badge collé en haut (sticky)
       if (colle !== f.colle) { f.colle = colle; f.el.classList.toggle("badge-colle", colle); }
     }
