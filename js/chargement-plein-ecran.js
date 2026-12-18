@@ -300,7 +300,7 @@ function creerNuage() {
   // Bouton CHAOS (mode jeu) : physique de billard. Un coup de souris multiplie la vitesse du grain touché de façon exponentielle (tant que le
   // curseur le touche, et chaque nouveau coup recommence), les chocs entre grains sont parfaitement élastiques et se transmettent
   // toute la vitesse (ni gain ni perte), les bords renvoient sans perte et le frottement est presque nul (la moitié de la
-  // vitesse part en ~2 min). Sans CHAOS, rien ne change.
+  // vitesse part en ~2 min). Seuls les grains touchés par le curseur après l'activation sont concernés. Sans CHAOS, rien ne change.
   const FROTTEMENT_JEU = 0.9999;   // part de vitesse conservée à chaque image (60 images/s) : la vitesse met ~2 min à diminuer de moitié
   const REBOND_JEU = 1;            // bords parfaitement élastiques
   const AGITATION_JEU = 0.12;      // agitation brownienne réduite : le frottement faible l'accumulerait sinon
@@ -449,7 +449,7 @@ function creerNuage() {
       a.vx += J / ma * nx; a.vy += J / ma * ny;
       b.vx -= J / mb * nx; b.vy -= J / mb * ny;
       // hors jeu, chaque grain gagne de la vitesse au choc (quelle que soit sa masse) : ils repartent plus vite qu'ils ne sont arrivés
-      const gain = jeuOn ? 0 : GAIN_CHOC * echelle;   // en jeu : aucune vitesse créée au choc
+      const gain = (a.ch === true && b.ch === true) ? 0 : GAIN_CHOC * echelle;   // en jeu : aucune vitesse créée au choc
       a.vx += nx * gain; a.vy += ny * gain;
       b.vx -= nx * gain; b.vy -= ny * gain;
       const l = Math.min(1, 0.55 - vn * 0.9);   // le choc fait briller les deux grains
@@ -512,15 +512,22 @@ function creerNuage() {
     const ech = actif ? curseur.ech : 1;
     const rayon = actif ? (40 + curseur.vit * 1.3) * ech : 0;
     const force = actif ? 0.4 + curseur.vit * 0.055 : 0;   // un coup de souris lance les grains bien plus fort
-    const frottement = Math.pow(jeuOn ? FROTTEMENT_JEU : FROTTEMENT, dt);
-    const agit = AGITATION * (jeuOn ? AGITATION_JEU : 1);
-    const rebond = jeuOn ? REBOND_JEU : REBOND;
-    const vMax = (jeuOn ? VMAX_JEU : 20) * echelle;
+    // La physique CHAOS est propre à chaque grain (g.ch) : seuls les grains touchés par le curseur après l'activation du bouton
+    // la reçoivent ; les autres gardent la physique normale, donc leur inertie acquise n'est pas modifiée par l'activation.
+    const frottementNormal = Math.pow(FROTTEMENT, dt), frottementChaos = Math.pow(FROTTEMENT_JEU, dt);
+    const agitNormale = AGITATION, agitChaos = AGITATION * AGITATION_JEU;
+    const vMaxNormal = 20 * echelle, vMaxChaos = VMAX_JEU * echelle;
     let vMaxVu = 0;
     const freinRapide = Math.pow(FROTTEMENT_RAPIDE, dt);
     const lueur = Math.pow(PERSISTANCE_LUEUR, dt);
     for (let i = grains.length - 1; i >= 0; i--) {
       const g = grains[i];
+      if (!jeuOn) g.ch = false;   // CHAOS coupé (ou fin du mode jeu) : tous les grains reviennent à la physique normale
+      const ch = g.ch === true;
+      const frottement = ch ? frottementChaos : frottementNormal;
+      const agit = ch ? agitChaos : agitNormale;
+      const rebond = ch ? REBOND_JEU : REBOND;
+      const vMax = ch ? vMaxChaos : vMaxNormal;
       g.a += (g.vivant ? 0.02 : -0.03) * dt;
       if (g.vivant && g.a > g.amax) g.a = g.amax;
       if (!g.vivant && g.a <= 0) { grains.splice(i, 1); continue; }
@@ -538,6 +545,7 @@ function creerNuage() {
           g.vx += ox / d * f + curseur.vx * p * 0.22 * dt;   // repoussé, et fortement entraîné dans le sillage du geste
           g.vy += oy / d * f + curseur.vy * p * 0.22 * dt;
           if (jeuOn) {
+            g.ch = true;   // touché après l'activation : ce grain passe en physique CHAOS
             // coup de souris : la vitesse du grain est multipliée, de façon exponentielle tant que le curseur le touche
             const k = Math.exp(COUP * curseur.vit * p * dt);
             g.vx *= k; g.vy *= k;
@@ -546,10 +554,11 @@ function creerNuage() {
         }
       }
       const v = Math.hypot(g.vx, g.vy);
-      if (v > vMax) { g.vx *= vMax / v; g.vy *= vMax / v; }
-      else if (!jeuOn && v > 7 * echelle) { g.vx *= freinRapide; g.vy *= freinRapide; }
+      const vMaxG = g.ch === true ? vMaxChaos : vMax;
+      if (v > vMaxG) { g.vx *= vMaxG / v; g.vy *= vMaxG / v; }
+      else if (g.ch !== true && v > 7 * echelle) { g.vx *= freinRapide; g.vy *= freinRapide; }
       if (v > vMaxVu) vMaxVu = v;
-      if (jeuOn && v > 4 * echelle) { const lv = Math.min(0.8, v / (20 * echelle)); if (lv > g.lum) g.lum = lv; }   // un grain rapide brille
+      if (g.ch === true && v > 4 * echelle) { const lv = Math.min(0.8, v / (20 * echelle)); if (lv > g.lum) g.lum = lv; }   // un grain rapide brille
       g.x += (g.vx + g.dx * echelle) * dt;
       g.y += (g.vy + g.dy * echelle) * dt;
       // Rebond sur les bords : la vitesse ET la dérive changent de sens, sinon le grain resterait collé au mur.
