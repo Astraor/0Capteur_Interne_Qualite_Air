@@ -423,6 +423,7 @@ window.I18N_DICT.en = {
   "export.fait_sans_station.other": "File ready: {n} rows, but without the station columns (AtmoSud did not answer).",
   "export.vide": "No readings in this period.",
   "export.erreur_dates": "In the calendar, choose a first day (and, if needed, a last day) that have readings, with an end time after the start time.",
+  "toast.fermer": "Close",
   "export.erreur": "Export failed: {message}",
   /* ---------- Raccourci, calendrier d'export ---------- */
   "mesures.aller": "Skip the introduction",

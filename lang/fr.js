@@ -428,6 +428,7 @@ window.I18N_DICT.fr = {
   "export.fait_sans_station.other": "Fichier prêt\u00a0: {n} lignes, mais sans les colonnes de la station (AtmoSud n'a pas répondu).",
   "export.vide": "Aucune mesure sur cette période.",
   "export.erreur_dates": "Choisissez dans le calendrier un premier jour (et, si besoin, un dernier jour) qui ont des mesures, avec une heure de fin après l'heure de début.",
+  "toast.fermer": "Fermer",
   "export.erreur": "Export impossible\u00a0: {message}",
   /* ---------- Raccourci, calendrier d'export ---------- */
   "mesures.aller": "Sauter l’introduction",

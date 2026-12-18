@@ -33,6 +33,7 @@ function ecrireAideExport() {
 function messageExport(cle, erreur, vars, n) {
   aideExport = { cle, erreur: !!erreur, vars: vars || null, n };
   ecrireAideExport();
+  if (erreur && typeof notifier === "function") notifier(n !== undefined ? tradp(cle, n, vars) : trad(cle, vars), { type: "erreur" });   // le bandeau garde la trace
 }
 
 const deux = n => String(n).padStart(2, "0");
@@ -553,6 +554,7 @@ function creerCalendrier(options) {
       if (ici !== jeton) return;
       erreur = e;
       rendre();
+      if (typeof notifier === "function") notifier(trad("cal.erreur", { message: texteErreur(e) }), { type: "erreur" });
     });
   }
 

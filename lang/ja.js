@@ -418,6 +418,7 @@ window.I18N_DICT.ja = {
   "export.fait_sans_station.other": "ファイル準備完了：{n}行（AtmoSudから応答がなく、観測所の列はありません）。",
   "export.vide": "この期間の測定値はありません。",
   "export.erreur_dates": "カレンダーで測定値のある開始日(必要なら終了日も)を選び、終了時刻を開始時刻より後にしてください。",
+  "toast.fermer": "閉じる",
   "export.erreur": "エクスポートできません：{message}",
   /* ---------- Raccourci, calendrier d'export ---------- */
   "mesures.aller": "イントロをスキップ",
