@@ -893,15 +893,17 @@ function initGrapheLarge() {
   // Point où le geste doit s'arrêter, ou null. En descendant : le déploiement maximal. En remontant (depuis les chapitres
   // suivants) : l'arrivée sur la scène épinglée, graphe déjà déployé, pour y rester avant de le resserrer.
   const arretDe = (sens, y, pas, r) => {
-    if (sens > 0) return y < r.max - 2 && y + pas >= r.max - 2 && y >= r.debut - 2 ? r.max : null;
-    const loin = window.innerHeight * 1.2;
-    return y > r.fin + 2 && y - pas <= r.fin + 2 && y <= r.fin + loin ? r.fin : null;
+    // Pas de limite de distance : un geste lancé de loin qui franchirait le point (défilement rapide) s'y arrête aussi.
+    if (sens > 0) return y < r.max - 2 && y + pas >= r.max - 2 ? r.max : null;
+    return y > r.fin + 2 && y - pas <= r.fin + 2 ? r.fin : null;
   };
   const verrouPossible = () => {
     const r = document.documentElement.classList;
     return pc.matches && !section.hidden && !sobre() && !window.__cranAnime && !r.contains("jeu-actif") && !r.contains("gate-ouvert");
   };
-  let animVerrou = 0, tenuJusqua = 0, tenuDebut = 0, tenuSens = 0, dernierWheel = 0, dernierePoussee = 0, geste = 0, doigtPose = false, boutonPose = false, minuterieSnap = 0;
+  let vise = null, arretPos = null, yPrec = window.scrollY, animVerrou = 0, tenuJusqua = 0, tenuDebut = 0, tenuSens = 0, dernierWheel = 0, dernierePoussee = 0, geste = 0, doigtPose = false, boutonPose = false, minuterieSnap = 0;
+  let dernierSensWheel = 0;
+  const tenir = (sens, pos, t, duree) => { tenuSens = sens; tenuDebut = t; tenuJusqua = t + duree; arretPos = pos; vise = pos; };
   const arreterAnim = () => { if (animVerrou) { cancelAnimationFrame(animVerrou); animVerrou = 0; } };
   const allerDoucement = cible => {
     arreterAnim();
@@ -925,7 +927,8 @@ function initGrapheLarge() {
     const force = Math.abs(e.deltaY) * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? window.innerHeight : 1);
     const pause = t - dernierWheel >= 160;
     const decroit = force <= dernierePoussee * 1.05;
-    dernierWheel = t; dernierePoussee = force;
+    const enchaine = !pause && sens === dernierSensWheel;
+    dernierWheel = t; dernierePoussee = force; dernierSensWheel = sens;
     // verrou en cours : retient la même direction (élan qui retombe compris), puis se relâche
     if (t < tenuJusqua && sens === tenuSens) {
       const fraiche = pause && t - tenuDebut > 800;       // nouveau geste après une vraie pause : on laisse passer
@@ -933,15 +936,18 @@ function initGrapheLarge() {
       if (!fraiche && (elan || t - tenuDebut < 800)) { e.preventDefault(); return; }
       tenuJusqua = 0;
     }
-    const y = window.scrollY, r = reperes();
-    const pas = sens * force;
-    // le geste franchirait le point de déploiement maximal : on s'y arrête
-    const cible = arretDe(sens, y, Math.abs(pas), r);
+    // Défilement doux du navigateur : pendant un geste rapide, window.scrollY est en retard sur la destination (les crans
+    // précédents ne sont pas encore joués). On raisonne donc sur la destination visée, cumulée cran après cran.
+    const yReel = window.scrollY, r = reperes();
+    const y = enchaine && vise !== null ? (sens > 0 ? Math.max(yReel, vise) : Math.min(yReel, vise)) : yReel;
+    const cible = arretDe(sens, y, force, r);
     if (cible !== null) {
       e.preventDefault();
-      window.scrollTo({ top: Math.round(cible), behavior: "instant" });
-      tenuSens = sens; tenuDebut = t; tenuJusqua = t + 2000;
+      tenir(sens, cible, t, 2000);
+      window.scrollTo({ top: Math.round(cible), behavior: "instant" });   // coupe aussi l'animation de défilement en cours
+      return;
     }
+    vise = y + sens * force;
   }, { passive: false });
   window.addEventListener("keydown", e => {
     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || !verrouPossible()) return;
@@ -961,13 +967,35 @@ function initGrapheLarge() {
     if (arret !== null) {
       e.preventDefault();
       allerDoucement(Math.round(arret));
-      tenuSens = sens; tenuDebut = geste; tenuJusqua = geste + 1000;
+      tenir(sens, arret, geste, 1000);
     }
   });
   window.addEventListener("touchstart", () => { doigtPose = true; geste = performance.now(); arreterAnim(); }, { passive: true });
   ["touchend", "touchcancel"].forEach(n => window.addEventListener(n, () => { doigtPose = false; geste = performance.now(); }, { passive: true }));
-  window.addEventListener("mousedown", () => { boutonPose = true; geste = performance.now(); arreterAnim(); }, { passive: true });
+  window.addEventListener("mousedown", () => { boutonPose = true; arretPos = null; geste = performance.now(); arreterAnim(); }, { passive: true });
   window.addEventListener("mouseup", () => { boutonPose = false; geste = performance.now(); }, { passive: true });
+  // Filet de sécurité, au défilement : un geste très rapide qui a quand même franchi le point d'arrêt (élan, crans déjà
+  // partis) est ramené dessus ; et pendant la première partie du blocage, la page n'en repart pas.
+  window.addEventListener("scroll", () => {
+    const y = window.scrollY, avant = yPrec;
+    yPrec = y;
+    if (animVerrou || doigtPose || boutonPose || !verrouPossible()) return;
+    const t = performance.now();
+    if (arretPos !== null && t - tenuDebut < 800 && (tenuSens > 0 ? y > arretPos + 2 : y < arretPos - 2)) {
+      window.scrollTo({ top: Math.round(arretPos), behavior: "instant" });
+      yPrec = Math.round(arretPos);
+      return;
+    }
+    if (t - dernierWheel > 300 || t < tenuJusqua) return;   // seulement juste après un coup de molette, hors blocage
+    const sens = y > avant ? 1 : y < avant ? -1 : 0;
+    if (!sens) return;
+    const arret = arretDe(sens, avant, Math.abs(y - avant), reperes());
+    if (arret !== null) {
+      tenir(sens, arret, t, 2000);
+      window.scrollTo({ top: Math.round(arret), behavior: "instant" });
+      yPrec = Math.round(arret);
+    }
+  }, { passive: true });
   window.addEventListener("scroll", () => {
     clearTimeout(minuterieSnap);
     minuterieSnap = setTimeout(() => {
