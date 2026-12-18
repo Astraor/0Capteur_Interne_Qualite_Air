@@ -179,9 +179,11 @@ html.gate-ouvert { overflow: hidden; }
   cursor: pointer; transition: opacity .6s ease;
 }
 html.charge-led .chargement-led { display: grid; }
-html.charge-fin .chargement-led { opacity: 0; pointer-events: none; }
+/* Pendant le fondu, le voile reste cliquable (il avale les clics) : sinon un clic pour passer le chargement tombait sur l'écran
+   d'entrée en dessous et lançait le plein écran. Il n'est retiré du document qu'à la fin du fondu. */
+html.charge-fin .chargement-led { opacity: 0; }
 html.charge-led:not(.charge-fin) { overflow: hidden; }
-html.charge-led:not(.charge-fin) .bascule-plein { visibility: hidden; }
+html.charge-led:not(.charge-fin) .bascule-plein, html.charge-led:not(.charge-fin) .entree-plein { visibility: hidden; }   /* ni cliquables ni focalisables (Entrée) sous le voile */
 .chargement-led .module-led { width: min(86vw, 640px, calc((100vh - 120px) * 2)); width: min(86vw, 640px, calc((100dvh - 120px) * 2)); animation: led-entree .55s cubic-bezier(.2, .8, .2, 1) both; transition: transform .6s ease; }
 html.charge-fin .chargement-led .module-led { transform: scale(1.04); }
 .chargement-texte { margin: 0; font: 600 .78rem/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: rgba(242, 244, 240, .6); animation: attente 1.4s ease-in-out infinite; }

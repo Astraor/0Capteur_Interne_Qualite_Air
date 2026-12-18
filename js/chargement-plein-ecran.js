@@ -139,8 +139,13 @@ function initLogosLed() {
   lancerPrechargement(true);
   chargementLed.ctl = LogoLED.creer(cv("chargement-canvas"), { forme: "panneau", scintiller: true });
   chargementLed.ctl.demarrer(() => setTimeout(() => { chargementLed.logo = true; fermerChargement(); }, 500));
-  voile.addEventListener("click", () => fermerChargement(true));
-  document.addEventListener("keydown", () => fermerChargement(true), { capture: true, once: true });
+  voile.addEventListener("click", e => { e.stopPropagation(); fermerChargement(true); });
+  // Une touche passe le chargement, mais n'est pas transmise à la page (Entrée ne doit pas activer un bouton en dessous)
+  document.addEventListener("keydown", e => {
+    if (chargementLed.fini || e.ctrlKey || e.metaKey || e.altKey || /^F\d+$/.test(e.key)) return;   // raccourcis du navigateur intacts
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); }
+    fermerChargement(true);
+  }, { capture: true });
   chargementLed.tic = setInterval(() => fermerChargement(), 150);
   chargementLed.plafond = setTimeout(() => {
     const e = etapesChargement();
@@ -177,6 +182,9 @@ function fermerChargement(force) {
       if (c.ctl) c.ctl.figer();
       const voile = document.getElementById("chargement-led");
       if (voile) voile.remove();
+      // l'écran d'entrée était inactif sous le voile : le bouton reprend le focus maintenant
+      const go = document.querySelector("#entree-plein:not([hidden]) .ep-go");
+      if (go) go.focus({ preventScroll: true });
     }, 650);
   }));
 }
