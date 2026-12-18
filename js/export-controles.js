@@ -875,6 +875,96 @@ function initGrapheLarge() {
     calme = setTimeout(degeler, 300);     // filet de sécurité si la boucle s'arrête
     if (!raf) raf = requestAnimationFrame(image);
   };
+  // ---------- Petit verrou à l'élargissement maximal ----------
+  // Une fois le graphe déployé au maximum (q = 1), le défilement s'y arrête un court instant : molette, pavé tactile et
+  // clavier ne dépassent pas ce point en un seul geste (et le même verrou retient aussi la remontée). Il reste bref et
+  // jamais piégeant : il se relâche après une pause du geste, ou au plus ~0,9 s, et un nouveau geste passe toujours.
+  // Au doigt ou à la barre de défilement (défilement natif), un graphe laissé à mi-largeur est ramené doucement au plus
+  // proche des deux états (resserré ou déployé) quand le mouvement s'arrête.
+  const reperes = () => {
+    const scene = piste.firstElementChild;
+    const course = Math.max(1, piste.offsetHeight - (scene ? scene.offsetHeight : 0));
+    const debut = window.scrollY + piste.getBoundingClientRect().top - hautScene;
+    return { debut, course, max: debut + course * 0.75 };
+  };
+  const verrouPossible = () => {
+    const r = document.documentElement.classList;
+    return pc.matches && !section.hidden && !sobre() && !window.__cranAnime && !r.contains("jeu-actif") && !r.contains("gate-ouvert");
+  };
+  let animVerrou = 0, tenuJusqua = 0, tenuDebut = 0, tenuSens = 0, dernierWheel = 0, dernierePoussee = 0, geste = 0, doigtPose = false, boutonPose = false, minuterieSnap = 0;
+  const arreterAnim = () => { if (animVerrou) { cancelAnimationFrame(animVerrou); animVerrou = 0; } };
+  const allerDoucement = cible => {
+    arreterAnim();
+    const depart = window.scrollY, ecart = cible - depart;
+    if (Math.abs(ecart) < 2) return;
+    const duree = Math.min(380, 180 + Math.abs(ecart) * 0.35);
+    let t0 = -1;
+    const pas = t => {
+      if (t0 < 0) t0 = t;
+      const k = Math.min(1, (t - t0) / duree), e = 1 - Math.pow(1 - k, 3);
+      window.scrollTo({ top: Math.round(depart + ecart * e), behavior: "instant" });
+      animVerrou = k < 1 ? requestAnimationFrame(pas) : 0;
+    };
+    animVerrou = requestAnimationFrame(pas);
+  };
+  window.addEventListener("wheel", e => {
+    if (e.defaultPrevented || e.ctrlKey || !e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY) || !verrouPossible()) return;
+    arreterAnim();
+    geste = performance.now();
+    const t = geste, sens = e.deltaY > 0 ? 1 : -1;
+    const force = Math.abs(e.deltaY) * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? window.innerHeight : 1);
+    const pause = t - dernierWheel >= 160;
+    const decroit = force <= dernierePoussee * 1.05;
+    dernierWheel = t; dernierePoussee = force;
+    // verrou en cours : retient la même direction (élan qui retombe compris), puis se relâche
+    if (t < tenuJusqua && sens === tenuSens) {
+      const fraiche = pause && t - tenuDebut > 350;       // nouveau geste après une vraie pause : on laisse passer
+      const elan = !pause && decroit && t - tenuDebut < 900;
+      if (!fraiche && (elan || t - tenuDebut < 350)) { e.preventDefault(); return; }
+      tenuJusqua = 0;
+    }
+    const y = window.scrollY, r = reperes();
+    const pas = sens * force;
+    // le geste franchirait le point de déploiement maximal : on s'y arrête
+    if ((sens > 0 && y < r.max - 2 && y + pas >= r.max - 2 && y >= r.debut - 2) || (sens < 0 && y > r.max + 2 && y + pas <= r.max + 2 && y <= r.debut + r.course + 2)) {
+      e.preventDefault();
+      window.scrollTo({ top: Math.round(r.max), behavior: "instant" });
+      tenuSens = sens; tenuDebut = t; tenuJusqua = t + 900;
+    }
+  }, { passive: false });
+  window.addEventListener("keydown", e => {
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || !verrouPossible()) return;
+    const cible = e.target;
+    if (cible && cible.closest && cible.closest("input, select, textarea, [contenteditable], button, a")) return;
+    const espace = e.key === " " || e.key === "Spacebar";
+    let sens = 0, pas = 0;
+    if (e.key === "ArrowDown") { sens = 1; pas = 40; }
+    else if (e.key === "ArrowUp") { sens = -1; pas = 40; }
+    else if (e.key === "PageDown" || (espace && !e.shiftKey)) { sens = 1; pas = window.innerHeight * 0.9; }
+    else if (e.key === "PageUp" || (espace && e.shiftKey)) { sens = -1; pas = window.innerHeight * 0.9; }
+    if (!sens) return;
+    geste = performance.now();
+    const y = window.scrollY, r = reperes();
+    if (e.repeat && geste < tenuJusqua && sens === tenuSens && geste - tenuDebut < 600) { e.preventDefault(); return; }
+    if ((sens > 0 && y < r.max - 2 && y + pas >= r.max - 2 && y >= r.debut - 2) || (sens < 0 && y > r.max + 2 && y - pas <= r.max + 2 && y <= r.debut + r.course + 2)) {
+      e.preventDefault();
+      allerDoucement(Math.round(r.max));
+      tenuSens = sens; tenuDebut = geste; tenuJusqua = geste + 600;
+    }
+  });
+  window.addEventListener("touchstart", () => { doigtPose = true; geste = performance.now(); arreterAnim(); }, { passive: true });
+  ["touchend", "touchcancel"].forEach(n => window.addEventListener(n, () => { doigtPose = false; geste = performance.now(); }, { passive: true }));
+  window.addEventListener("mousedown", () => { boutonPose = true; geste = performance.now(); arreterAnim(); }, { passive: true });
+  window.addEventListener("mouseup", () => { boutonPose = false; geste = performance.now(); }, { passive: true });
+  window.addEventListener("scroll", () => {
+    clearTimeout(minuterieSnap);
+    minuterieSnap = setTimeout(() => {
+      if (doigtPose || boutonPose || animVerrou || !verrouPossible() || performance.now() - geste > 1800) return;   // seulement après un geste de la personne
+      const r = reperes(), q = (window.scrollY - r.debut) / (r.course * 0.75);
+      if (q > 0.04 && q < 0.96) allerDoucement(Math.round(q < 0.5 ? r.debut : r.max));
+    }, 220);
+  }, { passive: true });
+
   regler();
   let vuePrec = -1;
   window.addEventListener("scroll", () => {
