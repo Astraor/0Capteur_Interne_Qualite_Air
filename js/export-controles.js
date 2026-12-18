@@ -881,14 +881,21 @@ function initGrapheLarge() {
   // ---------- Petit verrou à l'élargissement maximal ----------
   // Une fois le graphe déployé au maximum (q = 1), le défilement s'y arrête un court instant : molette, pavé tactile et
   // clavier ne dépassent pas ce point en un seul geste (et le même verrou retient aussi la remontée). Il reste bref et
-  // jamais piégeant : il se relâche après une pause du geste, ou au plus ~1,3 s, et un nouveau geste passe toujours.
+  // jamais piégeant : il se relâche après une pause du geste, ou au plus ~2 s, et un nouveau geste passe toujours.
   // Au doigt ou à la barre de défilement (défilement natif), un graphe laissé à mi-largeur est ramené doucement au plus
   // proche des deux états (resserré ou déployé) quand le mouvement s'arrête.
   const reperes = () => {
     const scene = piste.firstElementChild;
     const course = Math.max(1, piste.offsetHeight - (scene ? scene.offsetHeight : 0));
     const debut = window.scrollY + piste.getBoundingClientRect().top - hautScene;
-    return { debut, course, max: debut + course * FRAC };
+    return { debut, course, max: debut + course * FRAC, fin: debut + course };
+  };
+  // Point où le geste doit s'arrêter, ou null. En descendant : le déploiement maximal. En remontant (depuis les chapitres
+  // suivants) : l'arrivée sur la scène épinglée, graphe déjà déployé, pour y rester avant de le resserrer.
+  const arretDe = (sens, y, pas, r) => {
+    if (sens > 0) return y < r.max - 2 && y + pas >= r.max - 2 && y >= r.debut - 2 ? r.max : null;
+    const loin = window.innerHeight * 1.2;
+    return y > r.fin + 2 && y - pas <= r.fin + 2 && y <= r.fin + loin ? r.fin : null;
   };
   const verrouPossible = () => {
     const r = document.documentElement.classList;
@@ -921,18 +928,19 @@ function initGrapheLarge() {
     dernierWheel = t; dernierePoussee = force;
     // verrou en cours : retient la même direction (élan qui retombe compris), puis se relâche
     if (t < tenuJusqua && sens === tenuSens) {
-      const fraiche = pause && t - tenuDebut > 500;       // nouveau geste après une vraie pause : on laisse passer
-      const elan = !pause && decroit && t - tenuDebut < 1300;
-      if (!fraiche && (elan || t - tenuDebut < 500)) { e.preventDefault(); return; }
+      const fraiche = pause && t - tenuDebut > 800;       // nouveau geste après une vraie pause : on laisse passer
+      const elan = !pause && decroit && t - tenuDebut < 2000;
+      if (!fraiche && (elan || t - tenuDebut < 800)) { e.preventDefault(); return; }
       tenuJusqua = 0;
     }
     const y = window.scrollY, r = reperes();
     const pas = sens * force;
     // le geste franchirait le point de déploiement maximal : on s'y arrête
-    if ((sens > 0 && y < r.max - 2 && y + pas >= r.max - 2 && y >= r.debut - 2) || (sens < 0 && y > r.max + 2 && y + pas <= r.max + 2 && y <= r.debut + r.course + 2)) {
+    const cible = arretDe(sens, y, Math.abs(pas), r);
+    if (cible !== null) {
       e.preventDefault();
-      window.scrollTo({ top: Math.round(r.max), behavior: "instant" });
-      tenuSens = sens; tenuDebut = t; tenuJusqua = t + 1300;
+      window.scrollTo({ top: Math.round(cible), behavior: "instant" });
+      tenuSens = sens; tenuDebut = t; tenuJusqua = t + 2000;
     }
   }, { passive: false });
   window.addEventListener("keydown", e => {
@@ -948,11 +956,12 @@ function initGrapheLarge() {
     if (!sens) return;
     geste = performance.now();
     const y = window.scrollY, r = reperes();
-    if (e.repeat && geste < tenuJusqua && sens === tenuSens && geste - tenuDebut < 600) { e.preventDefault(); return; }
-    if ((sens > 0 && y < r.max - 2 && y + pas >= r.max - 2 && y >= r.debut - 2) || (sens < 0 && y > r.max + 2 && y - pas <= r.max + 2 && y <= r.debut + r.course + 2)) {
+    if (e.repeat && geste < tenuJusqua && sens === tenuSens && geste - tenuDebut < 1000) { e.preventDefault(); return; }
+    const arret = arretDe(sens, y, pas, r);
+    if (arret !== null) {
       e.preventDefault();
-      allerDoucement(Math.round(r.max));
-      tenuSens = sens; tenuDebut = geste; tenuJusqua = geste + 600;
+      allerDoucement(Math.round(arret));
+      tenuSens = sens; tenuDebut = geste; tenuJusqua = geste + 1000;
     }
   });
   window.addEventListener("touchstart", () => { doigtPose = true; geste = performance.now(); arreterAnim(); }, { passive: true });
