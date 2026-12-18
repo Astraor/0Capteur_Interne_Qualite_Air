@@ -300,7 +300,7 @@ function creerNuage() {
   // Bouton CHAOS (mode jeu) : physique de billard. Un coup de souris multiplie la vitesse du grain touché de façon exponentielle (tant que le
   // curseur le touche, et chaque nouveau coup recommence), les chocs entre grains sont parfaitement élastiques et se transmettent
   // toute la vitesse (ni gain ni perte), les bords renvoient sans perte et le frottement est presque nul (la moitié de la
-  // vitesse part en ~2 min). Seuls les grains touchés par le curseur après l'activation sont concernés. Sans CHAOS, rien ne change.
+  // vitesse part en ~2 min). Seuls les grains touchés par le curseur après l'activation, et ceux qu'ils percutent ensuite, sont concernés. Sans CHAOS, rien ne change.
   const FROTTEMENT_JEU = 0.9999;   // part de vitesse conservée à chaque image (60 images/s) : la vitesse met ~2 min à diminuer de moitié
   const REBOND_JEU = 1;            // bords parfaitement élastiques
   const AGITATION_JEU = 0.12;      // agitation brownienne réduite : le frottement faible l'accumulerait sinon
@@ -449,7 +449,8 @@ function creerNuage() {
       a.vx += J / ma * nx; a.vy += J / ma * ny;
       b.vx -= J / mb * nx; b.vy -= J / mb * ny;
       // hors jeu, chaque grain gagne de la vitesse au choc (quelle que soit sa masse) : ils repartent plus vite qu'ils ne sont arrivés
-      const gain = (a.ch === true && b.ch === true) ? 0 : GAIN_CHOC * echelle;   // en jeu : aucune vitesse créée au choc
+      if (jeuOn && (a.ch === true || b.ch === true)) { a.ch = true; b.ch = true; }   // le CHAOS se propage au grain percuté
+      const gain = a.ch === true ? 0 : GAIN_CHOC * echelle;   // en jeu : aucune vitesse créée au choc
       a.vx += nx * gain; a.vy += ny * gain;
       b.vx -= nx * gain; b.vy -= ny * gain;
       const l = Math.min(1, 0.55 - vn * 0.9);   // le choc fait briller les deux grains
