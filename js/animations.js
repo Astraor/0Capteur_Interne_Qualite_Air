@@ -110,12 +110,13 @@ window.addEventListener("keydown", e => {
 function entrerPleinEcran() {
   const r = document.documentElement;
   const demande = r.requestFullscreen || r.webkitRequestFullscreen;
-  if (!demande) return;
+  if (!demande) return null;
   garderPosition();
   try {
     const p = demande.call(r, { navigationUI: "hide" });
-    if (p && p.catch) p.catch(() => {});   // refusé par le navigateur : la page reste telle quelle
+    if (p && p.catch) { p.catch(() => {}); return p; }   // refusé par le navigateur : la page reste telle quelle
   } catch (err) { /* refusé */ }
+  return null;   // renvoie la promesse du navigateur (rejetée si refusé), ou null
 }
 function sortirPleinEcran() {
   if (!elementPlein()) return;

@@ -201,6 +201,7 @@ function allumerIntro() {
   introLed.demarrer();
 }
 
+const CLE_PLEIN = "plein-ecran";   // mémoire du choix de plein écran (voir initPleinEcran)
 function initPleinEcran() {
   const racine = document.documentElement;
   const porte = document.getElementById("entree-plein");
@@ -233,23 +234,95 @@ function initPleinEcran() {
   document.addEventListener("visibilitychange", maj);
   const aide = document.getElementById("bascule-aide");
   let minuterieAide = 0;
-  const direAide = () => {
+  const direAide = (cle = "fs.manuel") => {
     if (!aide) return;
-    aide.textContent = trad("fs.manuel");
+    aide.textContent = trad(cle);
     aide.classList.add("visible");
     clearTimeout(minuterieAide);
     minuterieAide = setTimeout(() => aide.classList.remove("visible"), 9000);
   };
   if (bascule) bascule.addEventListener("click", () => {
     if (elementPlein()) sortirPleinEcran();
-    else if (pleinManuel()) direAide();   // plein écran du navigateur : seule la personne peut le quitter (F11)
+    else if (pleinManuel()) direAide("fs.manuel");   // plein écran du navigateur : seule la personne peut le quitter (F11)
     else entrerPleinEcran();
   });
 
+  // Mémoire du choix (localStorage « plein-ecran » : "1" = la personne était en plein écran, "0" = elle l'a quitté ou refusé).
+  // Un navigateur interdit d'entrer en plein écran sans geste de la personne, et un rechargement de la page quitte le plein
+  // écran de l'API : on ne peut donc pas le rétablir tout seul. On retient le choix, puis le premier geste (clic, toucher,
+  // touche) de la visite suivante le rétablit (voir armerReprise). Le plein écran du navigateur (F11) survit seul au rechargement.
+  const lireChoix = () => { try { return localStorage.getItem(CLE_PLEIN); } catch (e) { return null; } };
+  const noterChoix = v => { try { localStorage.setItem(CLE_PLEIN, v); } catch (e) { /* stockage bloqué : pas de mémoire */ } };
+  // Le plein écran lancé par le mode jeu n'est pas un choix de la personne : il ne change pas la mémoire.
+  let pleinDuJeu = false, quitteLaPage = false, minuteurSortie = 0;
+  const surQuitterPage = () => { quitteLaPage = true; clearTimeout(minuteurSortie); };
+  window.addEventListener("pagehide", surQuitterPage);
+  window.addEventListener("beforeunload", surQuitterPage);
+  const memoriser = () => {
+    if (elementPlein()) {
+      clearTimeout(minuteurSortie);
+      if (racine.classList.contains("jeu-actif")) pleinDuJeu = true;
+      else { pleinDuJeu = false; noterChoix("1"); }
+    } else if (!enPleinEcran()) {
+      if (pleinDuJeu) { pleinDuJeu = false; return; }
+      if (document.hidden) return;   // onglet ou application passés en arrière-plan (téléphone) : le plein écran se ferme tout seul, ce n'est pas un choix
+      // Le rechargement de la page fait aussi sortir du plein écran : on laisse un instant pour voir si la page se ferme
+      // (auquel cas le choix « plein écran » doit survivre). Échap, le bouton ou un geste du système : la page reste ouverte.
+      clearTimeout(minuteurSortie);
+      minuteurSortie = setTimeout(() => { if (!quitteLaPage && !document.hidden && !elementPlein()) noterChoix("0"); }, 300);
+    }
+  };
+  document.addEventListener("fullscreenchange", memoriser);
+  document.addEventListener("webkitfullscreenchange", memoriser);
+  if (elementPlein()) memoriser();
+
+  // Reprise : le premier geste de la personne rétablit le plein écran mémorisé (une seule fois par chargement de la page).
+  // Écouté à la capture sur la fenêtre : avant les gestionnaires de la page et de l'écran de chargement (qui arrête la propagation).
+  // Un clic ou un toucher (pas un défilement), ou une touche hors raccourcis. Aucun événement n'est bloqué ni modifié.
+  // Si le navigateur refuse (rare), on réécoute le geste suivant.
+  const armerReprise = (apres, ignorer) => {
+    if (lireChoix() !== "1" || enPleinEcran()) return;
+    const geste = e => {
+      if (e.type === "keydown" && (e.key === "Escape" || e.key === "Tab" || e.key === "Shift" || e.key === "Control" || e.key === "Alt" || e.key === "Meta" ||
+        e.ctrlKey || e.metaKey || e.altKey || /^F\d+$/.test(e.key))) return;   // raccourcis et modificateurs du navigateur intacts
+      if (!e.isTrusted) return;
+      if (ignorer && ignorer(e.target)) return;   // « Continuer sans plein écran », choix de la langue : ils font leur propre travail
+      const demande = entrerPleinEcran();
+      arret();
+      if (!demande) { if (apres) apres(); return; }
+      demande.then(() => { if (apres) apres(); }, () => { if (!document.hidden) armer(); });
+    };
+    const armer = () => {
+      window.addEventListener("click", geste, true);
+      window.addEventListener("keydown", geste, true);
+    };
+    const arret = () => {
+      window.removeEventListener("click", geste, true);
+      window.removeEventListener("keydown", geste, true);
+      if (aide) aide.classList.remove("visible");
+    };
+    armer();
+    return arret;
+  };
+  // Petit message en bas à droite, une fois l'écran de chargement parti (jamais s'il y a l'écran d'entrée, qui explique déjà)
+  const annoncerReprise = () => {
+    let essais = 0;
+    const attendre = () => {
+      if (enPleinEcran()) return;
+      if (racine.classList.contains("charge-led") && ++essais < 80) { setTimeout(attendre, 200); return; }
+      direAide("fs.reprise");
+    };
+    attendre();
+  };
+
   // Introduction déjà vue (visite précédente) : pas d'écran d'entrée, on arrive directement sur les mesures.
   // Le bouton en bas à droite permet toujours de passer en plein écran.
-  if (porte && racine.classList.contains("intro-masquee")) { porte.remove(); return; }
-  if (!porte || enPleinEcran()) { allumerIntro(); return; }
+  if (porte && racine.classList.contains("intro-masquee")) {
+    porte.remove();
+    if (armerReprise()) annoncerReprise();
+    return;
+  }
+  if (!porte || enPleinEcran()) { allumerIntro(); if (!porte && armerReprise()) annoncerReprise(); return; }
   const fermer = () => {
     if (porte.hidden) return;
     porte.hidden = true;
@@ -258,10 +331,12 @@ function initPleinEcran() {
   };
   porte.hidden = false;
   racine.classList.add("gate-ouvert");
+  // Plein écran déjà choisi à la visite précédente : un geste pendant l'écran de chargement, ou sur l'écran d'entrée, suffit
+  armerReprise(fermer, t => !!(t && t.closest && t.closest(".ep-passer, [data-lang]")));
   porte.addEventListener("click", e => {
     if (e.target.closest && e.target.closest("[data-lang]")) return;   // choisir une langue ne ferme pas l'écran d'entrée
     const passer = porte.querySelector(".ep-passer");
-    if (passer && passer.contains(e.target)) { fermer(); return; }
+    if (passer && passer.contains(e.target)) { noterChoix("0"); fermer(); return; }
     entrerPleinEcran();   // dans le geste de la personne : autorisé
     fermer();
   });

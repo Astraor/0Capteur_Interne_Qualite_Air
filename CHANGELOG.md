@@ -46,6 +46,15 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
   utilisé par la page doit être ajouté à cette ligne.
 - `.github/scripts/calibrer.mjs` et `surveiller-capteur.mjs` lisent `const URL_API = "…"` dans `js/config.js`.
 
+## 18 décembre 2026 : le plein écran est mémorisé au rechargement
+
+- Un navigateur interdit d'entrer en plein écran sans geste de la personne, et le rechargement de la page quitte le plein écran
+  de l'API : la page ne peut donc pas le rétablir toute seule. Elle retient le choix (`localStorage` « plein-ecran » : « 1 » en plein
+  écran, « 0 » si la personne en sort ou le refuse) ; à la visite suivante, **le premier clic, toucher ou touche** (même pendant
+  l'écran de chargement) rétablit le plein écran, et un petit message en bas à droite le dit. Le mode jeu ne change pas ce choix.
+- Le plein écran du navigateur (F11) survit seul au rechargement. Aucune API web de « fenêtre maximisée » n'existe sur Firefox :
+  Firefox 162 ajoute seulement l'option de lancement `--start-maximized`.
+
 ## 16 décembre 2026 : « Sur mesure » accepte une plage de dates
 
 - Le panneau « Sur mesure » garde sa durée glissante par défaut ; le bouton **Du … au …** (enfoncé / relâché) bascule vers une plage de dates.

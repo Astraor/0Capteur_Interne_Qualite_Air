@@ -15,6 +15,7 @@ window.I18N_DICT.en = {
   "fs.entrer": "Enter full screen",
   "fs.sortir": "Exit full screen",
   "fs.manuel": "Browser full screen: a website cannot exit it for you. Press F11 (Mac: ⌃⌘F) or use the browser menu.",
+  "fs.reprise": "Full screen remembered: tap or click anywhere to go back to it (a website cannot start it without a gesture from you).",
 
   /* ---------- Contents and chapters ---------- */
   "nav.chapitres": "Page chapters",

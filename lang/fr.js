@@ -20,6 +20,7 @@ window.I18N_DICT.fr = {
   "fs.entrer": "Passer en plein écran",
   "fs.sortir": "Quitter le plein écran",
   "fs.manuel": "Plein écran du navigateur : un site ne peut pas le quitter à votre place. Appuyez sur F11 (Mac : ⌃⌘F) ou utilisez le menu du navigateur.",
+  "fs.reprise": "Plein écran mémorisé : touchez ou cliquez n'importe où pour y revenir (un site ne peut pas l'activer sans geste de votre part).",
 
   /* ---------- Sommaire et chapitres ---------- */
   "nav.chapitres": "Chapitres de la page",
