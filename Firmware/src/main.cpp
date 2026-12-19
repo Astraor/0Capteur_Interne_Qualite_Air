@@ -20,7 +20,7 @@ test telechargement maj
  *   le relais : l'écran montre les valeurs corrigées, les mesures envoyées restent brutes ; aussi à distance)
  *   bt off | bt on   (Bluetooth coupé / rallumé au prochain démarrage : sa mémoire va aux connexions HTTPS ; aussi à
  *   distance ; revient seul au démarrage suivant si le relais ne répond plus pendant 30 min)
- *
+ *  
  * CONSOLE SANS FIL (le moniteur série, sans câble) :
  *   - À DISTANCE, par Internet (CONSOLE_DISTANTE) : la carte envoie son journal au relais Cloudflare (HTTPS) et
  *     y prend les commandes tapées dans la page console. Sert aussi aux MISES À JOUR : « maj installer » télécharge
