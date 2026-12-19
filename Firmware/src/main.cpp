@@ -103,7 +103,7 @@ test telechargement maj
  *     arrive un peu plus vite que le serveur ne les accepte : elles s'empileraient ;
  *   - des mesures en retard : par lots (envoyerLot), une mesure toutes les 10 s comme en direct. Un lot n'est
  *     retiré de la flash qu'une fois accepté ; refusé (une mesure invalide), ses mesures repartent une par une et
- *     seule la fautive est écartée ; mémoire insuffisante pour HTTPS ou envoi raté : le lot suivant fait moitié moins ;
+ *     seule la fautive est écartée ; envoi raté : le lot suivant fait moitié moins ;
  *   - sans lots (pas d'heure NTP, ancien fichier texte, lots refusés par le serveur) : renvoi une par une, une
  *     mesure fraîche toutes les 30 s (2 créneaux sur 3 pour le retard), toutes les 60 s au-delà de 10 en retard.
  *     "status" donne le temps de rattrapage estimé.
@@ -403,7 +403,8 @@ static const unsigned long SANS_REPONSE_REBOOT_MS    = 6UL * 3600000UL;  // 6 h 
 static const unsigned long ATTENTE_SERVEUR_MAX_MS    = 300000UL;  // délai demandé par le serveur (next_push_in_s) : 5 min au plus
 // Rattrapage PAR LOTS : un envoi porte plusieurs mesures stockées (liste « points », chacune datée par « ts » : le
 // serveur l'enregistre à cette date). Le serveur refuse plus de 16 Ko par envoi : un lot est rempli jusqu'à
-// LOT_OCTETS_MAX (~45 mesures). Il est réduit de moitié quand la mémoire manque ou qu'un envoi échoue, puis regrandit.
+// LOT_OCTETS_MAX (~45 mesures). Il est réduit de moitié quand un envoi échoue, puis regrandit (pas quand la mémoire
+// manque : fabriqué au fil de l'envoi, le lot ne pèse pas plus lourd en mémoire quand il est plus gros).
 static const size_t   LOT_OCTETS_MAX                 = 13312;     // 13 Ko : 3 Ko de marge sous la limite du serveur
 static const size_t   LOT_OCTETS_MIN                 = 1664;      // plancher (~5 mesures)
 static const uint8_t  LOT_SUCCES_AVANT_HAUSSE        = 3;         // lots acceptés de suite avant de doubler la taille visée
@@ -903,14 +904,32 @@ bool reserverTamponsTls() {
 // main (même total qu'avant, réserve comprise) et des blocs de quelques Ko. Sinon : les seuils d'avant.
 // enMoins : octets qui seront pris d'ici là (un lot de mesures), retirés de la mémoire libre et, au pire, du plus
 // grand bloc.
+// ---------- Récupération : plus aucune connexion HTTPS possible faute de mémoire ----------
+// Vu le 19/12 (rattrapage de 7000 mesures avec le Bluetooth) : après les creux, la mémoire reste morcelée pour de bon
+// (19 Ko libres, plus grand bloc 6900 octets, sans bouger pendant des minutes) ; le relais est reporté chaque minute et
+// les lots aussi, jusqu'au redémarrage. tBlocageTls note depuis quand memoireTlsOK refuse sans interruption ; au-delà de
+// TLS_BLOQUE_REBOOT_MS (réseau présent), verifierMemoire demande un redémarrage PROPRE : la tâche d'envoi range d'abord
+// en flash les mesures encore en RAM (rien n'est perdu), puis redémarre. La cause est affichée au démarrage suivant.
+static const unsigned long TLS_BLOQUE_REBOOT_MS     = 600000UL;    // 10 min sans connexion HTTPS possible
+static const unsigned long TLS_BLOQUE_UPTIME_MIN_MS = 1200000UL;   // jamais dans les 20 premières minutes (pas de boucle)
+static volatile unsigned long tBlocageTls = 0;                     // 0 : la dernière vérification était bonne
+volatile bool demandeRedemarrageMemoire = false;                   // lue par la tâche d'envoi (gererEnvois)
+static const uint32_t MARQUE_REBOOT_MEMOIRE = 0x4D454D52UL;        // « MEMR »
+static RTC_NOINIT_ATTR uint32_t rebootMemoire[4];                  // marque, libre, plus grand bloc, minutes bloquées
+
 bool memoireTlsOK(uint32_t enMoins = 0) {
   uint32_t libre = heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
   uint32_t bloc = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
   libre = (libre > enMoins) ? libre - enMoins : 0;
   bloc = (bloc > enMoins) ? bloc - enMoins : 0;
+  bool ok;
   if (reserveTlsComplete() && tamponsTlsLibres() == nbTamponsTls)
-    return libre + octetsReserveLibres() >= TLS_MEMOIRE_MIN_OCTETS && bloc >= TLS_BLOC_RESERVE_MIN_OCTETS;
-  return libre >= TLS_MEMOIRE_MIN_OCTETS && bloc >= TLS_BLOC_MIN_OCTETS;
+    ok = libre + octetsReserveLibres() >= TLS_MEMOIRE_MIN_OCTETS && bloc >= TLS_BLOC_RESERVE_MIN_OCTETS;
+  else
+    ok = libre >= TLS_MEMOIRE_MIN_OCTETS && bloc >= TLS_BLOC_MIN_OCTETS;
+  if (ok) tBlocageTls = 0;
+  else if (tBlocageTls == 0) tBlocageTls = millis() | 1UL;
+  return ok;
 }
 
 // ---------- Où la mémoire libre est-elle descendue le plus bas ? ----------
@@ -2621,6 +2640,25 @@ void lireTracePlantage() {
 // 3 constats de suite (45 s), pour ne pas redémarrer sur un creux passager.
 void verifierMemoire() {
   static uint8_t constats = 0;
+  // Plus aucune connexion HTTPS possible depuis 10 min (voir tBlocageTls) : redémarrage propre, par la tâche d'envoi.
+  static unsigned long tDemandeRedemarrage = 0;
+  if (!reseauOK()) tBlocageTls = 0;   // sans réseau, personne n'essaie : le compte repart au retour du réseau
+  const unsigned long tb = tBlocageTls;
+  if (!demandeRedemarrageMemoire && tb != 0 && millis() - tb >= TLS_BLOQUE_REBOOT_MS && millis() >= TLS_BLOQUE_UPTIME_MIN_MS) {
+    const uint32_t l = heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+    const uint32_t b = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+    const uint32_t minutes = (millis() - tb) / 60000UL;
+    Console.printf("Mémoire : aucune connexion HTTPS possible depuis %lu min (libre %u, plus grand bloc %u octets, réserve %u/%u) : "
+                   "redémarrage de récupération, les mesures en attente restent en flash.\n",
+                   (unsigned long)minutes, (unsigned)l, (unsigned)b, (unsigned)tamponsTlsLibres(), (unsigned)nbTamponsTls);
+    rebootMemoire[0] = MARQUE_REBOOT_MEMOIRE; rebootMemoire[1] = l; rebootMemoire[2] = b; rebootMemoire[3] = minutes;
+    tDemandeRedemarrage = millis() | 1UL;
+    demandeRedemarrageMemoire = true;   // la tâche d'envoi range la RAM en flash puis redémarre
+  }
+  if (demandeRedemarrageMemoire && tDemandeRedemarrage != 0 && millis() - tDemandeRedemarrage > 30000UL) {
+    delay(100);         // la tâche d'envoi ne s'en est pas chargée en 30 s : redémarrage quand même
+    ESP.restart();
+  }
   if (mutexTls && xSemaphoreTake(mutexTls, 0) != pdTRUE) return;   // connexion HTTPS en cours : on ne juge pas
   // La réserve HTTPS (libre hors connexion) compte comme mémoire disponible ; avec elle, la mémoire générale n'a
   // plus besoin de blocs de 17 Ko : le seuil de morcellement descend à BLOC_MIN_RESERVE_OCTETS.
@@ -3616,28 +3654,47 @@ void corrigerHorlogeDepuisServeur(JsonVariant v, const String &corps, const char
 // Un POST ; la réponse du serveur décide de la suite
 // payload : le JSON complet (un envoi seul). flux / tailleFlux : un lot fabriqué PENDANT l'envoi (FluxLot) : HTTPClient
 // établit d'abord la connexion HTTPS, puis lit le flux ; payload est alors ignoré.
-ResultatPush posterAuServeur(const String &payload, Stream *flux = nullptr, size_t tailleFlux = 0) {
-  // Le serveur compte 10 s entre le début de deux requêtes : on note l'heure AVANT l'envoi
-  // (avant, elle était notée après la réponse : la durée du POST s'ajoutait à chaque créneau).
-  tDernierPush = millis();
-  dejaPoste = true;
-  reportMemoire = false;
 #if AIRCARTO_HTTPS
-  // Une seule connexion HTTPS à la fois : si le relais en utilise une, on attend qu'il finisse (5 s au plus, bien
-  // en dessous du watchdog). Puis HTTPS demande ~56 Ko libres (memoireTlsOK). Sinon : on réessaie au créneau suivant,
-  // sans compter un échec (la mesure est gardée).
+// Créneau HTTPS pour AirCarto : une seule connexion HTTPS à la fois, donc si le relais en utilise une, on attend qu'il
+// finisse (5 s au plus, bien en dessous du watchdog). Puis HTTPS demande ~56 Ko libres (memoireTlsOK). Sinon : on
+// réessaie au créneau suivant, sans compter un échec (la mesure est gardée). PUSH_OK : verrou pris (à rendre).
+static ResultatPush prendreCreneauAircarto() {
+  reportMemoire = false;
   if (!prendreVerrouTls(5000)) {
+    tDernierPush = millis();
+    dejaPoste = true;
     nbReportsMemoire++;
     LOG("Envoi reporté : une autre connexion HTTPS est en cours.\n");
     return PUSH_REPORTE;     // ce n'est pas un échec d'envoi : le témoin du serveur reste tel quel
   }
   if (!memoireTlsOK()) {
     rendreVerrouTls();
+    tDernierPush = millis();
+    dejaPoste = true;
     nbReportsMemoire++;
     reportMemoire = true;
     if (verbose) signalerMemoireTls("Envoi reporté : ");
     return PUSH_REPORTE;
   }
+  return PUSH_OK;
+}
+#endif
+
+// verrouPris : l'appelant a déjà pris le créneau HTTPS (prendreCreneauAircarto), c'est le cas d'un lot, préparé sous le
+// verrou pour ne jamais lire la flash ni fabriquer de JSON pendant la poignée de main du relais.
+ResultatPush posterAuServeur(const String &payload, Stream *flux = nullptr, size_t tailleFlux = 0, bool verrouPris = false) {
+  // Le serveur compte 10 s entre le début de deux requêtes : on note l'heure AVANT l'envoi
+  // (avant, elle était notée après la réponse : la durée du POST s'ajoutait à chaque créneau).
+  tDernierPush = millis();
+  dejaPoste = true;
+  reportMemoire = false;
+#if AIRCARTO_HTTPS
+  if (!verrouPris) {
+    const ResultatPush p = prendreCreneauAircarto();
+    if (p != PUSH_OK) return p;
+  }
+#else
+  (void)verrouPris;
 #endif
   // Un POST vers le serveur, avec des délais courts pour ne pas bloquer longtemps la tâche d'envoi.
   // Une connexion par envoi (setReuse(false)) : rien ne reste en attente dans la connexion d'un envoi à l'autre.
@@ -3687,11 +3744,15 @@ ResultatPush posterAuServeur(const String &payload, Stream *flux = nullptr, size
     LOG("Échec de l'envoi : %s%s%s\n", HTTPClient::errorToString(code).c_str(), err[0] ? " | dernière erreur TLS : " : "", err);
     // Poignée de main HTTPS sans assez de mémoire (« BIGNUM - Memory allocation failed », « Allocation of memory
     // failed »…) : ni le Wi-Fi ni le serveur ne sont en cause. Traité comme un report faute de mémoire : pas de compte
-    // d'échecs (qui finirait par relancer le Wi-Fi pour rien), et un lot trop gros apprend son plafond (envoyerLot).
+    // d'échecs (qui finirait par relancer le Wi-Fi pour rien). La taille du lot n'y est pour rien (il est fabriqué au fil
+    // de l'envoi) : elle ne change pas.
+    // La mémoire a vraiment manqué en pleine poignée de main : 20 s de répit (au lieu de 10) pour que le Wi-Fi rende ses
+    // tampons de réception et que le relais finisse, avant une nouvelle poignée de main.
     if (strstr(err, "lloc") != nullptr) {
       nbReportsMemoire++;
       reportMemoire = true;
       etatEnvoi = 2;
+      tPasAvant = (millis() + 20000UL) | 1UL;
       return PUSH_REPORTE;
     }
     echecsPush++; etatEnvoi = 2;
@@ -4044,7 +4105,7 @@ static void couperClasses() {
                  "mesure renvoyée sans elles.\n", messageRefus[0] ? messageRefus : "sans explication");
 }
 
-// Lot trop gros pour la mémoire, refusé pour sa taille ou envoi raté : le suivant fera moitié moins.
+// Lot refusé pour sa taille ou envoi raté : le suivant fera moitié moins.
 static void reduireLot() {
   lotOctets = max(LOT_OCTETS_MIN, lotOctets / 2);
   lotsReussisDeSuite = 0;
@@ -4162,6 +4223,14 @@ class FluxLot : public Stream {
 // Résultat : celui du POST, ou PUSH_INVALIDE si rien n'est parti (aucune mesure stockée envoyable : la fraîche part
 // alors seule, par le chemin habituel).
 ResultatPush envoyerLot(const Releve *fraiche) {
+#if AIRCARTO_HTTPS
+  // Créneau HTTPS pris AVANT de préparer le lot : la lecture en flash et le JSON (quelques Ko) ne tombent plus pendant la
+  // poignée de main du relais (rattrapage avec le Bluetooth : les deux ensemble, plus le Wi-Fi, vidaient la mémoire).
+  {
+    const ResultatPush p = prendreCreneauAircarto();
+    if (p != PUSH_OK) return p;   // reporté : la fraîche attend en RAM le créneau suivant
+  }
+#endif
   uint32_t maintenant = (uint32_t)time(nullptr);
   size_t budget = lotOctets;
   const String entete = enteteLot();
@@ -4219,6 +4288,9 @@ ResultatPush envoyerLot(const Releve *fraiche) {
     nbSansHeure += sansHeure;
   };
   if (dansLot == 0) {   // rien d'envoyable : les mesures écartées sont retirées, sans POST (le créneau reste libre)
+#if AIRCARTO_HTTPS
+    rendreVerrouTls();
+#endif
     if (ecartees > 0) {
       compterEcartees();
       validerLot(segFin, posFin, ecartees);
@@ -4234,7 +4306,7 @@ ResultatPush envoyerLot(const Releve *fraiche) {
   LOG("Lot : %u mesures stockées%s, %u octets (%u en attente)\n", (unsigned)dansLot, fraiche ? " + la fraîche" : "",
       (unsigned)octets, (unsigned)nbLignesAttente);
   FluxLot flux(entete, maintenant, nPlan, fraiche, ageFraiche, octets);
-  ResultatPush r = posterAuServeur(String(), &flux, octets);
+  ResultatPush r = posterAuServeur(String(), &flux, octets, true);   // (verrou déjà pris, rendu par posterAuServeur)
   flux.fermer();   // la lecture en flash est finie : les segments peuvent être supprimés (validerLot)
   if (flux.incoherent() && r != PUSH_REESSAYER && r != PUSH_REPORTE)
     Console.printf("Lot : le JSON fabriqué n'avait pas la taille annoncée (%u octets) : envoi à surveiller.\n", (unsigned)octets);
@@ -4276,7 +4348,8 @@ ResultatPush envoyerLot(const Releve *fraiche) {
       }
       break;
     case PUSH_REPORTE:
-      if (reportMemoire) reduireLot();   // (un refus 429 ou la connexion du relais ne changent rien à la taille)
+      // Rien à réduire : le lot est fabriqué au fil de l'envoi (jamais en mémoire en entier), sa taille ne change pas la
+      // mémoire demandée. Le réduire après un manque de mémoire multipliait au contraire les poignées de main.
       break;
     case PUSH_REESSAYER:
       // Deux échecs de suite (ou plus) : le lot est peut-être trop long à faire passer (Wi-Fi faible), plus petit au
@@ -4313,6 +4386,12 @@ void gererEnvois(unsigned long now) {
 #if MODE_DEMO
   return;
 #endif
+  if (demandeRedemarrageMemoire) {   // verifierMemoire : HTTPS impossible depuis 10 min, redémarrage de récupération
+    Releve r;
+    while (sortirPendante(r)) stockerMesure(r);   // les mesures encore en RAM passent en flash : rien n'est perdu
+    delay(300);                                   // le message part encore par USB et Bluetooth
+    ESP.restart();
+  }
   if (demandeVider) {  // commande "vider_file"
     demandeVider = false;
     reinitialiserBacklog();
@@ -4398,15 +4477,22 @@ bool mesureDue(unsigned long now, unsigned long tDebut) {
 // « réception dynamique » par défaut. platformio.ini relie esp_wifi_init à cette version (--wrap) qui ramène ce nombre à
 // WIFI_RX_DYN_MAX avant d'appeler la vraie : au pire des paquets en trop sont perdus (TCP les renvoie), la mémoire
 // reste disponible. Sans ce lien, comportement d'avant.
+// Bluetooth démarré (il l'est avant le Wi-Fi, voir setup) : plafond de 8. La pile Bluetooth occupe plusieurs dizaines de Ko ;
+// avec 12 tampons, une rafale reçue pendant la poignée de main HTTPS d'un lot de rattrapage prenait jusqu'à 27 Ko et
+// la mémoire tombait à 0 (« ALERTE MÉMOIRE », tâche wifi ou envoi). Le TCP de la carte n'annonce que 5,7 Ko de fenêtre
+// (4 paquets) : 8 tampons suffisent au débit. « wifi rx <n> » reste prioritaire.
 static const uint8_t WIFI_RX_DYN_MAX = 12;
+static const uint8_t WIFI_RX_DYN_MAX_BT = 8;
 static volatile int wifiRxDynDemande = -1, wifiRxDynApplique = -1;   // affichés par status
+static volatile uint8_t wifiRxDynDefaut = WIFI_RX_DYN_MAX;          // plafond par défaut de CE démarrage (12, ou 8 avec Bluetooth)
 extern "C" {
 esp_err_t __real_esp_wifi_init(const wifi_init_config_t* cfg);
 esp_err_t __wrap_esp_wifi_init(const wifi_init_config_t* cfg) {
   wifi_init_config_t c = *cfg;
   wifiRxDynDemande = c.dynamic_rx_buf_num;
   // Plafond réglable (commande « wifi rx <6 à 32> », effective au démarrage suivant) : sert à tester si ce plafond limite le débit.
-  uint8_t plafond = WIFI_RX_DYN_MAX;
+  uint8_t plafond = btDemarre ? WIFI_RX_DYN_MAX_BT : WIFI_RX_DYN_MAX;
+  wifiRxDynDefaut = plafond;
   nvs_handle_t h;
   if (nvs_open("mairwifi", NVS_READONLY, &h) == ESP_OK) {
     uint8_t v = 0;
@@ -4593,8 +4679,9 @@ static void tacheSurveillanceMemoire(void*) {
                      a.ignorees ? " (autres creux depuis)" : "");
       Console.printf(" | grosses demandes :");
       for (uint8_t i = 0; i < 4; i++)
-        if (a.grosses[i].taille) Console.printf(" [%s %u x%u -> %u]", a.grosses[i].tache, (unsigned)a.grosses[i].taille,
-                                                (unsigned)a.grosses[i].fois, (unsigned)a.grosses[i].libreApres);
+        if (a.grosses[i].taille) Console.printf(" [%s %u x%u -> %u @%lus]", a.grosses[i].tache, (unsigned)a.grosses[i].taille,
+                                                (unsigned)a.grosses[i].fois, (unsigned)a.grosses[i].libreApres,
+                                                (unsigned long)(a.grosses[i].ms / 1000UL));   // (@ : seconde de fonctionnement)
       Console.printf(" | mbedTLS :");
       for (uint8_t i = 0; i < 3; i++)
         if (a.tls[i].taille) Console.printf(" [%s %u -> %u]", a.tls[i].tache, (unsigned)a.tls[i].taille, (unsigned)a.tls[i].libreApres);
@@ -4652,6 +4739,8 @@ static const unsigned long SYNC_VEILLE_MS       = 5000UL;    // console vue dans
 static const unsigned long SYNC_LIVE_MS         = 2000UL;    // console ouverte : presque en direct
 static const unsigned long SYNC_RAPIDE_MS       = 1000UL;    // commande tapée il y a moins d'1 min (le relais le dit) :
                                                              // la suivante, et les réponses, arrivent 1 s plus tôt
+static const unsigned long SYNC_RATTRAPAGE_MS   = 60000UL;   // personne ne regarde ET rattrapage en cours : la mémoire
+                                                             // va d'abord aux lots (le journal à moitié plein part quand même)
 static const unsigned long SYNC_ERREUR_MAX_MS   = 300000UL;  // relais injoignable : on espace jusqu'à 5 min
 static const unsigned long SYNC_ERREUR_MIN_MS   = 5000UL;    // connexion impossible (réseau, TLS) : 5 s, 10 s, 20 s... (et
                                                              // non 30 s, 60 s, 90 s : après un redémarrage, le 1er échange
@@ -5880,6 +5969,10 @@ void tacheRelais(void* param) {
       nbSyncOK++;
       tDernierSyncOK = millis();
       attente = consoleVite ? SYNC_RAPIDE_MS : consoleLive ? SYNC_LIVE_MS : consoleVeille ? SYNC_VEILLE_MS : SYNC_REPOS_MS;
+      // Rattrapage (mesures stockées qui repartent par lots toutes les 10 s) et personne devant la console : le relais
+      // s'efface (une poignée de main toutes les 60 s au lieu de 20 s). Chaque échange neuf prend ~20 Ko le temps de la
+      // poignée de main : avec le Bluetooth et les rafales du Wi-Fi, il n'en restait plus pour les lots (alertes mémoire).
+      if (attente == SYNC_REPOS_MS && nbLignesAttente > 0 && envoiPossible()) attente = SYNC_RATTRAPAGE_MS;
     } else if (dernierCodeRelais < 0 && !secondEssai) {
       // Connexion pas ouverte (le plus souvent : vérification du certificat à court de mémoire, une fois sur 50
       // environ) : un seul nouvel essai 2 s plus tard, sans message ; seul un 2e échec de suite compte et s'affiche.
@@ -8117,7 +8210,7 @@ void afficherStatus() {
                      (unsigned)surveilleBas, (unsigned)surveilleBloc, (unsigned long)surveilleS, surveilleDetenteur,
                      (unsigned long)surveilleFile, (unsigned long)surveilleLot);
     Console.printf("tampons de réception Wi-Fi : %d demandés par le programme, %d appliqués (plafond %u)\n", wifiRxDynDemande,
-                   wifiRxDynApplique, (unsigned)WIFI_RX_DYN_MAX);
+                   wifiRxDynApplique, (unsigned)wifiRxDynDefaut);
     Console.printf("demandes de mémoire refusées (tout le tas) : %lu", (unsigned long)nbEchecsAlloc);
     if (nbEchecsAlloc) Console.printf(" | la dernière : %lu octets par %s dans la tâche %s à %lu s", (unsigned long)echecAllocTaille,
                                       echecAllocFonction, echecAllocTache, (unsigned long)echecAllocS);
@@ -8624,7 +8717,7 @@ void executerCommande(const String &cmd) {
     const int n = bas.length() > 8 ? bas.substring(8).toInt() : 0;
     if (n == 0) {
       Console.printf("Tampons de réception Wi-Fi : %d demandés par le programme, %d appliqués. Changer : 'wifi rx <6 à 32>' puis reboot (défaut %u).\n",
-                     wifiRxDynDemande, wifiRxDynApplique, (unsigned)WIFI_RX_DYN_MAX);
+                     wifiRxDynDemande, wifiRxDynApplique, (unsigned)wifiRxDynDefaut);
     } else if (n < 6 || n > 32) {
       Console.println("wifi rx : valeur entre 6 et 32.");
     } else {
@@ -9144,6 +9237,11 @@ void setup() {
   Console.printf("Mesures en attente d'envoi : %u", (unsigned)nbLignesAttente);
   if (nbAttenteTexte > 0) Console.printf(" (dont %u à l'ancien format texte, renvoyées en premier)", (unsigned)nbAttenteTexte);
   Console.println();
+  if (rebootMemoire[0] == MARQUE_REBOOT_MEMOIRE && esp_reset_reason() == ESP_RST_SW)
+    Console.printf("Redémarrage précédent : récupération mémoire (aucune connexion HTTPS possible depuis %lu min, libre %lu, "
+                   "plus grand bloc %lu octets). Si cela revient pendant les rattrapages : 'bt off' rend la mémoire du Bluetooth.\n",
+                   (unsigned long)rebootMemoire[3], (unsigned long)rebootMemoire[1], (unsigned long)rebootMemoire[2]);
+  rebootMemoire[0] = 0;
 
   // Broche de détection secteur (entrée seule) : on lit aussi l'état de départ.
   pinMode(PIN_SECTEUR, INPUT);
