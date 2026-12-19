@@ -12,7 +12,7 @@ test telechargement maj
  * La carte garde jusqu'à 5 réseaux en mémoire et se connecte toute seule au meilleur réseau
  * connu visible (pas besoin de reboot). Le type (entreprise / classique) est choisi PAR RÉSEAU.
  *   wifi list | wifi del <n|nom> | wifi scan | wifi connect
- * Autres commandes : aide (aide page | ecran | wifi | maj | bt) | status | verbose on/off | vider_file |
+ * Autres commandes : aide (aide page | ecran | wifi | maj | bt) | status | verbose on/off | vider_file | pertes raz |
  *   oublier | maj
  *   bt appairer | bt demarrage on/off | bt liste | bt oublier [n]   (Bluetooth, câble USB seulement)
  *   set relais <url> | set jeton <jeton>   (console à distance)
@@ -3291,6 +3291,52 @@ size_t posRejeu = 0;        // octets de segPremier déjà traités (multiple de
 uint32_t nbAttenteBin = 0, nbAttenteTexte = 0;
 uint32_t nbMesuresIllisibles = 0;   // mesures binaires abîmées (contrôle d'intégrité faux), écartées depuis le démarrage
 uint32_t nbMesuresSacrifiees = 0;   // mémoire pleine : mesures les plus anciennes supprimées depuis le démarrage
+uint32_t nbMesuresRefusees = 0;     // mesures refusées par le serveur (400 / 413, envoi seul) depuis le démarrage
+
+// --- Pertes CUMULÉES, gardées d'un démarrage à l'autre ---
+// Les compteurs ci-dessus repartent de zéro à chaque démarrage : après un redémarrage (flash, mise à jour, plantage), on
+// ne savait plus ce qui avait été perdu ni pourquoi. Ceux-ci sont gardés en mémoire permanente (NVS, clé « pertes »,
+// 20 octets, aucune allocation) et affichés par status ; « pertes raz » (câble USB) les remet à zéro.
+// Écriture groupée : au plus une par minute (sauverPertesSiBesoin, depuis loop) et juste avant un redémarrage voulu
+// (finDemarrageLogiciel) : une rafale de pertes (150 mesures écartées d'un coup) ne fait pas 150 écritures en flash.
+enum TypePerte : uint8_t { PERTE_SANS_HEURE, PERTE_RESERVE_PLEINE, PERTE_ABIMEE, PERTE_REFUSEE, PERTE_AUTRE, NB_TYPES_PERTE };
+static uint32_t pertesCumulees[NB_TYPES_PERTE] = {0, 0, 0, 0, 0};
+static volatile bool pertesModifiees = false;
+static unsigned long tSauvePertes = 0;
+static portMUX_TYPE muxPertes = portMUX_INITIALIZER_UNLOCKED;   // loop (mesures en RAM) et tâche d'envoi comptent toutes deux
+
+static void compterPerte(TypePerte t, uint32_t n) {
+  if (n == 0) return;
+  portENTER_CRITICAL(&muxPertes);
+  pertesCumulees[t] += n;
+  pertesModifiees = true;
+  portEXIT_CRITICAL(&muxPertes);
+}
+static void chargerPertes() {
+  if (prefs.getBytesLength("pertes") == sizeof(pertesCumulees)) prefs.getBytes("pertes", pertesCumulees, sizeof(pertesCumulees));
+}
+static void sauverPertes() {
+  if (!pertesModifiees) return;
+  uint32_t copie[NB_TYPES_PERTE];
+  portENTER_CRITICAL(&muxPertes);
+  memcpy(copie, pertesCumulees, sizeof(copie));
+  pertesModifiees = false;
+  portEXIT_CRITICAL(&muxPertes);
+  prefs.putBytes("pertes", copie, sizeof(copie));
+}
+// Depuis loop(), toutes les 15 s : écrit s'il y a du nouveau, au plus une fois par minute
+static void sauverPertesSiBesoin(unsigned long now) {
+  if (!pertesModifiees || now - tSauvePertes < 60000UL) return;
+  tSauvePertes = now;
+  sauverPertes();
+}
+static void remettrePertesAZero() {
+  portENTER_CRITICAL(&muxPertes);
+  memset(pertesCumulees, 0, sizeof(pertesCumulees));
+  pertesModifiees = false;
+  portEXIT_CRITICAL(&muxPertes);
+  prefs.remove("pertes");
+}
 
 static void majAttente() { nbLignesAttente = nbAttenteTexte + nbAttenteBin; }
 
@@ -3602,6 +3648,7 @@ static bool sacrifierPlusAncien() {
   sauverPositionRejeu();
   nbAttenteBin = (nbAttenteBin > perdues) ? nbAttenteBin - perdues : 0;
   nbMesuresSacrifiees += perdues;
+  compterPerte(PERTE_RESERVE_PLEINE, perdues);
   majAttente();
   if (perdues > 0) Console.printf("Mémoire hors ligne pleine : %u mesures les plus anciennes supprimées.\n", (unsigned)perdues);
   return true;
@@ -3620,7 +3667,7 @@ static uint32_t segEnteteEcriture = UINT32_MAX;
 static EnteteTemps enteteEcriture;
 
 void stockerMesure(const Releve &m) {
-  if (!fsOK) { Console.println("Mémoire flash indisponible : mesure perdue."); return; }
+  if (!fsOK) { Console.println("Mémoire flash indisponible : mesure perdue."); compterPerte(PERTE_AUTRE, 1); return; }
   if (tailleEnreg(segDernier) != ENREG_OCTETS) segDernier++;   // dernier segment à l'ancien format : on n'y ajoute rien
   size_t t = tailleSegment(segDernier);
   bool avecEntete = segEnteteEcriture != segDernier || t == 0 || !enteteConvient(enteteEcriture, m);
@@ -3655,6 +3702,7 @@ void stockerMesure(const Releve &m) {
     if (ecrits > 0) segDernier++;   // fin de fichier incomplète : la suite ira dans un autre segment
     segEnteteEcriture = UINT32_MAX;
     Console.println("Erreur d'écriture en flash : mesure perdue.");
+    compterPerte(PERTE_AUTRE, 1);
     return;
   }
   segEnteteEcriture = segDernier;
@@ -3875,6 +3923,142 @@ void validerLigne(size_t suite) {
 }
 
 // =====================================================================
+// REPÈRES D'HEURE PAR DÉMARRAGE (dater après un redémarrage les mesures prises sans heure)
+// =====================================================================
+// Une mesure prise sans heure (carte démarrée sans Internet) ne porte que sa durée de fonctionnement (uptime) et
+// l'identifiant de son démarrage. Pendant CE démarrage, son âge se déduit de l'uptime ; mais après un redémarrage
+// (flash, mise à jour, redémarrage de récupération, plantage), plus rien ne la reliait à l'heure réelle : elle était
+// abandonnée. Perte constatée le 19/12/2026 : ~4 500 mesures d'une nuit, alors que l'heure était connue depuis 1 h quand
+// la carte a été flashée.
+// Un repère relie un démarrage à l'heure réelle, gardé en mémoire permanente (NVS, clé « reperes ») :
+//  - EXACT (epoch != 0) : à « uptime » secondes de ce démarrage, il était « epoch ». Noté une fois par démarrage, dès
+//    que l'horloge est réglée (memoriserHeureRtc, depuis loop : jamais pendant une connexion HTTPS) ; l'heure d'une
+//    mesure de ce démarrage vaut alors  epoch - (uptime_repère - uptime_mesure).
+//  - LIEN (epoch == 0) : ce démarrage s'est terminé par un redémarrage LOGICIEL (pas une coupure de courant) à
+//    « uptime » secondes, juste avant le début du démarrage « suivant ». Dès que « suivant » est daté, celui-ci l'est
+//    aussi (à ECART_REDEMARRAGE_S près). Un flash par câble USB ou une coupure de courant ne laissent pas de lien : la
+//    durée de l'arrêt est inconnue. Les mesures d'avant ne sont alors datées que si l'heure avait été réglée avant.
+// Coût : NB_REPERES x 16 = 128 octets de RAM fixe, 16 octets de mémoire RTC, aucune allocation ; une écriture NVS par
+// démarrage (deux après un redémarrage logiciel sans heure).
+struct RepereDemarrage { uint32_t boot, uptime, epoch, suivant; };
+static const uint8_t NB_REPERES = 8;                 // [0] = le plus récent ; boot == 0 : case vide
+static RepereDemarrage reperes[NB_REPERES];
+static bool repereExactNote = false;                 // repère exact de CE démarrage déjà écrit
+static const int64_t ECART_REDEMARRAGE_S = 2;        // fin d'un démarrage -> début du suivant (redémarrage + démarrage)
+
+// Fin du démarrage en cours, en mémoire RTC (gardée par un redémarrage logiciel, un plantage ou le chien de garde ; pas
+// par une coupure de courant). Mise à jour chaque seconde par loop, et juste avant un redémarrage voulu.
+static const uint32_t MARQUE_FIN_DEMARRAGE = 0x46494E44UL;   // « FIND »
+struct FinDemarrage { uint32_t marque, boot, secondes, somme; };
+static RTC_NOINIT_ATTR FinDemarrage finDemarrage;
+static uint32_t sommeFinDemarrage(const FinDemarrage& f) { return f.boot ^ (f.secondes * 2654435761UL) ^ 0x3C6EF372UL; }
+static uint32_t secondesDepuisDemarrage() { return (uint32_t)(esp_timer_get_time() / 1000000LL); }   // même base que millis()/1000
+
+void noterFinDemarrage() {
+  FinDemarrage f;
+  f.marque = MARQUE_FIN_DEMARRAGE;
+  f.boot = bootId;
+  f.secondes = secondesDepuisDemarrage();
+  f.somme = sommeFinDemarrage(f);
+  finDemarrage = f;
+}
+
+static int8_t indiceRepere(uint32_t boot) {
+  if (boot == 0) return -1;
+  for (uint8_t i = 0; i < NB_REPERES; i++) if (reperes[i].boot == boot) return (int8_t)i;
+  return -1;
+}
+static bool repereExact(uint32_t boot) {
+  int8_t i = indiceRepere(boot);
+  return i >= 0 && reperes[i].epoch != 0;
+}
+// Ajoute (ou remplace) le repère d'un démarrage, en tête ; le plus ancien sort s'il n'y a plus de place.
+// Un lien ne remplace jamais un repère exact.
+static void noterRepere(const RepereDemarrage& r) {
+  int8_t i = indiceRepere(r.boot);
+  if (i >= 0 && reperes[i].epoch != 0 && r.epoch == 0) return;
+  uint8_t fin = (i >= 0) ? (uint8_t)i : (uint8_t)(NB_REPERES - 1);
+  for (uint8_t k = fin; k > 0; k--) reperes[k] = reperes[k - 1];
+  reperes[0] = r;
+  prefs.putBytes("reperes", reperes, sizeof(reperes));
+}
+
+// Heure réelle (epoch) à « u » secondes du démarrage « boot », ou 0 si elle ne peut pas être connue
+static int64_t heureDuDemarrage(uint32_t boot, uint32_t u, uint8_t profondeur = 0) {
+  if (boot == 0 || profondeur > NB_REPERES) return 0;
+  if (boot == bootId) {   // fin d'une chaîne de liens : le démarrage en cours, daté par l'horloge
+    if (!heureValide()) return 0;
+    return (int64_t)time(nullptr) - ((int64_t)secondesDepuisDemarrage() - (int64_t)u);
+  }
+  const int8_t i = indiceRepere(boot);
+  if (i < 0) return 0;
+  const RepereDemarrage r = reperes[i];
+  if (r.epoch != 0) return (int64_t)r.epoch - ((int64_t)r.uptime - (int64_t)u);
+  const int64_t debutSuivant = heureDuDemarrage(r.suivant, 0, profondeur + 1);
+  if (debutSuivant == 0) return 0;
+  return debutSuivant - ECART_REDEMARRAGE_S - ((int64_t)r.uptime - (int64_t)u);
+}
+
+// Depuis memoriserHeureRtc (loop, toutes les 15 s, horloge réglée) : repère exact de ce démarrage, une seule fois
+static void noterRepereCeDemarrage() {
+  if (repereExactNote) return;
+  repereExactNote = true;
+  RepereDemarrage r;
+  r.boot = bootId;
+  r.uptime = secondesDepuisDemarrage();
+  r.epoch = (uint32_t)time(nullptr);
+  r.suivant = 0;
+  noterRepere(r);
+}
+
+// Appelée par esp_restart (tous les redémarrages voulus : mise à jour, récupération, commande reboot…), juste avant :
+// fin du démarrage en RTC, et en NVS si ce démarrage n'est pas encore daté (une mise à jour peut déplacer la mémoire
+// RTC : la NVS, elle, reste lisible par la nouvelle version). Pertes cumulées enregistrées.
+static void finDemarrageLogiciel() {
+  noterFinDemarrage();
+  if (!repereExactNote && nbLignesAttente > 0) {
+    uint32_t fin[2] = {bootId, secondesDepuisDemarrage()};
+    prefs.putBytes("fin_dem", fin, sizeof(fin));
+  }
+  sauverPertes();
+}
+
+// Au démarrage (setup, après chargerConfig et bootId) : relit repères et pertes, et relie le démarrage précédent à
+// celui-ci s'il s'est terminé par un redémarrage logiciel sans avoir été daté.
+void initialiserReperes() {
+  memset(reperes, 0, sizeof(reperes));
+  if (prefs.getBytesLength("reperes") == sizeof(reperes)) prefs.getBytes("reperes", reperes, sizeof(reperes));
+  chargerPertes();
+  const FinDemarrage f = finDemarrage;
+  finDemarrage.marque = 0;
+  uint32_t finNvs[2] = {0, 0};
+  const bool avecFinNvs = prefs.getBytesLength("fin_dem") == sizeof(finNvs);
+  if (avecFinNvs) {
+    prefs.getBytes("fin_dem", finNvs, sizeof(finNvs));
+    prefs.remove("fin_dem");
+  }
+  const esp_reset_reason_t r = esp_reset_reason();
+  const bool logiciel = (r == ESP_RST_SW || r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT);
+  uint32_t precedent = 0, finPrecedent = 0;
+  if (logiciel && f.marque == MARQUE_FIN_DEMARRAGE && f.somme == sommeFinDemarrage(f)) {
+    precedent = f.boot;   // la plus précise (mise à jour chaque seconde)
+    finPrecedent = f.secondes;
+  } else if (r == ESP_RST_SW && avecFinNvs) {
+    precedent = finNvs[0];   // mise à jour qui a déplacé la mémoire RTC : écrite par finDemarrageLogiciel
+    finPrecedent = finNvs[1];
+  }
+  if (precedent != 0 && precedent != bootId && !repereExact(precedent)) {
+    RepereDemarrage l;
+    l.boot = precedent;
+    l.uptime = finPrecedent;
+    l.epoch = 0;
+    l.suivant = bootId;
+    noterRepere(l);
+  }
+  esp_register_shutdown_handler(finDemarrageLogiciel);
+}
+
+// =====================================================================
 // ENVOI DIRECT AU SERVEUR AIRCARTO
 // =====================================================================
 // Secondes écoulées entre la mesure et maintenant.
@@ -3890,7 +4074,13 @@ long ageDepuis(uint32_t u, uint32_t e, uint32_t b) {
     if (maintenantS >= u) return (long)(maintenantS - u);
     return (long)(maintenantS + (0xFFFFFFFFUL / 1000UL - u));
   }
-  if (e == 0) return -1;
+  if (e == 0) {   // démarrage précédent sans heure : daté par son repère, s'il en a un (voir REPÈRES D'HEURE)
+    if (indiceRepere(b) < 0) return -1;
+    if (!heureValide()) return -2;   // (un lien se résout par l'heure du démarrage en cours)
+    const int64_t h = heureDuDemarrage(b, u);
+    if (h < 1700000000LL || h > 4102444800LL) return -1;   // chaîne rompue (repère sorti du tableau) ou incohérente
+    e = (uint32_t)h;
+  }
   if (!heureValide()) return -2;
   uint32_t maintenant = (uint32_t)time(nullptr);
   return (maintenant >= e) ? (long)(maintenant - e) : 0;
@@ -4025,6 +4215,7 @@ void corrigerHorlogeDepuisServeur(JsonVariant v, const String &corps, const char
   tv.tv_sec = (time_t)t;
   tv.tv_usec = 0;
   settimeofday(&tv, nullptr);
+  if (ecart > 30 || ecart < -30) repereExactNote = false;   // repère de ce démarrage réécrit avec la bonne heure (loop)
   Console.printf("Horloge corrigée de %ld s d'après %s (la carte avançait de %ld s, uptime %lu s).\n", (long)-ecart, source, (long)ecart,
                  (unsigned long)(millis() / 1000UL));
 }
@@ -4223,6 +4414,7 @@ ResultatPush envoyerLigne(const String &ligne) {
   JsonDocument doc;
   if (deserializeJson(doc, ligne)) {
     LOG("Ligne illisible : abandonnée.\n");
+    compterPerte(PERTE_ABIMEE, 1);
     return PUSH_INVALIDE;
   }
   long age = calculerAge(doc);
@@ -4231,6 +4423,7 @@ ResultatPush envoyerLigne(const String &ligne) {
     if (tAttenteHeure == 0) tAttenteHeure = now;
     if (now - tAttenteHeure < ATTENTE_HEURE_MAX_MS) return PUSH_ATTENDRE;
     LOG("Heure NTP absente depuis trop longtemps : mesure abandonnée.\n");  // tAttenteHeure reste armé : les suivantes suivent sans attendre
+    compterPerte(PERTE_SANS_HEURE, 1);
     return PUSH_INVALIDE;
   }
   tAttenteHeure = 0;
@@ -4238,6 +4431,7 @@ ResultatPush envoyerLigne(const String &ligne) {
     // Mesure prise lors d'un démarrage précédent qui n'a jamais eu l'heure (courant coupé avant le retour du
     // Wi-Fi) : impossible de la dater. On le signale toujours (pas seulement en verbose) : c'est une perte.
     if (nbSansHeure++ == 0) Console.println("Mesures d'un démarrage précédent sans heure (pas de Wi-Fi avant la coupure) : impossibles à dater, abandonnées.");
+    compterPerte(PERTE_SANS_HEURE, 1);
     return PUSH_INVALIDE;
   }
   doc.remove("_u"); doc.remove("_e"); doc.remove("_b");
@@ -4381,7 +4575,10 @@ static void retirerPremierePendante() {
 void deposerMesure(const Releve &m) {
   xSemaphoreTake(mutexEnvoi, portMAX_DELAY);
   // la tâche d'envoi n'a rien traité depuis plusieurs périodes : on sacrifie la plus ancienne
-  if (nbPendantes >= NB_PENDANTES) retirerPremierePendante();
+  if (nbPendantes >= NB_PENDANTES) {
+    retirerPremierePendante();
+    compterPerte(PERTE_AUTRE, 1);
+  }
   pendantes[nbPendantes++] = m;
   xSemaphoreGive(mutexEnvoi);
 }
@@ -4427,6 +4624,13 @@ void finaliserPeriode() {
   deposerMesure(m);
 }
 
+// Mesure refusée par le serveur (400 / 413) et retirée : avant, sans trace. Signalée la première fois, avec la raison.
+static void noterRefus() {
+  if (nbMesuresRefusees++ == 0)
+    Console.printf("Mesure refusée par le serveur (%s) : retirée (comptée dans status).\n", messageRefus[0] ? messageRefus : "sans explication");
+  compterPerte(PERTE_REFUSEE, 1);
+}
+
 // Renvoie la plus ancienne mesure stockée : l'ancien fichier texte d'abord (s'il en reste), puis les mesures
 // binaires. Celles écartées SANS envoi (vides, illisibles, abîmées, heure inconnue) sont passées à la suite, sans
 // attendre le créneau de 10 s : avant, chacune coûtait un créneau entier.
@@ -4449,6 +4653,7 @@ void rejouerUneLigne() {
       if (entete) { validerMesure(); continue; }      // en-tête de temps (format compact) : rien à envoyer
       if (!valide) {
         if (nbMesuresIllisibles++ == 0) Console.println("Mesure hors ligne abîmée en flash : écartée.");
+        compterPerte(PERTE_ABIMEE, 1);
         validerMesure();
         continue;
       }
@@ -4462,6 +4667,7 @@ void rejouerUneLigne() {
       continue;
     }
     if (r == PUSH_ATTENDRE) { tEssaiNtp = millis(); return; }   // on relira dans ATTENTE_NTP_REESSAI_MS
+    if (r == PUSH_REJETE) noterRefus();   // la renvoyer telle quelle ne servirait à rien : retirée, mais comptée
     if (r == PUSH_OK || r == PUSH_REJETE) {
       if (ancien) validerLigne(suite); else validerMesure();
     }
@@ -4676,6 +4882,8 @@ ResultatPush envoyerLot(const Releve *fraiche) {
       Console.println("Mesures d'un démarrage précédent sans heure (pas de Wi-Fi avant la coupure) : impossibles à dater, abandonnées.");
     nbMesuresIllisibles += abimees;
     nbSansHeure += sansHeure;
+    compterPerte(PERTE_ABIMEE, abimees);
+    compterPerte(PERTE_SANS_HEURE, sansHeure);
   };
   if (dansLot == 0) {   // rien d'envoyable : les mesures écartées sont retirées, sans POST (le créneau reste libre)
 #if AIRCARTO_HTTPS
@@ -4827,6 +5035,7 @@ void gererEnvois(unsigned long now) {
       if (!remettrePendante(m)) stockerMesure(m);
       return;
     }
+    if (r == PUSH_REJETE) noterRefus();
     if (r == PUSH_REPORTE && remettrePendante(m)) return;   // rien n'est parti : elle attend en RAM le créneau suivant
     if (r == PUSH_REESSAYER || r == PUSH_CLE_INVALIDE || r == PUSH_ATTENDRE || r == PUSH_REPORTE) stockerMesure(m);
     return;
@@ -8552,6 +8761,7 @@ void afficherAide(uint8_t source) {
     "  bt appairer | bt liste | bt oublier [n] | bt demarrage on|off   ('aide bt')",
     " Effacements",
     "  vider_file            supprime les mesures stockées en attente",
+    "  pertes raz            remet à zéro les pertes cumulées (status)",
     "  oublier               efface réseaux Wi-Fi, identifiants, clé, jeton du relais et téléphones",
     "Saisie : Retour arrière = efface 1 caractère | Ctrl+U = efface toute la ligne",
     "Par Bluetooth et depuis la console à distance, 'aide' ne montre que ce qui y est possible.",
@@ -8562,7 +8772,7 @@ void afficherAide(uint8_t source) {
 // Commande réservée au câble USB (elle existe, mais pas à distance) : réglages du Wi-Fi, clé, relais, jeton,
 // Bluetooth, calibrage, effacements. (Wi-Fi : seuls « wifi scan » et « wifi connect » passent à distance.)
 static bool commandeUsbSeule(const String &bas, const String &mot) {
-  return mot == "set" || mot == "bt" || bas == "oublier" || bas == "vider_file" ||
+  return mot == "set" || mot == "bt" || bas == "oublier" || bas == "vider_file" || bas == "pertes raz" ||
          bas == "maj oublier" || bas == "wifi" || bas == "wifi list" || bas.startsWith("wifi add") ||
          bas.startsWith("wifi ent") || bas.startsWith("wifi del");
 }
@@ -8769,6 +8979,23 @@ void afficherStatus() {
   if (nbMesuresSacrifiees > 0 || nbMesuresIllisibles > 0)
     Console.printf("hors ligne : %u mesures anciennes supprimées (réserve pleine) | %u abîmées écartées\n",
                    (unsigned)nbMesuresSacrifiees, (unsigned)nbMesuresIllisibles);
+  if (nbMesuresRefusees > 0) Console.printf("mesures refusées par le serveur et retirées : %u (dernière raison : %s)\n",
+                                            (unsigned)nbMesuresRefusees, messageRefus[0] ? messageRefus : "sans explication");
+  {
+    uint32_t p[NB_TYPES_PERTE];
+    portENTER_CRITICAL(&muxPertes);
+    memcpy(p, pertesCumulees, sizeof(p));
+    portEXIT_CRITICAL(&muxPertes);
+    Console.printf("pertes cumulées (gardées d'un démarrage à l'autre, 'pertes raz' au câble USB) : sans heure %lu | réserve pleine %lu | "
+                   "abîmées %lu | refusées par le serveur %lu | autres (écriture flash, file en RAM pleine) %lu\n",
+                   (unsigned long)p[PERTE_SANS_HEURE], (unsigned long)p[PERTE_RESERVE_PLEINE], (unsigned long)p[PERTE_ABIMEE],
+                   (unsigned long)p[PERTE_REFUSEE], (unsigned long)p[PERTE_AUTRE]);
+    uint8_t exacts = 0, liens = 0;
+    for (uint8_t i = 0; i < NB_REPERES; i++)
+      if (reperes[i].boot != 0 && reperes[i].boot != bootId) { if (reperes[i].epoch != 0) exacts++; else liens++; }
+    Console.printf("repères d'heure : ce démarrage %s | démarrages précédents datables : %u par l'heure réglée, %u par redémarrage logiciel\n",
+                   repereExactNote ? "noté" : (heureValide() ? "noté sous 15 s" : "en attente de l'heure"), (unsigned)exacts, (unsigned)liens);
+  }
   Console.printf("CO2 : %s%s | lectures impossibles écartées : %u%s\n",
                 mCO2.etat == CAPTEUR_OK ? "ok" : (mCO2.etat == CAPTEUR_CHAUFFE ? "préchauffage" : "en erreur"),
                 (mCO2.etat == CAPTEUR_ERREUR && codeMhz != RESULT_OK) ? (String(" (code ") + codeMhz + " : " + texteCodeMhz(codeMhz) + ")").c_str() : "",
@@ -9270,6 +9497,9 @@ void executerCommande(const String &cmd) {
 #else
     Console.println("Bluetooth désactivé (BLUETOOTH_ACTIF 0).");
 #endif
+  } else if (bas == "pertes raz") {
+    remettrePertesAZero();
+    Console.println("Pertes cumulées remises à zéro.");
   } else if (bas == "vider_file") {
     demandeVider = true;  // c'est la tâche d'envoi qui touche au fichier
     Console.println("Vidage de la file d'attente demandé.");
@@ -9656,6 +9886,7 @@ void setup() {
   deviceId = lireMac();
   // Relit Wi-Fi, clé du groupe, position de rejeu... enregistrés en mémoire permanente.
   chargerConfig();
+  initialiserReperes();   // repères d'heure des démarrages précédents, pertes cumulées (après chargerConfig : prefs ouvert)
   verifierCaEduroam();
   for (uint8_t i = 0; i < nbReseaux; i++)
     if (estEntreprise(i) && caEduroamValide != 1) {
@@ -9799,6 +10030,8 @@ void loop() {
     surveillerEnvois(now);
     verifierMemoire();
     memoriserHeureRtc();   // repère de l'heure pour dater un éventuel plantage (mémoire RTC, pas de flash)
+    if (heureValide()) noterRepereCeDemarrage();   // une fois : dater les mesures sans heure même après un redémarrage
+    sauverPertesSiBesoin(now);                     // pertes cumulées : au plus une écriture par minute
 #if CONSOLE_DISTANTE
     // résumé du plantage précédent, une fois, dans la console à distance (au démarrage, seul le câble USB l'a reçu) :
     // après 1 min, quand le journal à distance a de la place
@@ -9808,6 +10041,7 @@ void loop() {
 
   // Chaque seconde : lecture des capteurs, puis mise à jour des moyennes et des pics.
   if (now - tLecture >= INTERVALLE_LECTURE_MS) {
+    noterFinDemarrage();   // fin de ce démarrage en mémoire RTC (lien avec le suivant après un redémarrage logiciel)
     tLecture = now;
     lireCapteurs();
     accumulerLectures();
