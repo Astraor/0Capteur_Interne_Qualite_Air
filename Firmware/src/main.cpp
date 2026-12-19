@@ -8289,8 +8289,24 @@ void afficherStatus() {
                 (unsigned)etatEnvoi, ecartCourantMs(), margePushMs);
   if (nbReportsMemoire > 0) Console.printf(" | reportés (mémoire ou autre connexion HTTPS) : %u", (unsigned)nbReportsMemoire);
   Console.println();
-  Console.printf("file d'attente : %u mesures | réserve hors ligne utilisée : %u %% (%u mesures au plus)", (unsigned)nbLignesAttente,
-                 (unsigned)((nbAttenteBin * 100UL + CAPACITE_HORS_LIGNE - 1) / CAPACITE_HORS_LIGNE), (unsigned)CAPACITE_HORS_LIGNE);
+  // Réserve hors ligne en DURÉE de coupure : les MESURES_FINES_HORS_LIGNE premières mesures couvrent 10 s chacune, les
+  // suivantes 30 s. Le pourcentage de mesures seul trompait : 43 % des mesures après 16 h, alors que la réserve tient
+  // 4 jours (96 h) en tout.
+  {
+    const uint32_t n = nbAttenteBin < CAPACITE_HORS_LIGNE ? nbAttenteBin : CAPACITE_HORS_LIGNE;
+    const uint32_t s10 = PERIODE_MESURE_MS / 1000UL, s30 = PERIODE_MESURE_RETARD_MS / 1000UL;
+    const uint32_t couvert = (n <= MESURES_FINES_HORS_LIGNE) ? n * s10
+                                                             : MESURES_FINES_HORS_LIGNE * s10 + (n - MESURES_FINES_HORS_LIGNE) * s30;
+    const uint32_t total = MESURES_FINES_HORS_LIGNE * s10 + (CAPACITE_HORS_LIGNE - MESURES_FINES_HORS_LIGNE) * s30;
+    const uint32_t reste = total > couvert ? total - couvert : 0;
+    Console.printf("file d'attente : %u mesures | réserve hors ligne : %lu h de coupure stockées sur %lu h (%u %% de la durée, "
+                   "%u %% des %u mesures), encore ~%lu h (une mesure / %lu s les %lu premières heures, puis / %lu s)",
+                   (unsigned)nbLignesAttente, (unsigned long)(couvert / 3600UL), (unsigned long)(total / 3600UL),
+                   (unsigned)((couvert * 100ULL + total - 1) / total),
+                   (unsigned)((nbAttenteBin * 100UL + CAPACITE_HORS_LIGNE - 1) / CAPACITE_HORS_LIGNE), (unsigned)CAPACITE_HORS_LIGNE,
+                   (unsigned long)(reste / 3600UL), (unsigned long)s10, (unsigned long)(MESURES_FINES_HORS_LIGNE * s10 / 3600UL),
+                   (unsigned long)s30);
+  }
   if (nbAttenteTexte > 0) Console.printf(" | ancien format : %u", (unsigned)nbAttenteTexte);
   if (nbLignesAttente > 0 && reseauOK()) {
     float parS;
