@@ -424,26 +424,36 @@ static const int      REPONSE_MAX_OCTETS             = 2048;      // réponse d'
 static const uint32_t WDT_TIMEOUT_S                  = 60;        // watchdog : redémarrage si la carte se fige
 
 // --- Stockage hors ligne ---
-// Sans réseau, chaque mesure est rangée en flash (LittleFS, partition de 896 Ko) en BINAIRE : MESURE_OCTETS octets à
-// taille fixe, au lieu d'environ 300 en texte JSON. Les mesures remplissent des fichiers « segments » de
+// Sans réseau, chaque mesure est rangée en flash (LittleFS, partition de 896 Ko) en BINAIRE COMPACT : ENREG_OCTETS octets
+// à taille fixe (22), au lieu d'environ 300 en texte JSON. Les mesures remplissent des fichiers « segments » de
 // DOSSIER_MESURES, l'un après l'autre. Un segment entièrement renvoyé est supprimé ; mémoire pleine : le plus ancien
-// est sacrifié (une mesure récente vaut plus qu'une vieille). Plus de compactage (recopie du fichier : il bloquait les
-// envois et demandait deux fois la place). Le JSON pour AirCarto n'est fabriqué qu'à l'envoi (ligneDepuisMesure).
+// est sacrifié (une mesure récente vaut plus qu'une vieille). Le JSON pour AirCarto n'est fabriqué qu'à l'envoi
+// (ligneDepuisMesure), à partir de la mesure reconstruite (decoderEnreg).
+// Ancien format binaire (42 octets par mesure, versions d'avant le 19/12/2026) : les segments déjà écrits restent lus et
+// renvoyés en premier (leur premier octet vaut MESURE_FORMAT) ; tout nouveau segment est au format compact.
 static const char* DOSSIER_MESURES = "/m";
-static const size_t MESURE_OCTETS = 42;              // format : voir coderMesure
-static const uint16_t MESURES_PAR_SEGMENT = 672;     // 672 x 42 = 28 224 octets : 7 blocs de 4 Ko de LittleFS (~1,9 h à 10 s)
-static const size_t SEGMENT_OCTETS = (size_t)MESURES_PAR_SEGMENT * MESURE_OCTETS;
-static const uint8_t NB_SEGMENTS_MAX = 24;           // 24 x 672 = 16 128 mesures
-static const uint32_t CAPACITE_HORS_LIGNE = (uint32_t)NB_SEGMENTS_MAX * MESURES_PAR_SEGMENT;
+static const size_t MESURE_OCTETS = 42;              // ancien format : voir decoderMesure
+static const size_t ENREG_OCTETS = 22;               // format compact : voir coderEnreg
+static const uint16_t ENREG_PAR_SEGMENT = 1300;      // 1300 x 22 = 28 600 octets : 7 blocs de 4 Ko de LittleFS (~3,6 h à 10 s)
+static const size_t SEGMENT_OCTETS = (size_t)ENREG_PAR_SEGMENT * ENREG_OCTETS;
+// 28 segments : 196 blocs + ~4 de LittleFS sur 224, il reste la marge MARGE_LIBRE_OCTETS (24 blocs). Si LittleFS manque de
+// place pour le 28e (autre fichier présent), placeLibre sacrifie le plus ancien : 27 segments, ~97 h à 10 s.
+static const uint8_t NB_SEGMENTS_MAX = 28;           // 28 x 1300 = 36 400 enregistrements (mesures + quelques en-têtes)
+static const uint32_t CAPACITE_HORS_LIGNE = (uint32_t)NB_SEGMENTS_MAX * ENREG_PAR_SEGMENT;
 // Rythme hors ligne : une mesure toutes les 10 s tant que la réserve en contient moins de MESURES_FINES_HORS_LIGNE,
 // puis toutes les 30 s, pour qu'une coupure de AUTONOMIE_HORS_LIGNE_S tienne dans la réserve sans rien perdre.
-// Avec x mesures à 10 s et le reste à 30 s : 10 x + 30 (CAPACITE - x) = AUTONOMIE, d'où x.
+// Avec x mesures à 10 s et le reste à 30 s : 10 x + 30 (CAPACITE - x) = AUTONOMIE, d'où x (au plus CAPACITE : avec le
+// format compact, la réserve entière à 10 s couvre déjà les 4 jours, ~101 h : la carte reste à 10 s jusqu'au bout).
 static const uint32_t AUTONOMIE_HORS_LIGNE_S = 4UL * 86400UL;   // 4 jours
-static const uint32_t MESURES_FINES_HORS_LIGNE =
+static_assert(PERIODE_MESURE_RETARD_MS / 1000UL * CAPACITE_HORS_LIGNE >= AUTONOMIE_HORS_LIGNE_S,
+              "réserve trop petite pour AUTONOMIE_HORS_LIGNE_S");
+static const uint32_t MESURES_FINES_CALCUL =
     (PERIODE_MESURE_RETARD_MS / 1000UL * CAPACITE_HORS_LIGNE - AUTONOMIE_HORS_LIGNE_S)
-    / ((PERIODE_MESURE_RETARD_MS - PERIODE_MESURE_MS) / 1000UL);   // 6 912 : les ~19 premières heures de coupure
-static_assert(PERIODE_MESURE_RETARD_MS / 1000UL * CAPACITE_HORS_LIGNE >= AUTONOMIE_HORS_LIGNE_S
-              && MESURES_FINES_HORS_LIGNE <= CAPACITE_HORS_LIGNE, "réserve trop petite pour AUTONOMIE_HORS_LIGNE_S");
+    / ((PERIODE_MESURE_RETARD_MS - PERIODE_MESURE_MS) / 1000UL);
+static const uint32_t MESURES_FINES_HORS_LIGNE =
+    MESURES_FINES_CALCUL < CAPACITE_HORS_LIGNE ? MESURES_FINES_CALCUL : CAPACITE_HORS_LIGNE;   // 36 400 : toujours 10 s
+static_assert(PERIODE_MESURE_MS / 1000UL * CAPACITE_HORS_LIGNE >= AUTONOMIE_HORS_LIGNE_S,
+              "le format compact doit tenir les 4 jours à une mesure toutes les 10 s");
 static const size_t MARGE_LIBRE_OCTETS = 98304;      // place toujours laissée libre à LittleFS (24 blocs) : il en a besoin
                                                      // pour écrire (copie du dernier bloc) et répartir l'usure de la flash
 // Ancien format (versions d'avant) : une mesure JSON par ligne. Encore lu et renvoyé en premier, pour ne rien perdre au
@@ -1158,7 +1168,7 @@ unsigned long tChangementSecteur = 0;
 // flash. Avant, elle y était rangée : le nuage de la page ÉTAT affichait « 1 » alors que tout allait bien.
 enum ResultatPush { PUSH_OK, PUSH_REESSAYER, PUSH_REJETE, PUSH_INVALIDE, PUSH_CLE_INVALIDE, PUSH_ATTENDRE, PUSH_REPORTE };
 // Une mesure de la période (moyennes, pics, état de la carte), avant sa mise en JSON. Elle est gardée telle quelle en
-// mémoire vive (file d'envoi) et en flash hors ligne (MESURE_OCTETS octets, voir coderMesure). Le JSON n'est fabriqué
+// mémoire vive (file d'envoi) et en flash hors ligne (ENREG_OCTETS octets, voir coderEnreg). Le JSON n'est fabriqué
 // qu'au moment de l'envoi (ligneDepuisMesure), par le même code pour une mesure en direct ou renvoyée plus tard.
 // Champs facultatifs : un bit CH_... de « champs » dit s'ils sont présents (un champ hors bornes est omis).
 enum : uint16_t {
@@ -1530,8 +1540,8 @@ bool estNuit() {
 
 // Durée d'une période de mesure (la moyenne de toutes les lectures de la période est envoyée) :
 //   - en direct, rien en retard : 10 s ;
-//   - hors ligne (ou clé absente / refusée) : 10 s aussi, comme en direct, pendant les ~19 premières heures
-//     (MESURES_FINES_HORS_LIGNE en réserve), puis 30 s : la réserve en flash (binaire) tient ainsi 4 jours de coupure.
+//   - hors ligne (ou clé absente / refusée) : 10 s aussi, comme en direct, tant que la réserve en contient moins de
+//     MESURES_FINES_HORS_LIGNE (format compact : toute la réserve, ~97 à 101 h, soit plus de 4 jours), puis 30 s.
 //     Les mesures sont envoyées au retour du réseau ;
 //   - des mesures en retard (réseau revenu) : 10 s aussi, car elles repartent PAR LOTS (~45 par envoi) et la mesure
 //     fraîche voyage dans le même envoi (envoyerLot). Seulement si les lots sont impossibles (pas encore d'heure NTP,
@@ -3078,14 +3088,14 @@ bool tendanceCO2(int &dir) {
 // lu par loop() pour le rythme des mesures, l'écran et status.
 uint32_t segPremier = 0;    // plus ancien segment qui contient des mesures à renvoyer
 uint32_t segDernier = 0;    // segment en cours d'écriture (segPremier <= segDernier ; son fichier peut ne pas exister encore)
-size_t posRejeu = 0;        // octets de segPremier déjà traités (multiple de MESURE_OCTETS)
+size_t posRejeu = 0;        // octets de segPremier déjà traités (multiple de la taille de ses enregistrements)
 uint32_t nbAttenteBin = 0, nbAttenteTexte = 0;
 uint32_t nbMesuresIllisibles = 0;   // mesures binaires abîmées (contrôle d'intégrité faux), écartées depuis le démarrage
 uint32_t nbMesuresSacrifiees = 0;   // mémoire pleine : mesures les plus anciennes supprimées depuis le démarrage
 
 static void majAttente() { nbLignesAttente = nbAttenteTexte + nbAttenteBin; }
 
-// --- Format binaire d'une mesure : MESURE_OCTETS = 42 octets, entiers petit-boutistes ---
+// --- ANCIEN format binaire (lecture seulement) : MESURE_OCTETS = 42 octets, entiers petit-boutistes ---
 //  0 format (MESURE_FORMAT) | 1-2 champs | 3-6 uptime | 7-10 epoch | 11-14 boot | 15-18 heap | 19 rssi | 20 x_reset
 // 21 npm_status | 22-23 co2 | 24-25 x_co2_max | 26-27 pm1 | 28-29 pm25 | 30-31 pm10 | 32-33 x_pm25_max
 // 34-35 x_temp_pm | 36-37 x_hum_pm | 38-39 x_pct_co2_1000 | 40-41 contrôle d'intégrité (CRC-16 des octets 0 à 39)
@@ -3106,28 +3116,6 @@ static uint16_t crc16(const uint8_t* d, size_t n) {
     for (uint8_t b = 0; b < 8; b++) c = (c & 0x8000) ? (uint16_t)((c << 1) ^ 0x1021) : (uint16_t)(c << 1);
   }
   return c;
-}
-
-void coderMesure(const Releve &m, uint8_t* o) {
-  o[0] = MESURE_FORMAT;
-  ecrire16(o + 1, (uint16_t)(m.champs & ~CH_CLASSES));   // les classes de taille ne sont pas stockées
-  ecrire32(o + 3, m.uptime);
-  ecrire32(o + 7, m.epoch);
-  ecrire32(o + 11, m.boot);
-  ecrire32(o + 15, m.heap);
-  o[19] = (uint8_t)m.rssi;
-  o[20] = m.reset;
-  o[21] = m.statutPm;
-  ecrire16(o + 22, m.co2);
-  ecrire16(o + 24, m.co2Max);
-  ecrire16(o + 26, m.pm1);
-  ecrire16(o + 28, m.pm25);
-  ecrire16(o + 30, m.pm10);
-  ecrire16(o + 32, m.pm25Max);
-  ecrire16(o + 34, (uint16_t)m.tempPm);
-  ecrire16(o + 36, (uint16_t)m.humPm);
-  ecrire16(o + 38, m.pctCo2);
-  ecrire16(o + 40, crc16(o, 40));
 }
 
 // false : ce n'est pas une mesure de ce format, ou elle est abîmée
@@ -3151,6 +3139,155 @@ bool decoderMesure(const uint8_t* o, Releve &m) {
   m.humPm = (int16_t)lire16(o + 36);
   m.pctCo2 = lire16(o + 38);
   return true;
+}
+
+
+// --- Format COMPACT (écrit depuis le 19/12/2026) : ENREG_OCTETS = 22 octets par enregistrement, petit-boutiste ---
+// Deux sortes d'enregistrements dans un segment :
+//  - EN-TÊTE DE TEMPS (premier enregistrement de chaque segment, puis à chaque redémarrage, réglage de l'horloge ou
+//    toutes les ~4,5 h) : 0 = 0xA3 | 1 = 0xFF | 2-5 boot | 6-9 uptime | 10-13 epoch (0 : pas d'heure) | 14-20 à 0 |
+//    21 contrôle (CRC-8 des octets 0 à 20)
+//  - MESURE : 0-1 champs (bit 15 toujours 0 : c'est ce qui la distingue d'un en-tête) | 2-3 temps : 14 bits = secondes
+//    depuis l'en-tête (uptime), 2 bits = écart de l'heure réelle par rapport à ce temps (-1, 0, +1 s : arrondis de la
+//    seconde) | 4 heap (Ko) | 5 rssi | 6 x_reset | 7 npm_status | 8-9 co2 | 10 x_co2_max (écart à co2, pas de 8 ppm) |
+//    11-12 pm1 | 13-14 pm25 | 15-16 pm10 (dixièmes de ug/m3, exacts) | 17 x_pm25_max (écart à pm25 : dixièmes exacts
+//    jusqu'à 12,7, puis pas de 1,6) | 18 x_temp_pm (demi-degrés, -40 à +87,5) | 19 x_hum_pm (demi-%) |
+//    20 x_pct_co2_1000 (demi-%) | 21 contrôle (CRC-8 des octets 0 à 20)
+// CO2 et PM restent exacts ; les maximums, la température, l'humidité et la part au-dessus de 1000 ppm sont arrondis
+// (mesures hors ligne seulement : la mesure en direct part telle quelle, sans passer par la flash).
+static const uint8_t ENTETE_FORMAT = 0xA3;
+static const uint16_t ENREG_DT_MAX = 0x3FFF;   // 16 383 s (~4,5 h) au plus entre une mesure et son en-tête
+struct EnteteTemps { bool ok = false; uint32_t boot = 0, uptime = 0, epoch = 0; };
+enum TypeEnreg : uint8_t { ENREG_MESURE, ENREG_ENTETE, ENREG_ABIME };
+
+static uint8_t crc8(const uint8_t* d, size_t n) {   // CRC-8 (polynôme 0x07)
+  uint8_t c = 0;
+  for (size_t i = 0; i < n; i++) {
+    c ^= d[i];
+    for (uint8_t b = 0; b < 8; b++) c = (c & 0x80) ? (uint8_t)((c << 1) ^ 0x07) : (uint8_t)(c << 1);
+  }
+  return c;
+}
+static uint8_t borne8(long v) { return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
+static long arrondiDiv(long v, long d) { return v >= 0 ? (v + d / 2) / d : -((-v + d / 2) / d); }
+
+void coderEntete(const EnteteTemps &h, uint8_t* o) {
+  memset(o, 0, ENREG_OCTETS);
+  o[0] = ENTETE_FORMAT;
+  o[1] = 0xFF;
+  ecrire32(o + 2, h.boot);
+  ecrire32(o + 6, h.uptime);
+  ecrire32(o + 10, h.epoch);
+  o[21] = crc8(o, 21);
+}
+
+// Cette mesure peut-elle se dater par cet en-tête ? (sinon : un nouvel en-tête juste avant elle)
+bool enteteConvient(const EnteteTemps &h, const Releve &m) {
+  if (!h.ok || m.boot != h.boot || m.uptime < h.uptime || m.uptime - h.uptime > ENREG_DT_MAX) return false;
+  if ((m.epoch == 0) != (h.epoch == 0)) return false;
+  if (m.epoch == 0) return true;
+  const int64_t ecart = ((int64_t)m.epoch - (int64_t)h.epoch) - (int64_t)(m.uptime - h.uptime);
+  return ecart >= -1 && ecart <= 1;
+}
+
+// (h doit convenir : enteteConvient)
+void coderEnreg(const Releve &m, const EnteteTemps &h, uint8_t* o) {
+  const uint16_t champs = (uint16_t)(m.champs & ~CH_CLASSES);   // bit 15 à 0 ; les classes de taille ne sont pas stockées
+  ecrire16(o, champs);
+  const uint32_t dt = m.uptime - h.uptime;
+  const int64_t ecart = (m.epoch == 0) ? 0 : ((int64_t)m.epoch - (int64_t)h.epoch) - (int64_t)dt;
+  ecrire16(o + 2, (uint16_t)(dt | ((uint16_t)(ecart + 1) << 14)));
+  o[4] = borne8(((long)m.heap + 512) / 1024);
+  o[5] = (uint8_t)m.rssi;
+  o[6] = m.reset;
+  o[7] = m.statutPm;
+  ecrire16(o + 8, m.co2);
+  o[10] = borne8(arrondiDiv((long)m.co2Max - (long)m.co2, 8));
+  ecrire16(o + 11, m.pm1);
+  ecrire16(o + 13, m.pm25);
+  ecrire16(o + 15, m.pm10);
+  const long dpm = (long)m.pm25Max - (long)m.pm25;
+  o[17] = dpm <= 0 ? 0 : dpm < 128 ? (uint8_t)dpm : borne8(128 + arrondiDiv(dpm - 128, 16));
+  o[18] = borne8(arrondiDiv((long)m.tempPm + 400, 5));
+  o[19] = borne8(arrondiDiv(m.humPm, 5));
+  o[20] = borne8(arrondiDiv(m.pctCo2, 5));
+  o[21] = crc8(o, 21);
+}
+
+// Un enregistrement compact : en-tête (h est mis à jour), mesure (datée par h), ou enregistrement abîmé / sans en-tête.
+TypeEnreg decoderEnreg(const uint8_t* o, EnteteTemps &h, Releve &m) {
+  if (o[21] != crc8(o, 21)) return ENREG_ABIME;
+  if (o[0] == ENTETE_FORMAT && o[1] == 0xFF) {
+    h.ok = true;
+    h.boot = lire32(o + 2);
+    h.uptime = lire32(o + 6);
+    h.epoch = lire32(o + 10);
+    return ENREG_ENTETE;
+  }
+  if ((o[1] & 0x80) || !h.ok) return ENREG_ABIME;   // (une mesure sans en-tête avant elle ne peut pas être datée)
+  m = Releve();
+  m.champs = lire16(o);
+  const uint16_t t = lire16(o + 2);
+  const uint32_t dt = t & ENREG_DT_MAX;
+  const int8_t ecart = (int8_t)(t >> 14) - 1;
+  m.boot = h.boot;
+  m.uptime = h.uptime + dt;
+  m.epoch = (h.epoch == 0) ? 0 : (uint32_t)((int64_t)h.epoch + dt + ecart);
+  m.heap = (uint32_t)o[4] * 1024UL;
+  m.rssi = (int8_t)o[5];
+  m.reset = o[6];
+  m.statutPm = o[7];
+  m.co2 = lire16(o + 8);
+  m.co2Max = (uint16_t)min(65535L, (long)m.co2 + (long)o[10] * 8);
+  m.pm1 = lire16(o + 11);
+  m.pm25 = lire16(o + 13);
+  m.pm10 = lire16(o + 15);
+  const long dpm = o[17] < 128 ? o[17] : 128 + (long)(o[17] - 128) * 16;
+  m.pm25Max = (uint16_t)min(65535L, (long)m.pm25 + dpm);
+  m.tempPm = (int16_t)((long)o[18] * 5 - 400);
+  m.humPm = (int16_t)((long)o[19] * 5);
+  m.pctCo2 = (uint16_t)((long)o[20] * 5);
+  return ENREG_MESURE;   // (« -0,0 » : le bit CH_TEMP_ZN / CH_HUM_ZN de champs est gardé tel quel)
+}
+
+static String cheminSegment(uint32_t s);   // (plus bas)
+// Taille des enregistrements d'un segment : ancien format (42) jusqu'à segAncienFin, compact (22) ensuite.
+bool aSegmentsAnciens = false;   // des segments de l'ancien format restent à renvoyer (vu au démarrage)
+uint32_t segAncienFin = 0;       // dernier segment de l'ancien format (si aSegmentsAnciens)
+static size_t tailleEnreg(uint32_t s) { return (aSegmentsAnciens && s <= segAncienFin) ? MESURE_OCTETS : ENREG_OCTETS; }
+
+// Lit l'enregistrement en (f, position courante) du segment s : ancien format ou compact. h : en-tête de temps courant
+// du segment (compact). n : octets consommés.
+TypeEnreg lireEnreg(File &f, uint32_t s, EnteteTemps &h, Releve &m, size_t &n) {
+  n = tailleEnreg(s);
+  uint8_t o[MESURE_OCTETS];
+  if (f.read(o, n) != n) return ENREG_ABIME;
+  if (n == MESURE_OCTETS) return decoderMesure(o, m) ? ENREG_MESURE : ENREG_ABIME;
+  return decoderEnreg(o, h, m);
+}
+
+// En-tête de temps en vigueur à la position pos du segment s (compact) : le dernier en-tête avant pos. Petite mémoire
+// du dernier calcul (le renvoi avance mesure par mesure, ou lot par lot, dans le même segment).
+static struct { uint32_t seg = UINT32_MAX; size_t pos = 0; EnteteTemps h; } cacheEntete;
+EnteteTemps enteteAvant(uint32_t s, size_t pos) {
+  EnteteTemps h;
+  if (tailleEnreg(s) != ENREG_OCTETS || pos == 0) return h;
+  size_t debut = 0;
+  if (cacheEntete.seg == s && cacheEntete.pos <= pos) { h = cacheEntete.h; debut = cacheEntete.pos; }
+  if (debut < pos) {
+    File f = LittleFS.open(cheminSegment(s), "r");
+    if (f && f.seek(debut)) {
+      uint8_t o[ENREG_OCTETS];
+      Releve inutile;
+      for (size_t p = debut; p + ENREG_OCTETS <= pos; p += ENREG_OCTETS) {
+        if (f.read(o, ENREG_OCTETS) != ENREG_OCTETS) break;
+        if (o[0] == ENTETE_FORMAT && o[1] == 0xFF) decoderEnreg(o, h, inutile);
+      }
+    }
+    if (f) f.close();
+  }
+  cacheEntete.seg = s; cacheEntete.pos = pos; cacheEntete.h = h;
+  return h;
 }
 
 // --- Segments : fichiers DOSSIER_MESURES/<numéro en 8 chiffres hexadécimaux>, remplis l'un après l'autre ---
@@ -3204,13 +3341,20 @@ void initialiserStockageBinaire() {
   }
   uint32_t nums[2 * NB_SEGMENTS_MAX], vides[8];
   uint8_t n = 0, nv = 0;
+  aSegmentsAnciens = false;
+  segAncienFin = 0;
+  cacheEntete.seg = UINT32_MAX;
   File dir = LittleFS.open(DOSSIER_MESURES);
   if (dir && dir.isDirectory()) {
     for (File f = dir.openNextFile(); f; f = dir.openNextFile()) {
       uint32_t s;
       if (numeroSegment(f.name(), s)) {
-        if (f.size() < MESURE_OCTETS) { if (nv < 8) vides[nv++] = s; }   // aucune mesure dedans
-        else if (n < 2 * NB_SEGMENTS_MAX) nums[n++] = s;
+        if (f.size() < ENREG_OCTETS) { if (nv < 8) vides[nv++] = s; }   // aucune mesure dedans
+        else if (n < 2 * NB_SEGMENTS_MAX) {
+          nums[n++] = s;
+          // Ancien format (42 octets) : son premier octet est MESURE_FORMAT ; un segment compact commence par un en-tête
+          if (f.read() == MESURE_FORMAT && (!aSegmentsAnciens || s > segAncienFin)) { aSegmentsAnciens = true; segAncienFin = s; }
+        }
       }
       f.close();
     }
@@ -3231,17 +3375,19 @@ void initialiserStockageBinaire() {
   segPremier = mini;
   segDernier = maxi;
   posRejeu = (prefs.getULong("rb_s", 0xFFFFFFFFUL) == segPremier) ? prefs.getULong("rb_o", 0) : 0;
-  posRejeu -= posRejeu % MESURE_OCTETS;
+  if (aSegmentsAnciens && segAncienFin < segPremier) aSegmentsAnciens = false;
+  posRejeu -= posRejeu % tailleEnreg(segPremier);
   uint32_t total = 0;
   size_t t = 0;
   for (uint32_t s = segPremier; s <= segDernier; s++) {
     t = tailleSegment(s);
     if (s == segPremier && posRejeu > t) posRejeu = 0;   // incohérent : on repart du début du segment
-    total += t / MESURE_OCTETS;
+    total += t / tailleEnreg(s);   // (format compact : les quelques en-têtes de temps sont comptés avec les mesures)
   }
-  total -= posRejeu / MESURE_OCTETS;
-  // Fin du dernier segment incomplète (écriture coupée) : les mesures suivantes iront dans un nouveau segment
-  if (t % MESURE_OCTETS != 0) segDernier++;
+  total -= posRejeu / tailleEnreg(segPremier);
+  // Fin du dernier segment incomplète (écriture coupée), ou dernier segment à l'ancien format : les mesures suivantes
+  // iront dans un nouveau segment (compact)
+  if (t % tailleEnreg(segDernier) != 0 || tailleEnreg(segDernier) != ENREG_OCTETS) segDernier++;
   nbAttenteBin = total;
   majAttente();
 }
@@ -3250,7 +3396,7 @@ void initialiserStockageBinaire() {
 static bool sacrifierPlusAncien() {
   if (segPremier >= segDernier) return false;
   size_t t = tailleSegment(segPremier);
-  uint32_t perdues = (t > posRejeu) ? (uint32_t)((t - posRejeu) / MESURE_OCTETS) : 0;
+  uint32_t perdues = (t > posRejeu) ? (uint32_t)((t - posRejeu) / tailleEnreg(segPremier)) : 0;
   supprimerSegment(segPremier);
   segPremier++;
   posRejeu = 0;
@@ -3269,32 +3415,52 @@ static bool placeLibre() {
 }
 
 // Range une mesure en flash (pas de réseau, ou envoi raté) : ajoutée à la fin du segment en cours
+// En-tête de temps du segment en cours d'écriture (format compact). Invalide au démarrage (le démarrage, donc « boot »,
+// a changé) : la première mesure rangée en écrit un nouveau.
+static uint32_t segEnteteEcriture = UINT32_MAX;
+static EnteteTemps enteteEcriture;
+
 void stockerMesure(const Releve &m) {
   if (!fsOK) { Console.println("Mémoire flash indisponible : mesure perdue."); return; }
+  if (tailleEnreg(segDernier) != ENREG_OCTETS) segDernier++;   // dernier segment à l'ancien format : on n'y ajoute rien
   size_t t = tailleSegment(segDernier);
-  if (t + MESURE_OCTETS > SEGMENT_OCTETS) {   // segment plein : on en commence un autre
+  bool avecEntete = segEnteteEcriture != segDernier || t == 0 || !enteteConvient(enteteEcriture, m);
+  if (t + (avecEntete ? 2 : 1) * ENREG_OCTETS > SEGMENT_OCTETS) {   // segment plein : on en commence un autre
     segDernier++;
     t = 0;
+    avecEntete = true;
   }
   if (t == 0) {   // nouveau segment : au plus NB_SEGMENTS_MAX, et la place d'un segment entier
     while (segDernier - segPremier + 1 > NB_SEGMENTS_MAX || !placeLibre()) {
       if (!sacrifierPlusAncien()) break;
     }
   }
-  uint8_t o[MESURE_OCTETS];
-  coderMesure(m, o);
+  uint8_t o[2 * ENREG_OCTETS];
+  size_t n = 0;
+  EnteteTemps h = enteteEcriture;
+  if (avecEntete) {   // la mesure date l'en-tête : écart nul avec elle
+    h.ok = true; h.boot = m.boot; h.uptime = m.uptime; h.epoch = m.epoch;
+    coderEntete(h, o);
+    n = ENREG_OCTETS;
+  }
+  coderEnreg(m, h, o + n);
+  n += ENREG_OCTETS;
   File f = LittleFS.open(cheminSegment(segDernier), FILE_APPEND);
   if (!f && !LittleFS.exists(DOSSIER_MESURES)) {   // dossier disparu (flash reformatée ?) : recréé
     LittleFS.mkdir(DOSSIER_MESURES);
     f = LittleFS.open(cheminSegment(segDernier), FILE_APPEND);
   }
-  size_t ecrits = f ? f.write(o, MESURE_OCTETS) : 0;
+  size_t ecrits = f ? f.write(o, n) : 0;
   if (f) f.close();
-  if (ecrits != MESURE_OCTETS) {
+  if (ecrits != n) {
     if (ecrits > 0) segDernier++;   // fin de fichier incomplète : la suite ira dans un autre segment
+    segEnteteEcriture = UINT32_MAX;
     Console.println("Erreur d'écriture en flash : mesure perdue.");
     return;
   }
+  segEnteteEcriture = segDernier;
+  enteteEcriture = h;
+  if (avecEntete) nbAttenteBin++;   // (l'en-tête compte comme un enregistrement : il sera écarté sans bruit au renvoi)
   nbAttenteBin++;
   majAttente();
   LOG("Mesure stockée hors ligne (%u en attente).\n", (unsigned)nbLignesAttente);
@@ -3302,15 +3468,20 @@ void stockerMesure(const Releve &m) {
 
 // Prochaine mesure binaire à renvoyer (false : il n'y en a plus). valide = false : mesure abîmée, à écarter
 // (validerMesure). Un segment entièrement renvoyé est supprimé au passage.
-bool lireProchaineMesure(Releve &m, bool &valide) {
+// entete (facultatif) : vrai si c'est un en-tête de temps (format compact), à passer sans bruit (validerMesure).
+bool lireProchaineMesure(Releve &m, bool &valide, bool* entete = nullptr) {
+  if (entete) *entete = false;
   for (uint8_t i = 0; i <= NB_SEGMENTS_MAX + 1; i++) {
     size_t t = tailleSegment(segPremier);
-    if (posRejeu + MESURE_OCTETS <= t) {
-      uint8_t o[MESURE_OCTETS];
+    if (posRejeu + tailleEnreg(segPremier) <= t) {
+      EnteteTemps h = enteteAvant(segPremier, posRejeu);
       File f = LittleFS.open(cheminSegment(segPremier), "r");
-      bool lu = f && f.seek(posRejeu) && f.read(o, MESURE_OCTETS) == MESURE_OCTETS;
+      TypeEnreg type = ENREG_ABIME;
+      size_t n = 0;
+      if (f && f.seek(posRejeu)) type = lireEnreg(f, segPremier, h, m, n);
       if (f) f.close();
-      valide = lu && decoderMesure(o, m);
+      valide = (type == ENREG_MESURE);
+      if (entete) *entete = (type == ENREG_ENTETE);
       return true;
     }
     if (segPremier >= segDernier) {   // tout est renvoyé : place libérée
@@ -3331,7 +3502,7 @@ bool lireProchaineMesure(Releve &m, bool &valide) {
 
 // La mesure lue vient d'être traitée (envoyée, refusée définitivement, ou écartée) : on avance
 void validerMesure() {
-  posRejeu += MESURE_OCTETS;
+  posRejeu += tailleEnreg(segPremier);
   if (nbAttenteBin > 0) nbAttenteBin--;
   if (unParUnRestant > 0) unParUnRestant--;   // une mesure d'un lot refusé est passée : les lots reprennent après
   // Dernière mesure du dernier segment : place libérée tout de suite
@@ -3358,20 +3529,25 @@ struct LecteurLot {
     if (ouvert && f) f.close();
     ouvert = false;
   }
-  // Mesure suivante (false : plus rien). valide = false : mesure abîmée (contrôle d'intégrité faux), à écarter.
-  bool suivante(Releve &m, bool &valide) {
+  EnteteTemps h;                // en-tête de temps en vigueur (format compact)
+  // Enregistrement suivant (false : plus rien). valide = false : mesure abîmée (contrôle d'intégrité faux) ou en-tête de
+  // temps (entete = true, format compact), à écarter.
+  bool suivante(Releve &m, bool &valide, bool* entete = nullptr) {
+    if (entete) *entete = false;
     for (uint8_t i = 0; i <= NB_SEGMENTS_MAX + 1; i++) {
       if (!ouvert) {
+        h = enteteAvant(seg, pos);   // reprise au milieu d'un segment : le dernier en-tête avant pos
         f = LittleFS.open(cheminSegment(seg), "r");
         ouvert = true;
         taille = f ? f.size() : 0;
         if (f && pos > 0 && !f.seek(pos)) taille = 0;   // position introuvable : segment passé
       }
-      if (pos + MESURE_OCTETS <= taille) {
-        uint8_t o[MESURE_OCTETS];
-        bool lu = f.read(o, MESURE_OCTETS) == MESURE_OCTETS;
-        pos += MESURE_OCTETS;
-        valide = lu && decoderMesure(o, m);
+      if (pos + tailleEnreg(seg) <= taille) {
+        size_t n = 0;
+        const TypeEnreg type = lireEnreg(f, seg, h, m, n);
+        pos += n;
+        valide = (type == ENREG_MESURE);
+        if (entete) *entete = (type == ENREG_ENTETE);
         return true;
       }
       if (seg >= segDernier) return false;
@@ -3406,6 +3582,9 @@ void validerLot(uint32_t seg, size_t pos, uint32_t n) {
 void viderStockageBinaire() {
   if (fsOK) for (uint32_t s = segPremier; s <= segDernier; s++) supprimerSegment(s);
   segPremier = segDernier = 0;
+  aSegmentsAnciens = false;          // (le segment 0 qui suivra est au format compact)
+  cacheEntete.seg = UINT32_MAX;
+  segEnteteEcriture = UINT32_MAX;
   posRejeu = 0;
   nbAttenteBin = 0;
   unParUnRestant = 0;
@@ -4055,8 +4234,9 @@ void rejouerUneLigne() {
       if (ligne.length() == 0) { validerLigne(suite); continue; }
     } else {
       Releve m;
-      bool valide = false;
-      if (!lireProchaineMesure(m, valide)) return;   // plus rien à renvoyer
+      bool valide = false, entete = false;
+      if (!lireProchaineMesure(m, valide, &entete)) return;   // plus rien à renvoyer
+      if (entete) { validerMesure(); continue; }      // en-tête de temps (format compact) : rien à envoyer
       if (!valide) {
         if (nbMesuresIllisibles++ == 0) Console.println("Mesure hors ligne abîmée en flash : écartée.");
         validerMesure();
@@ -4237,7 +4417,7 @@ ResultatPush envoyerLot(const Releve *fraiche) {
   size_t octets = entete.length() + 2;   // + « ]} »
   uint32_t ageFraiche = 0;
   size_t placeFraiche = 0;
-  uint32_t lues = 0, dansLot = 0, abimees = 0, sansHeure = 0;
+  uint32_t lues = 0, dansLot = 0, abimees = 0, sansHeure = 0, entetes = 0;
   uint16_t nPlan = 0;
   uint32_t segFin, posFin;
   {
@@ -4255,12 +4435,12 @@ ResultatPush envoyerLot(const Releve *fraiche) {
     posFin = lect.pos;
     while (lues < LOT_LECTURES_MAX && lues < nbAttenteBin) {
       Releve m;
-      bool valide = false;
-      if (!lect.suivante(m, valide)) break;
+      bool valide = false, entete = false;
+      if (!lect.suivante(m, valide, &entete)) break;
       lues++;
       long age = valide ? ageReleve(m) : -1;
-      if (!valide || age < 0) {   // abîmée, ou impossible à dater : écartée (sans prendre de place dans le lot)
-        if (!valide) abimees++; else sansHeure++;
+      if (!valide || age < 0) {   // en-tête de temps, abîmée, ou impossible à dater : écartée (sans place dans le lot)
+        if (entete) entetes++; else if (!valide) abimees++; else sansHeure++;
         planLot[nPlan++] = LOT_ECARTEE;
         segFin = lect.seg;
         posFin = lect.pos;
@@ -4278,7 +4458,7 @@ ResultatPush envoyerLot(const Releve *fraiche) {
     }
     lect.fermer();
   }
-  uint32_t ecartees = abimees + sansHeure;
+  uint32_t ecartees = abimees + sansHeure + entetes;   // (les en-têtes de temps sont retirés sans message)
   // Mesures écartées : comptées (et signalées la première fois) quand elles quittent vraiment la flash
   auto compterEcartees = [abimees, sansHeure]() {
     if (abimees > 0 && nbMesuresIllisibles == 0) Console.println("Mesure hors ligne abîmée en flash : écartée.");
@@ -8300,12 +8480,13 @@ void afficherStatus() {
     const uint32_t total = MESURES_FINES_HORS_LIGNE * s10 + (CAPACITE_HORS_LIGNE - MESURES_FINES_HORS_LIGNE) * s30;
     const uint32_t reste = total > couvert ? total - couvert : 0;
     Console.printf("file d'attente : %u mesures | réserve hors ligne : %lu h de coupure stockées sur %lu h (%u %% de la durée, "
-                   "%u %% des %u mesures), encore ~%lu h (une mesure / %lu s les %lu premières heures, puis / %lu s)",
+                   "%u %% des %u mesures), encore ~%lu h à une mesure / %lu s",
                    (unsigned)nbLignesAttente, (unsigned long)(couvert / 3600UL), (unsigned long)(total / 3600UL),
                    (unsigned)((couvert * 100ULL + total - 1) / total),
                    (unsigned)((nbAttenteBin * 100UL + CAPACITE_HORS_LIGNE - 1) / CAPACITE_HORS_LIGNE), (unsigned)CAPACITE_HORS_LIGNE,
-                   (unsigned long)(reste / 3600UL), (unsigned long)s10, (unsigned long)(MESURES_FINES_HORS_LIGNE * s10 / 3600UL),
-                   (unsigned long)s30);
+                   (unsigned long)(reste / 3600UL), (unsigned long)(n < MESURES_FINES_HORS_LIGNE ? s10 : s30));
+    if (aSegmentsAnciens && segAncienFin >= segPremier)
+      Console.printf(" | dont des mesures à l'ancien format (42 octets), renvoyées en premier");
   }
   if (nbAttenteTexte > 0) Console.printf(" | ancien format : %u", (unsigned)nbAttenteTexte);
   if (nbLignesAttente > 0 && reseauOK()) {
