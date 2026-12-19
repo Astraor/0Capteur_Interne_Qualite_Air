@@ -785,35 +785,36 @@ static const uint32_t SESSION_TLS_SANS_TICKET_S = 1800UL;       // identifiant s
 struct SessionTls {
   mbedtls_ssl_session s;          // copie SANS le certificat (peer_cert nul), ticket recopié à part
   bool valide;
-  bool fiable;                    // la dernière proposition a été acceptée : la prochaine le sera probablement
+  uint8_t refusDeSuite;           // propositions refusées de suite (remis à 0 par une reprise acceptée)
   char hote[64];
   mbedtls_x509_time finCert;      // fin de validité du certificat du serveur, vue à la poignée de main complète
   unsigned long tEnreg;
   uint32_t dureeMs;
   bool proposee, reprise, notee;  // connexion en cours : session proposée, acceptée, résultat noté
   uint32_t nbReprises, nbCompletes, nbRefus;   // diagnostic (status)
+  uint32_t prisComplete, prisReprise;          // mémoire générale prise au plus par une poignée de main (status)
 };
 static SessionTls* volatile sessionTlsCible = nullptr;   // connexion en cours (sous mutexTls), sinon nul
 static TaskHandle_t sessionTlsTache = nullptr;            // tâche qui l'ouvre (le Wi-Fi d'eduroam fait aussi du TLS)
+// Plus bas de mémoire générale vu par mbedTLS pendant la connexion en cours (noterCreuxTls) : mémoire réellement prise.
+static volatile uint32_t tlsMinConnexion = UINT32_MAX;
+void connexionTlsReussie();   // (plus bas : la récupération par redémarrage n'a plus lieu d'être)
 static void effacerSessionTls(SessionTls &st) {
   if (st.s.ticket) { mbedtls_platform_zeroize(st.s.ticket, st.s.ticket_len); free(st.s.ticket); }
   mbedtls_platform_zeroize(&st.s, sizeof(st.s));
   st.valide = false;
-  st.fiable = false;
 }
 // Appelée à la fin d'une poignée de main réussie (tâche de la connexion, pas d'allocation sauf un nouveau ticket).
 static void noterSessionTls(SessionTls &st, const mbedtls_ssl_context* ssl) {
   const mbedtls_ssl_session* src = ssl->session;
   st.notee = true;
   st.reprise = st.proposee && src->peer_cert == nullptr;   // reprise : aucun certificat reçu (notre copie n'en a pas)
-  // Fiable (seuil de mémoire plus bas la fois suivante) seulement après une reprise acceptée : une session neuve n'a pas
-  // encore prouvé que ce serveur reprend ses sessions.
-  st.fiable = st.reprise;
   if (st.reprise) {
     st.nbReprises++;
+    st.refusDeSuite = 0;
   } else {
     st.nbCompletes++;
-    if (st.proposee) st.nbRefus++;
+    if (st.proposee) { st.nbRefus++; if (st.refusDeSuite < 255) st.refusDeSuite++; }
     if (src->peer_cert == nullptr) { effacerSessionTls(st); return; }   // (ne doit pas arriver)
     st.finCert = src->peer_cert->valid_to;
   }
@@ -832,8 +833,7 @@ static void noterSessionTls(SessionTls &st, const mbedtls_ssl_context* ssl) {
     if (t == nullptr) { effacerSessionTls(st); return; }
     memcpy(t, src->ticket, src->ticket_len);
   }
-  const bool fiable = st.fiable;
-  effacerSessionTls(st);   // (remet fiable à faux : rétabli juste après)
+  effacerSessionTls(st);
   memcpy(&st.s, src, sizeof(st.s));
   st.s.peer_cert = nullptr;
   st.s.ticket = t;
@@ -845,7 +845,6 @@ static void noterSessionTls(SessionTls &st, const mbedtls_ssl_context* ssl) {
   st.dureeMs = duree * 1000UL;
   st.tEnreg = millis();
   st.valide = true;
-  st.fiable = fiable;
 }
 static bool sessionTlsUtilisable(const SessionTls &st) {
   return st.valide && millis() - st.tEnreg < st.dureeMs;
@@ -883,13 +882,25 @@ class ClientTlsDate : public WiFiClientSecure {
     if (bundle == nullptr) return 0;               // jamais sans racines
     bundleCourant = bundle;                        // commun à toute la carte : on remet le nôtre (sous mutexTls)
     session.proposee = session.reprise = session.notee = false;
+    const uint32_t libreAvant = heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+    tlsMinConnexion = UINT32_MAX;
     sessionTlsTache = xTaskGetCurrentTaskHandle();
     sessionTlsCible = &session;                    // (sous mutexTls : une seule connexion à la fois)
     const int ok = WiFiClientSecure::connect(hote, port, delai);
     sessionTlsCible = nullptr;
+    echecMemoire = false;
     if (!ok) {
-      if (session.proposee) session.fiable = false;   // échec après proposition : prochaine fois, mémoire d'une complète
+      // Poignée de main à court de mémoire (« BIGNUM - Memory allocation failed », « Allocation of memory failed »…) :
+      // un report, pas une panne (ni le réseau ni le serveur ne sont en cause).
+      char err[96] = "";
+      lastError(err, sizeof(err));
+      echecMemoire = strstr(err, "lloc") != nullptr;
       return 0;
+    }
+    const uint32_t bas = tlsMinConnexion;
+    if (bas != UINT32_MAX && libreAvant > bas) {
+      uint32_t &pris = session.reprise ? session.prisReprise : session.prisComplete;
+      if (libreAvant - bas > pris) pris = libreAvant - bas;
     }
     if (!certificatsALaDate(*this, quoi, session.reprise ? &session.finCert : nullptr)) {
       stop();
@@ -897,11 +908,18 @@ class ClientTlsDate : public WiFiClientSecure {
       return 0;
     }
     tOuverture = millis() | 1UL;
+    connexionTlsReussie();
     return 1;
   }
   unsigned long tOuverture = 0;   // fin de la poignée de main (la requête part juste après) ; 0 = pas ouverte
-  // Une reprise de session est-elle probable ? (session gardée, acceptée la dernière fois) : moins de mémoire requise.
-  bool repriseProbable() const { return session.fiable && sessionTlsUtilisable(session); }
+  // Une reprise de session est-elle probable ? Oui dès qu'une session est gardée (chaque poignée de main complète en
+  // laisse une neuve), sauf si ce serveur a refusé les 2 dernières propositions : moins de mémoire requise.
+  bool repriseProbable() const { return session.refusDeSuite < 2 && sessionTlsUtilisable(session); }
+  // Reports faute de mémoire de suite, et dernier essai forcé (memoirePourConnexion)
+  uint8_t reportsDeSuite = 0;
+  unsigned long tEssaiForce = 0;
+  bool echecMemoire = false;      // la dernière ouverture a échoué faute de mémoire
+  uint32_t nbEssaisForces = 0;
   void oublierSession() { effacerSessionTls(session); }
   SessionTls session;
  private:
@@ -939,12 +957,18 @@ static const uint32_t TLS_BLOC_RESERVE_MIN_OCTETS = 6144;
 // Mémoire générale (hors réserve) demandée avant d'ouvrir une connexion, réserve en place. Avant le 19/12 : 22,2 Ko pour
 // toute poignée de main (56 000 réserve comprise). Relevé du 19/12 : une poignée de main COMPLÈTE partie avec ~22 Ko a
 // manqué de mémoire en vérifiant une signature RSA (« BIGNUM - Memory allocation failed », 1 Ko refusé, plus grand bloc
-// 1012). Complète : certificats, échange de clés, RSA, plus les tampons Wi-Fi qui arrivent pendant ce temps : 26 Ko.
+// 1012). Complète : certificats, échange de clés, RSA, plus les tampons Wi-Fi qui arrivent pendant ce temps : 24 Ko.
+// (26 Ko le 19/12 à 847ee53 : trop strict, le relais restait reporté avec 26,1 Ko libres stables.)
 // Reprise de session probable (voir « Reprise de session HTTPS ») : ni certificats ni RSA, 14 Ko suffisent. Si le
-// serveur refuse finalement la reprise et que la mémoire manque, l'échec est compté comme un report (pas une panne) et
-// la fois suivante demande de nouveau 26 Ko.
-static const uint32_t TLS_GENERAL_COMPLET_OCTETS = 26624;
+// serveur refuse finalement la reprise et que la mémoire manque, l'échec est compté comme un report (pas une panne).
+// Jamais de blocage sans fin : après REPORTS_AVANT_ESSAI reports de suite, un essai part quand même s'il reste au
+// moins TLS_GENERAL_ESSAI_OCTETS (une fois par minute au plus), voir memoirePourConnexion. « status » affiche la
+// mémoire réellement prise par une poignée de main complète et par une reprise, pour ajuster ces seuils.
+static const uint32_t TLS_GENERAL_COMPLET_OCTETS = 24576;
 static const uint32_t TLS_GENERAL_REPRISE_OCTETS = 14336;
+static const uint32_t TLS_GENERAL_ESSAI_OCTETS   = 20480;
+static const uint8_t  REPORTS_AVANT_ESSAI        = 3;
+static const unsigned long ESSAI_FORCE_ECART_MS  = 60000UL;
 static const uint32_t BLOC_MIN_RESERVE_OCTETS     = 6144;   // verifierMemoire, réserve en place
 
 extern "C" int mbedtls_platform_set_calloc_free(void* (*)(size_t, size_t), void (*)(void*)) __attribute__((weak));
@@ -973,6 +997,7 @@ static inline void noterCreuxTls(size_t taille, bool reserve) {
   portENTER_CRITICAL(&verrouAnneauTls);
   DemandeTls &d = anneauTls[posAnneauTls];
   d.taille = (uint32_t)taille; d.libreApres = l; d.reserve = reserve ? 'R' : '-';
+  if (l < tlsMinConnexion) tlsMinConnexion = l;
   strncpy(d.tache, t ? t : "?", sizeof(d.tache) - 1); d.tache[sizeof(d.tache) - 1] = 0;
   posAnneauTls = (posAnneauTls + 1) % NB_DEMANDES_TLS;
   if (l < tlsMinLibre) {
@@ -1070,6 +1095,29 @@ bool memoireTlsOK(uint32_t enMoins = 0, bool reprise = false) {
   if (ok) tBlocageTls = 0;
   else if (tBlocageTls == 0) tBlocageTls = millis() | 1UL;
   return ok;
+}
+
+// Connexion HTTPS ouverte : la mémoire suffit bel et bien, pas de redémarrage de récupération.
+void connexionTlsReussie() { tBlocageTls = 0; }
+
+// Assez de mémoire pour ouvrir une connexion avec ce client ? Comme memoireTlsOK (seuil de reprise si une reprise est
+// probable). Mais rester reporté sans fin n'est pas une solution : la mémoire peut se stabiliser juste sous le seuil
+// (26,1 Ko libres pendant des minutes le 19/12). Après REPORTS_AVANT_ESSAI reports de suite, on essaie quand même s'il
+// reste TLS_GENERAL_ESSAI_OCTETS, réserve libre, et au plus une fois par minute. Si la mémoire manque vraiment, la
+// poignée de main échoue proprement (compté comme un report, pas comme une panne) ; si rien ne passe pendant 10 min,
+// la récupération par redémarrage propre prend le relais (tBlocageTls).
+bool memoirePourConnexion(ClientTlsDate &c) {
+  if (memoireTlsOK(0, c.repriseProbable())) { c.reportsDeSuite = 0; return true; }
+  if (c.reportsDeSuite < 255) c.reportsDeSuite++;
+  if (c.reportsDeSuite < REPORTS_AVANT_ESSAI) return false;
+  if (c.tEssaiForce != 0 && millis() - c.tEssaiForce < ESSAI_FORCE_ECART_MS) return false;
+  if (!reserveTlsComplete() || tamponsTlsLibres() != nbTamponsTls) return false;
+  if (heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL) < TLS_GENERAL_ESSAI_OCTETS ||
+      heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL) < TLS_BLOC_RESERVE_MIN_OCTETS) return false;
+  c.tEssaiForce = millis() | 1UL;
+  c.nbEssaisForces++;
+  c.reportsDeSuite = 0;
+  return true;
 }
 
 // ---------- Où la mémoire libre est-elle descendue le plus bas ? ----------
@@ -1627,12 +1675,15 @@ bool certificatsALaDate(WiFiClientSecure &c, const char* quoi, const mbedtls_x50
 }
 
 // status : reprises de session HTTPS (poignées de main légères) et complètes, depuis le démarrage.
-void afficherSessionTls(const char* nom, const SessionTls &st) {
-  Console.printf("session HTTPS %s : %lu reprises, %lu complètes (%lu refus de reprise) | ", nom, (unsigned long)st.nbReprises,
-                 (unsigned long)st.nbCompletes, (unsigned long)st.nbRefus);
-  if (!sessionTlsUtilisable(st)) Console.println("aucune session gardée");
-  else Console.printf("session gardée (%s, encore %lu min%s)\n", st.s.ticket_len ? "ticket" : "identifiant",
-                      (unsigned long)((st.dureeMs - (millis() - st.tEnreg)) / 60000UL), st.fiable ? ", reprise attendue" : "");
+void afficherSessionTls(const char* nom, const ClientTlsDate &c) {
+  const SessionTls &st = c.session;
+  Console.printf("session HTTPS %s : %lu reprises, %lu complètes (%lu refus de reprise), %lu essais forcés | ", nom,
+                 (unsigned long)st.nbReprises, (unsigned long)st.nbCompletes, (unsigned long)st.nbRefus,
+                 (unsigned long)c.nbEssaisForces);
+  if (!sessionTlsUtilisable(st)) Console.print("aucune session gardée");
+  else Console.printf("session gardée (%s, encore %lu min%s)", st.s.ticket_len ? "ticket" : "identifiant",
+                      (unsigned long)((st.dureeMs - (millis() - st.tEnreg)) / 60000UL), c.repriseProbable() ? ", reprise attendue" : "");
+  Console.printf(" | mémoire prise au plus : complète %u, reprise %u octets\n", (unsigned)st.prisComplete, (unsigned)st.prisReprise);
 }
 
 // Lit la réponse du serveur dans une chaîne, sans jamais dépasser max octets, qu'elle annonce sa taille ou qu'elle
@@ -3992,10 +4043,11 @@ static ResultatPush prendreCreneauAircarto() {
   // de main), plutôt que de partir trop tôt et d'échouer, ou de reporter de 10 s pour un manque passager.
   const bool reprise = clientAircarto.repriseProbable();
   bool memoireOK = memoireTlsOK(0, reprise);
-  for (uint8_t i = 0; !memoireOK && i < 10; i++) {
+  for (uint8_t i = 0; !memoireOK && i < 9; i++) {
     vTaskDelay(pdMS_TO_TICKS(200));
     memoireOK = memoireTlsOK(0, reprise);
   }
+  memoireOK = memoirePourConnexion(clientAircarto);   // (compte les reports de suite ; essai forcé si besoin)
   if (!memoireOK) {
     rendreVerrouTls();
     tDernierPush = millis();
@@ -6261,7 +6313,7 @@ void tacheRelais(void* param) {
     tSync = now;
     changerEtatRelais(RELAIS_VERROU);
     if (!relaisVerrouGarde && !prendreVerrouTls(20000)) { attente = 2000; continue; }   // gardé : déjà à nous
-    if (!relaisVerrouGarde && !memoireTlsOK(0, clientRelais.repriseProbable())) {   // (connexion gardée : sa mémoire est déjà prise)
+    if (!relaisVerrouGarde && !memoirePourConnexion(clientRelais)) {   // (connexion gardée : sa mémoire est déjà prise)
       changerEtatRelais(RELAIS_MEMOIRE);
       rendreVerrouTls();
       static unsigned long tMsgMemoire = 0;      // message au plus une fois par minute (USB, Bluetooth)
@@ -6317,6 +6369,17 @@ void tacheRelais(void* param) {
       // s'efface (une poignée de main toutes les 60 s au lieu de 20 s). Chaque échange neuf prend ~20 Ko le temps de la
       // poignée de main : avec le Bluetooth et les rafales du Wi-Fi, il n'en restait plus pour les lots (alertes mémoire).
       if (attente == SYNC_REPOS_MS && nbLignesAttente > 0 && envoiPossible()) attente = SYNC_RATTRAPAGE_MS;
+    } else if (dernierCodeRelais < 0 && clientRelais.echecMemoire) {
+      // Poignée de main à court de mémoire : un report (comme « mémoire insuffisante »), pas une panne : ni compte
+      // d'échecs ni attente qui s'allonge jusqu'à 5 min. L'essai suivant attend que la mémoire revienne.
+      secondEssai = false;
+      static unsigned long tMsgEchecMemoire = 0;   // message au plus une fois par minute
+      if (tMsgEchecMemoire == 0 || millis() - tMsgEchecMemoire > 60000UL) {
+        tMsgEchecMemoire = millis() | 1UL;
+        Console.printf("Relais : échange reporté, mémoire épuisée pendant la poignée de main HTTPS (avant : %u libres, bloc %u).\n",
+                       (unsigned)memAvant, (unsigned)blocAvant);
+      }
+      attente = 20000;
     } else if (dernierCodeRelais < 0 && !secondEssai) {
       // Connexion pas ouverte (le plus souvent : vérification du certificat à court de mémoire, une fois sur 50
       // environ) : un seul nouvel essai 2 s plus tard, sans message ; seul un 2e échec de suite compte et s'affiche.
@@ -8586,10 +8649,10 @@ void afficherStatus() {
                      (unsigned)tlsMinLibre, (unsigned long)nbCreuxRelais, (unsigned)creuxRelaisOctets, (unsigned long)creuxRelaisS);
   }
 #if AIRCARTO_HTTPS
-  afficherSessionTls("AirCarto", clientAircarto.session);
+  afficherSessionTls("AirCarto", clientAircarto);
 #endif
 #if CONSOLE_DISTANTE
-  afficherSessionTls("relais", clientRelais.session);
+  afficherSessionTls("relais", clientRelais);
 #endif
   Console.printf("réserve HTTPS : %u tampon(s) de %u octets, %u libre(s) | grands tampons hors réserve : %lu\n",
                  (unsigned)nbTamponsTls, (unsigned)TAMPON_TLS_OCTETS, (unsigned)tamponsTlsLibres(),
