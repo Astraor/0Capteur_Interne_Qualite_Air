@@ -219,6 +219,7 @@ test telechargement maj
 #if __has_include(<mbedtls/ssl_internal.h>)
 #include <mbedtls/ssl_internal.h>   // MBEDTLS_SSL_IN/OUT_BUFFER_LEN : taille exacte des tampons d'une connexion
 #endif
+#include <mbedtls/platform_util.h>  // mbedtls_platform_zeroize : session HTTPS gardée effacée proprement
 #include <esp_heap_caps.h>          // diag tls : mémoire réellement utilisable par mbedTLS
 #include "racines_tls.h"            // racines HTTPS en texte : la liste à modifier (source)
 #include "racines_bundle.h"         // les mêmes au format « bundle » (généré à la compilation par outils/racines_bundle.py)
@@ -762,7 +763,109 @@ void reglerLuminositeEcran(uint8_t lum) {
 // CHAQUE ouverture de connexion, y compris celles que HTTPClient ouvre lui-même : la clé du groupe ou le jeton du
 // relais ne partent qu'ensuite. (HTTPClient appelle connect(hote, port, délai), virtuelle : c'est elle qu'on
 // remplace.)
-bool certificatsALaDate(WiFiClientSecure &c, const char* quoi);
+bool certificatsALaDate(WiFiClientSecure &c, const char* quoi, const mbedtls_x509_time* finReprise = nullptr);
+
+// ---------- Reprise de session HTTPS ----------
+// Vu le 19/12 (Bluetooth actif, ~22 Ko de mémoire générale) : « RSA - The public key operation failed : BIGNUM -
+// Memory allocation failed » une fois sur deux ou trois. Une poignée de main COMPLÈTE lit la chaîne de certificats
+// (~6 Ko), calcule l'échange de clés et vérifie des signatures RSA jusqu'à 4096 bits : c'est elle qui vide la mémoire.
+// Chaque poignée de main réussie laisse une « session » (identifiant et/ou ticket du serveur, RFC 5077) : on en garde
+// une copie, et la connexion suivante au même serveur la propose. Si le serveur l'accepte (reprise), la poignée de
+// main ne contient plus ni certificats, ni échange de clés, ni RSA : quelques Ko au lieu d'une vingtaine.
+// Sécurité : mécanisme standard de TLS 1.2. Une reprise n'aboutit que si le serveur prouve qu'il connaît le secret de
+// la session d'origine, établie avec un certificat vérifié (autorité, nom, signatures, date) ; personne d'autre ne
+// peut la terminer. La date de fin du certificat, vue alors, est gardée et revérifiée à chaque reprise
+// (certificatsALaDate). Refus du serveur (session expirée) : poignée de main complète, comme avant.
+// La copie ne garde pas le certificat du serveur (~3 Ko de moins en mémoire en permanence).
+// Branchement : platformio.ini relie mbedtls_ssl_handshake (appelée par WiFiClientSecure) à
+// __wrap_mbedtls_ssl_handshake (plus bas) ; sans ce lien, rien ne change (aucune reprise, connexions complètes).
+static const size_t TICKET_TLS_MAX_OCTETS = 1024;           // ticket plus gros : pas gardé
+static const uint32_t SESSION_TLS_DUREE_MAX_S = 6UL * 3600UL;   // au plus 6 h, même si le serveur annonce plus
+static const uint32_t SESSION_TLS_SANS_TICKET_S = 1800UL;       // identifiant seul (cache du serveur) : 30 min
+struct SessionTls {
+  mbedtls_ssl_session s;          // copie SANS le certificat (peer_cert nul), ticket recopié à part
+  bool valide;
+  bool fiable;                    // la dernière proposition a été acceptée : la prochaine le sera probablement
+  char hote[64];
+  mbedtls_x509_time finCert;      // fin de validité du certificat du serveur, vue à la poignée de main complète
+  unsigned long tEnreg;
+  uint32_t dureeMs;
+  bool proposee, reprise, notee;  // connexion en cours : session proposée, acceptée, résultat noté
+  uint32_t nbReprises, nbCompletes, nbRefus;   // diagnostic (status)
+};
+static SessionTls* volatile sessionTlsCible = nullptr;   // connexion en cours (sous mutexTls), sinon nul
+static TaskHandle_t sessionTlsTache = nullptr;            // tâche qui l'ouvre (le Wi-Fi d'eduroam fait aussi du TLS)
+static void effacerSessionTls(SessionTls &st) {
+  if (st.s.ticket) { mbedtls_platform_zeroize(st.s.ticket, st.s.ticket_len); free(st.s.ticket); }
+  mbedtls_platform_zeroize(&st.s, sizeof(st.s));
+  st.valide = false;
+  st.fiable = false;
+}
+// Appelée à la fin d'une poignée de main réussie (tâche de la connexion, pas d'allocation sauf un nouveau ticket).
+static void noterSessionTls(SessionTls &st, const mbedtls_ssl_context* ssl) {
+  const mbedtls_ssl_session* src = ssl->session;
+  st.notee = true;
+  st.reprise = st.proposee && src->peer_cert == nullptr;   // reprise : aucun certificat reçu (notre copie n'en a pas)
+  // Fiable (seuil de mémoire plus bas la fois suivante) seulement après une reprise acceptée : une session neuve n'a pas
+  // encore prouvé que ce serveur reprend ses sessions.
+  st.fiable = st.reprise;
+  if (st.reprise) {
+    st.nbReprises++;
+  } else {
+    st.nbCompletes++;
+    if (st.proposee) st.nbRefus++;
+    if (src->peer_cert == nullptr) { effacerSessionTls(st); return; }   // (ne doit pas arriver)
+    st.finCert = src->peer_cert->valid_to;
+  }
+  bool aTicket = src->ticket != nullptr && src->ticket_len > 0;
+  // Reprise refusée et aucun nouveau ticket : la session porte encore NOTRE ancien ticket (refusé) : on ne le garde pas.
+  if (!st.reprise && st.proposee && aTicket && st.valide && st.s.ticket_len == src->ticket_len &&
+      memcmp(st.s.ticket, src->ticket, src->ticket_len) == 0) aTicket = false;
+  if ((src->id_len == 0 && !aTicket) || (aTicket && src->ticket_len > TICKET_TLS_MAX_OCTETS)) { effacerSessionTls(st); return; }
+  // Reprise sans nouveau ticket : c'est la même session, rien à recopier (pas d'allocation à chaque envoi) ; elle
+  // garde aussi sa date d'origine (le serveur compte sa durée depuis la poignée de main complète).
+  if (st.reprise && st.valide && st.s.id_len == src->id_len && memcmp(st.s.id, src->id, src->id_len) == 0 &&
+      st.s.ticket_len == src->ticket_len && (!aTicket || memcmp(st.s.ticket, src->ticket, src->ticket_len) == 0)) return;
+  unsigned char* t = nullptr;
+  if (aTicket) {
+    t = (unsigned char*)malloc(src->ticket_len);
+    if (t == nullptr) { effacerSessionTls(st); return; }
+    memcpy(t, src->ticket, src->ticket_len);
+  }
+  const bool fiable = st.fiable;
+  effacerSessionTls(st);   // (remet fiable à faux : rétabli juste après)
+  memcpy(&st.s, src, sizeof(st.s));
+  st.s.peer_cert = nullptr;
+  st.s.ticket = t;
+  if (!aTicket) { st.s.ticket_len = 0; st.s.ticket_lifetime = 0; }
+  strlcpy(st.hote, ssl->hostname ? ssl->hostname : "", sizeof(st.hote));
+  uint32_t duree = aTicket ? src->ticket_lifetime : SESSION_TLS_SANS_TICKET_S;
+  if (duree == 0) duree = SESSION_TLS_SANS_TICKET_S;
+  if (duree > SESSION_TLS_DUREE_MAX_S) duree = SESSION_TLS_DUREE_MAX_S;
+  st.dureeMs = duree * 1000UL;
+  st.tEnreg = millis();
+  st.valide = true;
+  st.fiable = fiable;
+}
+static bool sessionTlsUtilisable(const SessionTls &st) {
+  return st.valide && millis() - st.tEnreg < st.dureeMs;
+}
+extern "C" {
+int __real_mbedtls_ssl_handshake(mbedtls_ssl_context* ssl);
+int __wrap_mbedtls_ssl_handshake(mbedtls_ssl_context* ssl) {
+  SessionTls* st = sessionTlsCible;
+  if (st == nullptr || ssl == nullptr || xTaskGetCurrentTaskHandle() != sessionTlsTache) return __real_mbedtls_ssl_handshake(ssl);
+  // Tout premier appel (rien encore envoyé) : on propose la session gardée pour ce même serveur.
+  if (ssl->state == MBEDTLS_SSL_HELLO_REQUEST && !st->proposee && sessionTlsUtilisable(*st) && ssl->hostname != nullptr &&
+      strcmp(ssl->hostname, st->hote) == 0) {
+    if (mbedtls_ssl_set_session(ssl, &st->s) == 0) st->proposee = true;
+  }
+  const int r = __real_mbedtls_ssl_handshake(ssl);
+  if (r == 0 && !st->notee && ssl->session != nullptr) noterSessionTls(*st, ssl);
+  return r;
+}
+}
+
 // Racines : « bundle » en mémoire flash (racines_bundle.h) et non liste en texte (setCACert). Avec setCACert, la
 // carte décodait toutes les racines en mémoire vive pendant la poignée de main (~6 Ko pour AirCarto, ~18 Ko pour le
 // relais) : il ne restait plus assez de mémoire pour vérifier la signature RSA 4096 bits de la chaîne d'AirCarto
@@ -771,7 +874,7 @@ bool certificatsALaDate(WiFiClientSecure &c, const char* quoi);
 // au moment de vérifier la signature du haut de la chaîne. Bundle illisible : aucune racine, connexion refusée.
 class ClientTlsDate : public WiFiClientSecure {
  public:
-  explicit ClientTlsDate(const char* q) : quoi(q) {}
+  explicit ClientTlsDate(const char* q) : quoi(q) { memset(&session, 0, sizeof(session)); }
   // Le bundle n'est réglé qu'à l'ouverture (connect), sous le verrou mutexTls : l'autre tâche peut être en pleine
   // poignée de main avec le sien.
   void racines(const uint8_t* b) { bundle = b; _CA_cert = nullptr; _use_insecure = false; _use_ca_bundle = (b != nullptr); }
@@ -779,12 +882,28 @@ class ClientTlsDate : public WiFiClientSecure {
   int connect(const char* hote, uint16_t port, int32_t delai) override {
     if (bundle == nullptr) return 0;               // jamais sans racines
     bundleCourant = bundle;                        // commun à toute la carte : on remet le nôtre (sous mutexTls)
-    if (!WiFiClientSecure::connect(hote, port, delai)) return 0;
-    if (!certificatsALaDate(*this, quoi)) { stop(); return 0; }
+    session.proposee = session.reprise = session.notee = false;
+    sessionTlsTache = xTaskGetCurrentTaskHandle();
+    sessionTlsCible = &session;                    // (sous mutexTls : une seule connexion à la fois)
+    const int ok = WiFiClientSecure::connect(hote, port, delai);
+    sessionTlsCible = nullptr;
+    if (!ok) {
+      if (session.proposee) session.fiable = false;   // échec après proposition : prochaine fois, mémoire d'une complète
+      return 0;
+    }
+    if (!certificatsALaDate(*this, quoi, session.reprise ? &session.finCert : nullptr)) {
+      stop();
+      effacerSessionTls(session);
+      return 0;
+    }
     tOuverture = millis() | 1UL;
     return 1;
   }
   unsigned long tOuverture = 0;   // fin de la poignée de main (la requête part juste après) ; 0 = pas ouverte
+  // Une reprise de session est-elle probable ? (session gardée, acceptée la dernière fois) : moins de mémoire requise.
+  bool repriseProbable() const { return session.fiable && sessionTlsUtilisable(session); }
+  void oublierSession() { effacerSessionTls(session); }
+  SessionTls session;
  private:
   const char* quoi;
   const uint8_t* bundle = nullptr;
@@ -817,6 +936,15 @@ static const size_t TAMPON_TLS_OCTETS = 16384 + 512;   // 16 Ko de contenu + en-
 static const size_t TAMPON_TLS_MIN_OCTETS = 8192;      // demande plus petite : mémoire générale
 // Avec la réserve, la mémoire générale ne sert plus qu'aux calculs de la poignée de main (blocs de 3 Ko au plus).
 static const uint32_t TLS_BLOC_RESERVE_MIN_OCTETS = 6144;
+// Mémoire générale (hors réserve) demandée avant d'ouvrir une connexion, réserve en place. Avant le 19/12 : 22,2 Ko pour
+// toute poignée de main (56 000 réserve comprise). Relevé du 19/12 : une poignée de main COMPLÈTE partie avec ~22 Ko a
+// manqué de mémoire en vérifiant une signature RSA (« BIGNUM - Memory allocation failed », 1 Ko refusé, plus grand bloc
+// 1012). Complète : certificats, échange de clés, RSA, plus les tampons Wi-Fi qui arrivent pendant ce temps : 26 Ko.
+// Reprise de session probable (voir « Reprise de session HTTPS ») : ni certificats ni RSA, 14 Ko suffisent. Si le
+// serveur refuse finalement la reprise et que la mémoire manque, l'échec est compté comme un report (pas une panne) et
+// la fois suivante demande de nouveau 26 Ko.
+static const uint32_t TLS_GENERAL_COMPLET_OCTETS = 26624;
+static const uint32_t TLS_GENERAL_REPRISE_OCTETS = 14336;
 static const uint32_t BLOC_MIN_RESERVE_OCTETS     = 6144;   // verifierMemoire, réserve en place
 
 extern "C" int mbedtls_platform_set_calloc_free(void* (*)(size_t, size_t), void (*)(void*)) __attribute__((weak));
@@ -911,7 +1039,8 @@ bool reserverTamponsTls() {
 
 // Assez de mémoire pour ouvrir une connexion HTTPS ? (mémoire « 8 bits » interne : celle que mbedTLS peut utiliser)
 // Réserve complète et libre : il ne faut plus, dans la mémoire générale, que la place des calculs de la poignée de
-// main (même total qu'avant, réserve comprise) et des blocs de quelques Ko. Sinon : les seuils d'avant.
+// main (TLS_GENERAL_COMPLET_OCTETS, ou TLS_GENERAL_REPRISE_OCTETS pour une reprise de session) et des blocs de
+// quelques Ko. Sinon : les seuils d'avant.
 // enMoins : octets qui seront pris d'ici là (un lot de mesures), retirés de la mémoire libre et, au pire, du plus
 // grand bloc.
 // ---------- Récupération : plus aucune connexion HTTPS possible faute de mémoire ----------
@@ -927,14 +1056,15 @@ volatile bool demandeRedemarrageMemoire = false;                   // lue par la
 static const uint32_t MARQUE_REBOOT_MEMOIRE = 0x4D454D52UL;        // « MEMR »
 static RTC_NOINIT_ATTR uint32_t rebootMemoire[4];                  // marque, libre, plus grand bloc, minutes bloquées
 
-bool memoireTlsOK(uint32_t enMoins = 0) {
+// reprise : une reprise de session est probable (ClientTlsDate::repriseProbable) : seuil plus bas.
+bool memoireTlsOK(uint32_t enMoins = 0, bool reprise = false) {
   uint32_t libre = heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
   uint32_t bloc = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
   libre = (libre > enMoins) ? libre - enMoins : 0;
   bloc = (bloc > enMoins) ? bloc - enMoins : 0;
   bool ok;
   if (reserveTlsComplete() && tamponsTlsLibres() == nbTamponsTls)
-    ok = libre + octetsReserveLibres() >= TLS_MEMOIRE_MIN_OCTETS && bloc >= TLS_BLOC_RESERVE_MIN_OCTETS;
+    ok = libre >= (reprise ? TLS_GENERAL_REPRISE_OCTETS : TLS_GENERAL_COMPLET_OCTETS) && bloc >= TLS_BLOC_RESERVE_MIN_OCTETS;
   else
     ok = libre >= TLS_MEMOIRE_MIN_OCTETS && bloc >= TLS_BLOC_MIN_OCTETS;
   if (ok) tBlocageTls = 0;
@@ -1470,9 +1600,10 @@ int64_t secondesCompilation() {
 
 // Le certificat du SERVEUR (le premier envoyé) est-il encore valable ? Seul lui compte : un intermédiaire superflu
 // et périmé, que certains serveurs envoient en plus, ne doit pas tout faire refuser.
-bool certificatsALaDate(WiFiClientSecure &c, const char* quoi) {
+// finReprise : session reprise (aucun certificat reçu cette fois) : fin de validité vue à la poignée de main complète.
+bool certificatsALaDate(WiFiClientSecure &c, const char* quoi, const mbedtls_x509_time* finReprise) {
   const mbedtls_x509_crt* crt = c.getPeerCertificate();
-  if (crt == nullptr || crt->raw.len == 0) {
+  if (crt == nullptr ? finReprise == nullptr : crt->raw.len == 0) {
     Console.printf("%s : certificat du serveur illisible, connexion refusée.\n", quoi);
     return false;
   }
@@ -1485,7 +1616,7 @@ bool certificatsALaDate(WiFiClientSecure &c, const char* quoi) {
     const int64_t maintenant = (int64_t)time(nullptr);
     if (maintenant > ref && maintenant < ref + 63072000LL) ref = maintenant;
   }
-  const mbedtls_x509_time &f = crt->valid_to;
+  const mbedtls_x509_time &f = crt ? crt->valid_to : *finReprise;
   int64_t fin = joursDepuis1970(f.year, (unsigned)f.mon, (unsigned)f.day) * 86400LL + f.hour * 3600LL + f.min * 60LL + f.sec;
   if (fin < ref) {
     Console.printf("%s : certificat EXPIRÉ le %04d-%02d-%02d, connexion refusée (faux serveur ?).\n", quoi,
@@ -1493,6 +1624,15 @@ bool certificatsALaDate(WiFiClientSecure &c, const char* quoi) {
     return false;
   }
   return true;
+}
+
+// status : reprises de session HTTPS (poignées de main légères) et complètes, depuis le démarrage.
+void afficherSessionTls(const char* nom, const SessionTls &st) {
+  Console.printf("session HTTPS %s : %lu reprises, %lu complètes (%lu refus de reprise) | ", nom, (unsigned long)st.nbReprises,
+                 (unsigned long)st.nbCompletes, (unsigned long)st.nbRefus);
+  if (!sessionTlsUtilisable(st)) Console.println("aucune session gardée");
+  else Console.printf("session gardée (%s, encore %lu min%s)\n", st.s.ticket_len ? "ticket" : "identifiant",
+                      (unsigned long)((st.dureeMs - (millis() - st.tEnreg)) / 60000UL), st.fiable ? ", reprise attendue" : "");
 }
 
 // Lit la réponse du serveur dans une chaîne, sans jamais dépasser max octets, qu'elle annonce sa taille ou qu'elle
@@ -3835,7 +3975,8 @@ void corrigerHorlogeDepuisServeur(JsonVariant v, const String &corps, const char
 // établit d'abord la connexion HTTPS, puis lit le flux ; payload est alors ignoré.
 #if AIRCARTO_HTTPS
 // Créneau HTTPS pour AirCarto : une seule connexion HTTPS à la fois, donc si le relais en utilise une, on attend qu'il
-// finisse (5 s au plus, bien en dessous du watchdog). Puis HTTPS demande ~56 Ko libres (memoireTlsOK). Sinon : on
+// finisse (5 s au plus, bien en dessous du watchdog). Puis HTTPS demande ~26 Ko de mémoire générale, 14 Ko pour une
+// reprise de session (memoireTlsOK). Sinon : on
 // réessaie au créneau suivant, sans compter un échec (la mesure est gardée). PUSH_OK : verrou pris (à rendre).
 static ResultatPush prendreCreneauAircarto() {
   reportMemoire = false;
@@ -3846,7 +3987,16 @@ static ResultatPush prendreCreneauAircarto() {
     LOG("Envoi reporté : une autre connexion HTTPS est en cours.\n");
     return PUSH_REPORTE;     // ce n'est pas un échec d'envoi : le témoin du serveur reste tel quel
   }
-  if (!memoireTlsOK()) {
+  // Le relais vient souvent de rendre le verrou : sa connexion se défait encore (tampons Wi-Fi et TCP rendus dans la
+  // seconde). On laisse jusqu'à 2 s à la mémoire pour revenir, verrou gardé (personne d'autre ne commence de poignée
+  // de main), plutôt que de partir trop tôt et d'échouer, ou de reporter de 10 s pour un manque passager.
+  const bool reprise = clientAircarto.repriseProbable();
+  bool memoireOK = memoireTlsOK(0, reprise);
+  for (uint8_t i = 0; !memoireOK && i < 10; i++) {
+    vTaskDelay(pdMS_TO_TICKS(200));
+    memoireOK = memoireTlsOK(0, reprise);
+  }
+  if (!memoireOK) {
     rendreVerrouTls();
     tDernierPush = millis();
     dejaPoste = true;
@@ -4663,6 +4813,13 @@ bool mesureDue(unsigned long now, unsigned long tDebut) {
 // (4 paquets) : 8 tampons suffisent au débit. « wifi rx <n> » reste prioritaire.
 static const uint8_t WIFI_RX_DYN_MAX = 12;
 static const uint8_t WIFI_RX_DYN_MAX_BT = 8;
+// Bluetooth démarré : tampons Wi-Fi FIXES aussi réduits (pris une fois pour toutes au démarrage du Wi-Fi, ~1,6 Ko
+// chacun) : 6 en réception au lieu de 8, 6 en émission au lieu de 8, soit ~6,4 Ko de mémoire générale rendus en
+// permanence (ce qui manquait aux poignées de main HTTPS du 19/12). 6 = la fenêtre d'agrégation du Wi-Fi (6 trames),
+// valeur conseillée par Espressif pour la réception ; en émission, une connexion TCP de la carte n'a jamais plus de
+// 4 paquets en vol (5,7 Ko). Au pire une trame en trop attend ou est renvoyée par TCP.
+static const uint8_t WIFI_STATIQUES_BT = 6;
+static volatile int wifiRxStatiques = -1, wifiTxStatiques = -1;     // affichés par status
 static volatile int wifiRxDynDemande = -1, wifiRxDynApplique = -1;   // affichés par status
 static volatile uint8_t wifiRxDynDefaut = WIFI_RX_DYN_MAX;          // plafond par défaut de CE démarrage (12, ou 8 avec Bluetooth)
 extern "C" {
@@ -4680,6 +4837,13 @@ esp_err_t __wrap_esp_wifi_init(const wifi_init_config_t* cfg) {
     nvs_close(h);
   }
   if (c.dynamic_rx_buf_num > (int)plafond) c.dynamic_rx_buf_num = plafond;
+  if (btDemarre) {
+    if (c.static_rx_buf_num > (int)WIFI_STATIQUES_BT) c.static_rx_buf_num = WIFI_STATIQUES_BT;
+    if (c.tx_buf_type == 0 && c.static_tx_buf_num > (int)WIFI_STATIQUES_BT) c.static_tx_buf_num = WIFI_STATIQUES_BT;
+    if (c.rx_ba_win > c.static_rx_buf_num) c.rx_ba_win = c.static_rx_buf_num;   // (conseil d'Espressif : fenêtre <= tampons fixes)
+  }
+  wifiRxStatiques = c.static_rx_buf_num;
+  wifiTxStatiques = c.tx_buf_type == 0 ? c.static_tx_buf_num : -1;
   if (c.rx_ba_win > c.dynamic_rx_buf_num) c.rx_ba_win = c.dynamic_rx_buf_num;   // (règle du pilote : fenêtre <= tampons)
   wifiRxDynApplique = c.dynamic_rx_buf_num;
   return __real_esp_wifi_init(&c);
@@ -6097,7 +6261,7 @@ void tacheRelais(void* param) {
     tSync = now;
     changerEtatRelais(RELAIS_VERROU);
     if (!relaisVerrouGarde && !prendreVerrouTls(20000)) { attente = 2000; continue; }   // gardé : déjà à nous
-    if (!relaisVerrouGarde && !memoireTlsOK()) {   // (connexion gardée : sa mémoire est déjà prise)
+    if (!relaisVerrouGarde && !memoireTlsOK(0, clientRelais.repriseProbable())) {   // (connexion gardée : sa mémoire est déjà prise)
       changerEtatRelais(RELAIS_MEMOIRE);
       rendreVerrouTls();
       static unsigned long tMsgMemoire = 0;      // message au plus une fois par minute (USB, Bluetooth)
@@ -8389,8 +8553,8 @@ void afficherStatus() {
       Console.printf("plus bas relevé toutes les 20 ms : %u octets libres (plus grand bloc %u) à %lu s | verrou HTTPS tenu par : %s | %lu mesures en attente | lot visé %lu octets\n",
                      (unsigned)surveilleBas, (unsigned)surveilleBloc, (unsigned long)surveilleS, surveilleDetenteur,
                      (unsigned long)surveilleFile, (unsigned long)surveilleLot);
-    Console.printf("tampons de réception Wi-Fi : %d demandés par le programme, %d appliqués (plafond %u)\n", wifiRxDynDemande,
-                   wifiRxDynApplique, (unsigned)wifiRxDynDefaut);
+    Console.printf("tampons de réception Wi-Fi : %d demandés par le programme, %d appliqués (plafond %u) | fixes : %d en réception, %d en émission\n",
+                   wifiRxDynDemande, wifiRxDynApplique, (unsigned)wifiRxDynDefaut, wifiRxStatiques, wifiTxStatiques);
     Console.printf("demandes de mémoire refusées (tout le tas) : %lu", (unsigned long)nbEchecsAlloc);
     if (nbEchecsAlloc) Console.printf(" | la dernière : %lu octets par %s dans la tâche %s à %lu s", (unsigned long)echecAllocTaille,
                                       echecAllocFonction, echecAllocTache, (unsigned long)echecAllocS);
@@ -8421,6 +8585,12 @@ void afficherStatus() {
       Console.printf("creux mémoire HTTPS : %u octets libres au plus bas pendant les poignées de main | échanges relais ayant créé un nouveau plus bas : %lu (dernier : %u octets à %lu s)\n",
                      (unsigned)tlsMinLibre, (unsigned long)nbCreuxRelais, (unsigned)creuxRelaisOctets, (unsigned long)creuxRelaisS);
   }
+#if AIRCARTO_HTTPS
+  afficherSessionTls("AirCarto", clientAircarto.session);
+#endif
+#if CONSOLE_DISTANTE
+  afficherSessionTls("relais", clientRelais.session);
+#endif
   Console.printf("réserve HTTPS : %u tampon(s) de %u octets, %u libre(s) | grands tampons hors réserve : %lu\n",
                  (unsigned)nbTamponsTls, (unsigned)TAMPON_TLS_OCTETS, (unsigned)tamponsTlsLibres(),
                  (unsigned long)nbGrandsHorsReserve);
