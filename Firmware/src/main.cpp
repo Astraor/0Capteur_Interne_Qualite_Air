@@ -57,8 +57,8 @@ test telechargement maj
  *   Page ÉTAT (toutes les PERIODE_ETAT_MS, pendant DUREE_ETAT_MS) : heure, grandes icônes Wi-Fi (signal),
  *   serveur (envoi / mesures en attente) et capteurs, chacune colorée selon son état.
  *   ALERTE HORS NORME : dès qu'un polluant franchit son seuil d'alerte (NIVEAU_ALERTE_PM / NIVEAU_ALERTE_CO2),
- *   l'écran saute AUSSITÔT sur sa page (sans fondu), clignote plein écran à la couleur du niveau, puis la valeur
- *   pulse ; tant que l'alerte dure, sa page revient une page sur deux (voir verifierAlertes).
+ *   l'écran saute AUSSITÔT sur sa page (sans fondu), respire plein écran à la couleur du niveau (3 s, luminosité plafonnée),
+ *   puis la valeur pulse doucement (3 s) ; tant que l'alerte dure, sa page revient une page sur deux (voir verifierAlertes).
  *   INDICE ATMO : règle officielle de l'indice ATMO = le PIRE des sous-indices (pas de moyenne, pas de
  *   pondération), calculé ici sur PM2.5, PM10 et PM1 (PM1 avec les seuils des PM2.5, voir niveauIndiceATMO).
  *   Une seule police (standard 5x7, zéro sans barre), pas de blanc : titres en cyan.
@@ -479,9 +479,17 @@ static const unsigned long BUZZER_PAUSE_MS = 300000UL;  // un bip toutes les 5 m
 // CO2 : alerte à partir du niveau 2 (> 1000 ppm = SEUIL_AERER_PPM) : la page AERER s'affiche d'un coup.
 static const int NIVEAU_ALERTE_PM  = 3;
 static const int NIVEAU_ALERTE_CO2 = 2;
-static const unsigned long ALERTE_FLASH_MS    = 150;     // durée d'une image du clignotement plein écran
-static const uint8_t       ALERTE_NB_FLASH    = 6;       // 6 images = 3 éclairs (~0,9 s)
-static const unsigned long ALERTE_PULSE_MS    = 500;     // la valeur en alerte pulse (vif / atténué)
+static const unsigned long ALERTE_FLASH_MS    = 100;     // pas de rafraîchissement de la respiration d'entrée (10 images / s)
+static const uint8_t       ALERTE_NB_FLASH    = 30;      // 30 pas = une respiration lente de 3 s (fondu montant puis descendant)
+static const unsigned long ALERTE_PULSE_MS    = 150;     // pas de rafraîchissement de la pulsation de la valeur
+static const unsigned long ALERTE_PERIODE_MS  = 3000;    // période de la pulsation douce (valeur, AERER)
+static const uint8_t       ALERTE_FOND_MAX    = 70;      // luminosité maxi du fond d'alerte (0..255) : plafonnée pour ne pas éblouir
+static const uint8_t       ALERTE_VAL_MIN     = 140;     // luminosité mini de la valeur qui pulse (0..255)
+// Courbe de respiration (1 - cos) / 2 sur 64 pas, 0..255 : en flash, aucune allocation, aucun calcul flottant
+static const uint8_t RESPIRATION[64] PROGMEM = {0,1,2,5,10,15,21,29,37,47,57,67,79,90,103,115,127,140,152,165,176,188,198,208,218,226,234,240,245,250,253,254,255,254,253,250,245,240,234,226,218,208,198,188,176,165,152,140,128,115,103,90,79,67,57,47,37,29,21,15,10,5,2,1};
+static inline uint8_t respiration(unsigned long ms, unsigned long periode) {   // 0..255, lisse, période `periode`
+  return RESPIRATION[((ms % periode) * 64UL) / periode];
+}
 static const unsigned long ALERTE_REARME_MS   = 60000UL; // un même polluant ne refait pas clignoter l'écran plus d'1 fois / min
 
 // --- Seuils d'affichage ---
@@ -7213,7 +7221,7 @@ void dessinerPageMesure(const Mesure &m, const char* titre, const Echelle &e, ui
     formaterPM(buf, sizeof(buf), v);
   }
   uint16_t cVal = c;
-  if (alertePage(page) && ((millis() / ALERTE_PULSE_MS) % 2UL) == 1) cVal = atten(c, 110);
+  if (alertePage(page)) cVal = atten(c, ALERTE_VAL_MIN + (uint8_t)(((255 - ALERTE_VAL_MIN) * (uint16_t)respiration(millis(), ALERTE_PERIODE_MS)) >> 8));   // pulsation douce
   ecrireNombreCentre(buf, 24, 10, 2, cVal);
   dessinerVisage(50, 10, niv, c, yeuxFermes());
   dessinerJauge(nbNiv, niv, fractionDansNiveau(v, niv, e, co2 ? BAS_JAUGE_CO2 : 0.0f));
@@ -7239,8 +7247,8 @@ void dessinerPageAerer() {
   uint16_t c = colNiv[niv];
   uint16_t cr = atten(c, 150);
   dessinerRuban(0, 3, 1, cr);                                       // y 0..2
-  bool fort = ((millis() / 600UL) % 2UL) == 0;                      // pulsation : vif / atténué toutes les 0,6 s
-  ecrireCentre("AERER", 32, 5, 2, fort ? c : atten(c, 120));        // y 5..18
+  uint8_t lum = ALERTE_VAL_MIN + (uint8_t)(((255 - ALERTE_VAL_MIN) * (uint16_t)respiration(millis(), ALERTE_PERIODE_MS)) >> 8);
+  ecrireCentre("AERER", 32, 5, 2, atten(c, lum));                   // y 5..18 : pulsation douce de 3 s
   dessinerRuban(20, 3, -1, cr);                                     // y 20..22
 
   char buf[8];
@@ -7768,10 +7776,13 @@ void dessinerContenu() {
   }
 
   // Éclair d'alerte : une image sur deux, tout l'écran à la couleur du niveau, "ALERTE" + polluant en noir
-  if (flashEnCours() && (((millis() - tFlashDebut) / ALERTE_FLASH_MS) % 2UL) == 0) {
-    display.fillScreen(couleurFlash);
-    ecrireCentre("ALERTE", 32, 3, 1, 0);
-    ecrireNombreCentre(nomFlash, 32, 14, 2, 0);
+  if (flashEnCours()) {
+    // respiration d'entrée : le fond monte doucement vers ALERTE_FOND_MAX puis redescend (3 s), texte à la couleur du niveau
+    uint8_t k = (uint8_t)((ALERTE_FOND_MAX * (uint16_t)respiration((millis() - tFlashDebut) / ALERTE_FLASH_MS * ALERTE_FLASH_MS,
+                                                                    ALERTE_FLASH_MS * ALERTE_NB_FLASH)) >> 8);
+    display.fillScreen(atten(couleurFlash, k));
+    ecrireCentre("ALERTE", 32, 3, 1, couleurFlash);
+    ecrireNombreCentre(nomFlash, 32, 14, 2, couleurFlash);
     return;
   }
 
