@@ -30,8 +30,8 @@ test telechargement maj
  *     téléphone ne peut s'appairer que dans les 2 min qui suivent « bt appairer » tapé au câble USB (ou une mise sous
  *     tension, si « bt demarrage on ») ; les téléphones déjà appairés se reconnectent à tout moment.
  *   Par Bluetooth et à distance, SEULES les commandes sans secret, sans effacement et sans effet durable sont
- *   acceptées (aide, status, verbose, correction, bt off, bt on, reboot, wifi scan, wifi connect, maj, diag, diag relais, diag tls, page ; Bluetooth : lum
- *   et nuit aussi), une par seconde au plus, sauf page et aide, exécutées dès réception (wifi scan / wifi connect /
+ *   acceptées (aide, status, verbose, correction, bt off, bt on, reboot, wifi scan, wifi connect, maj, diag, diag relais, diag tls, page ; Bluetooth : lum,
+ *   nuit et heure aussi), une par seconde au plus, sauf page et aide, exécutées dès réception (wifi scan / wifi connect /
  *   maj : une fois par 30 s ; reboot et diag tls : une fois par 5 min). Une commande refusée ou mal tapée affiche
  *   pourquoi, puis l'aide de cette commande (ou celle de la source : « aide » n'y montre que ce qui est possible) :
  *   Wi-Fi, clé, jeton, relais, oublier, vider_file = câble USB uniquement, et ce qu'affichent Wi-Fi,
@@ -1562,8 +1562,17 @@ uint8_t etatEsc = 0;  // 0 normal | 1 après ESC | 2 dans une séquence ESC [ ..
 // UTILITAIRES
 // =====================================================================
 bool heureValide() {
-  return time(nullptr) > 1700000000;  // horloge réglée par NTP
+  return time(nullptr) > 1700000000;  // horloge réglée (serveur, reprise après redémarrage ou téléphone)
 }
+
+// D'où vient l'heure de l'horloge (commandes « heure » et « status »). Un seul octet : écrit par loop() (commande
+// « heure », reprise au démarrage) et par la tâche du relais (heure du serveur), lu sans verrou.
+//  - SERVEUR  : réponse d'AirCarto (server_time) ou du relais (now), en HTTPS authentifié : elle fait foi ;
+//  - REPRISE  : horloge gardée par ESP-IDF après un redémarrage logiciel, contrôlée (verifierHorlogeReprise) ;
+//  - TERMINAL : envoyée par un téléphone ou un ordinateur (« heure ... », Bluetooth ou câble USB), quand la carte n'en
+//               avait aucune (démarrée sans Internet). Remplacée par celle du serveur dès sa première réponse.
+enum SourceHeure : uint8_t { HEURE_AUCUNE, HEURE_REPRISE, HEURE_TERMINAL, HEURE_SERVEUR };
+static volatile uint8_t sourceHeure = HEURE_AUCUNE;
 
 // Vrai si le Wi-Fi est activé dans le programme ET réellement connecté.
 bool reseauOK() {
@@ -1668,7 +1677,10 @@ bool certificatsALaDate(WiFiClientSecure &c, const char* quoi, const mbedtls_x50
   // Heure réelle (NTP ou serveur) quand elle est réglée : elle ne peut que RESSERRER le contrôle (jamais avant la date
   // de compilation) et n'est crue que dans les 2 ans qui suivent la compilation : au-delà, une horloge fausse ne
   // pourrait plus que faire refuser des certificats valables, et la carte (sans câble USB) perdrait l'accès à distance.
-  if (heureValide()) {
+  // Seulement l'heure confirmée par le serveur : celle d'un téléphone (commande « heure »), ou reprise d'un démarrage
+  // où elle venait d'un téléphone, ne sert pas ici. Un téléphone en avance ferait refuser les certificats valables,
+  // donc toute réponse d'AirCarto, et l'heure du serveur ne pourrait plus jamais la corriger.
+  if (heureValide() && sourceHeure == HEURE_SERVEUR) {
     const int64_t maintenant = (int64_t)time(nullptr);
     if (maintenant > ref && maintenant < ref + 63072000LL) ref = maintenant;
   }
@@ -2767,7 +2779,7 @@ static void verifierHorlogeReprise(const HeureRtc& h, bool repereValide) {
     raison = "en retard sur le repère du démarrage précédent";
   else if (auDemarrage > (int64_t)h.epoch + HORLOGE_AVANCE_MAX_S)
     raison = "en avance sur le repère du démarrage précédent";
-  if (raison == nullptr) return;   // horloge cohérente : gardée (heure disponible dès le démarrage)
+  if (raison == nullptr) { sourceHeure = HEURE_REPRISE; return; }   // horloge cohérente : gardée (heure disponible dès le démarrage)
   char d[24];
   texteEpochFrance(d, sizeof(d), maintenant);
   struct timeval tv;
@@ -4183,6 +4195,7 @@ void reglerHeureDepuisServeur(JsonVariant v) {
   tv.tv_sec = (time_t)t;
   tv.tv_usec = 0;
   settimeofday(&tv, nullptr);
+  sourceHeure = HEURE_SERVEUR;
   Console.println("Horloge réglée d'après la réponse d'AirCarto (server_time).");
 }
 
@@ -4210,14 +4223,124 @@ void corrigerHorlogeDepuisServeur(JsonVariant v, const String &corps, const char
   if (ref < 1700000000LL) ref = 1700000000LL;
   if (t < ref || t > 4102444800LL) return;
   const int64_t ecart = (int64_t)time(nullptr) - t;
-  if (ecart > -ECART_HORLOGE_MAX_S && ecart < ECART_HORLOGE_MAX_S) return;
+  const bool venaitDuTerminal = (sourceHeure == HEURE_TERMINAL);
+  sourceHeure = HEURE_SERVEUR;   // l'heure de la carte est confirmée (ou corrigée ci-dessous) par le serveur
+  if (ecart > -ECART_HORLOGE_MAX_S && ecart < ECART_HORLOGE_MAX_S) {
+    if (venaitDuTerminal) Console.printf("Heure du téléphone confirmée par %s (écart %ld s).\n", source, (long)ecart);
+    return;
+  }
   struct timeval tv;
   tv.tv_sec = (time_t)t;
   tv.tv_usec = 0;
   settimeofday(&tv, nullptr);
-  if (ecart > 30 || ecart < -30) repereExactNote = false;   // repère de ce démarrage réécrit avec la bonne heure (loop)
-  Console.printf("Horloge corrigée de %ld s d'après %s (la carte avançait de %ld s, uptime %lu s).\n", (long)-ecart, source, (long)ecart,
-                 (unsigned long)(millis() / 1000UL));
+  // repère de ce démarrage réécrit avec la bonne heure (loop) ; toujours quand l'heure venait d'un téléphone
+  if (ecart > 30 || ecart < -30 || venaitDuTerminal) repereExactNote = false;
+  Console.printf("Horloge corrigée de %ld s d'après %s (la carte %s de %ld s, uptime %lu s).\n", (long)-ecart, source,
+                 venaitDuTerminal ? "réglée par le téléphone avançait" : "avançait", (long)ecart, (unsigned long)(millis() / 1000UL));
+}
+
+// ---------- Commande « heure » : l'heure d'un téléphone ou d'un ordinateur (Bluetooth, câble USB) ----------
+// La carte n'a ni pile d'horloge ni NTP : sans Internet au démarrage, ses mesures n'ont pas d'heure. Un téléphone
+// appairé (ou un ordinateur au câble USB) peut la lui donner :
+//   heure                          heure de la carte et sa provenance
+//   heure <secondes>               heure UTC en secondes depuis 1970 (ou millisecondes) : envoyée par la page Bluetooth
+//                                  du site à chaque connexion ; aussi « heure 2026-12-19T20:31:00+01:00 » (ISO 8601)
+//   heure jj/mm/aaaa hh:mm[:ss]    à taper à la main, heure de France (heure d'été comprise)
+// Elle règle l'horloge comme l'heure du serveur (settimeofday) : les mesures de ce démarrage restées sans heure sont
+// datées par leur durée de fonctionnement, le repère de ce démarrage est noté (memoriserHeureRtc, loop), et les
+// démarrages précédents reliés à celui-ci le sont aussi (REPÈRES D'HEURE PAR DÉMARRAGE).
+// Elle ne remplace JAMAIS une heure du serveur (ni celle reprise après un redémarrage) : seulement une horloge pas
+// réglée, ou réglée par un téléphone. Bornes : pas avant la compilation du programme, pas après 2100. Elle ne sert pas
+// au contrôle des certificats (certificatsALaDate) et la première réponse d'AirCarto ou du relais la remplace.
+// Aucune allocation : lecture directe du texte de la commande.
+bool commandeHeureForme(const String &bas) {
+  return bas == "heure" || (bas.startsWith("heure ") && bas.length() <= 40);
+}
+
+// « jj/mm/aaaa hh:mm[:ss] », heure de France -> secondes UTC ; faux si la forme ou les valeurs sont fausses.
+static bool epochDepuisDateFrance(const char* s, int64_t &t) {
+  unsigned j = 0, m = 0, a = 0, h = 0, mi = 0, sec = 0;
+  int lus = 0;
+  if (sscanf(s, "%u/%u/%u %u:%u%n", &j, &m, &a, &h, &mi, &lus) != 5 || lus <= 0) return false;
+  const char* r = s + lus;
+  if (*r == ':') {
+    int l2 = 0;
+    if (sscanf(r + 1, "%u%n", &sec, &l2) != 1 || l2 <= 0 || l2 > 2) return false;
+    r += 1 + l2;
+  }
+  while (*r == ' ') r++;
+  if (*r != 0 || a < 2000 || a > 2099 || m < 1 || m > 12 || j < 1 || j > 31 || h > 23 || mi > 59 || sec > 59) return false;
+  struct tm lt = {};
+  lt.tm_year = (int)a - 1900; lt.tm_mon = (int)m - 1; lt.tm_mday = (int)j;
+  lt.tm_hour = (int)h; lt.tm_min = (int)mi; lt.tm_sec = (int)sec;
+  lt.tm_isdst = -1;   // heure d'été ou d'hiver : d'après la date (fuseau TZ_FRANCE, réglé au démarrage)
+  const time_t r2 = mktime(&lt);
+  if (r2 == (time_t)-1 || lt.tm_mday != (int)j) return false;   // 31/02 : mktime passerait au mois suivant
+  t = (int64_t)r2;
+  return true;
+}
+
+static const char* texteSourceHeure() {
+  switch (sourceHeure) {
+    case HEURE_SERVEUR:  return "par le serveur (AirCarto ou le relais)";
+    case HEURE_REPRISE:  return "reprise après le redémarrage, en attente du serveur";
+    case HEURE_TERMINAL: return "par un téléphone ou un ordinateur, en attente du serveur";
+    default:             return "?";
+  }
+}
+
+void commandeHeure(const String &bas) {
+  char d[24];
+  if (bas == "heure") {
+    if (!heureValide()) {
+      Console.printf("Heure de la carte : PAS RÉGLÉE (démarrée sans Internet), %u mesure(s) en attente. "
+                     "Pour la donner : heure jj/mm/aaaa hh:mm (heure de France), ou la page Bluetooth du site (envoi automatique).\n",
+                     (unsigned)nbLignesAttente);
+    } else {
+      texteEpochFrance(d, sizeof(d), (int64_t)time(nullptr));
+      Console.printf("Heure de la carte : %s (France), réglée %s.\n", d, texteSourceHeure());
+    }
+    return;
+  }
+  const char* arg = bas.c_str() + 6;   // après « heure »
+  while (*arg == ' ') arg++;
+  int64_t t = 0;
+  const bool lue = strchr(arg, '/') != nullptr ? epochDepuisDateFrance(arg, t) : epochDepuisTexte(arg, t);
+  if (!lue) {
+    Console.println("heure : forme inconnue. heure | heure jj/mm/aaaa hh:mm[:ss] (heure de France) | heure <secondes UTC depuis 1970>");
+    return;
+  }
+  int64_t ref = secondesCompilation();
+  if (ref < 1700000000LL) ref = 1700000000LL;
+  if (t < ref || t > 4102444800LL) {
+    texteEpochFrance(d, sizeof(d), t);
+    Console.printf("heure : %s refusée (avant la compilation du programme ou après 2100). L'horloge du téléphone est-elle juste ?\n", d);
+    return;
+  }
+  const char* qui = (sourceCommande == SOURCE_BLUETOOTH) ? "le téléphone (Bluetooth)" : "l'ordinateur (câble USB)";
+  const bool dejaReglee = heureValide();
+  int64_t ecart = dejaReglee ? (int64_t)time(nullptr) - t : 0;   // > 0 : la carte avance sur le terminal
+  ecart = constrain(ecart, (int64_t)-2000000000LL, (int64_t)2000000000LL);   // %ld (32 bits) : valeur bornée
+  if (dejaReglee && sourceHeure != HEURE_TERMINAL) {
+    // Heure du serveur (ou reprise) : elle fait foi. L'écart renseigne quand même sur l'horloge du téléphone.
+    Console.printf("Heure de %s non utilisée : la carte est déjà à l'heure, réglée %s (écart %ld s).\n", qui,
+                   texteSourceHeure(), (long)ecart);
+    return;
+  }
+  if (dejaReglee && ecart > -2 && ecart < 2) {
+    Console.printf("Heure de la carte déjà réglée par un terminal, écart %ld s avec %s : rien à changer.\n", (long)ecart, qui);
+    return;
+  }
+  struct timeval tv;
+  tv.tv_sec = (time_t)t;
+  tv.tv_usec = 0;
+  settimeofday(&tv, nullptr);
+  sourceHeure = HEURE_TERMINAL;
+  repereExactNote = false;   // repère de ce démarrage (ré)écrit par loop avec cette heure
+  texteEpochFrance(d, sizeof(d), t);
+  if (dejaReglee) Console.printf("Horloge corrigée de %ld s d'après %s : %s (France).\n", (long)-ecart, qui, d);
+  else Console.printf("Horloge réglée d'après %s : %s (France). Les mesures sans heure de ce démarrage sont datées "
+                      "(%u en attente) ; AirCarto ou le relais la remplaceront dès leur première réponse.\n", qui, d, (unsigned)nbLignesAttente);
 }
 
 // Un POST ; la réponse du serveur décide de la suite
@@ -6861,6 +6984,8 @@ class BtServeur : public NimBLEServerCallbacks {
       NimBLEDevice::getServer()->updateConnParams(info.getConnHandle(), 24, 40, 0, 600);
       // (gardé dans le tampon jusqu'à l'abonnement du téléphone, puis envoyé)
       Console.printf("Bluetooth : téléphone appairé (console %s). Tapez 'aide'.\n", btNom.c_str());
+      if (!heureValide())
+        Console.println("Heure inconnue (pas d'Internet depuis le démarrage) : tapez 'heure jj/mm/aaaa hh:mm', ou utilisez la page Bluetooth du site.");
     } else {
       // Appairage chiffré mais SANS code (« Just Works », téléphone qui se dit sans clavier) : NimBLE l'a quand même
       // enregistré ; on l'efface, sinon ces appairages s'accumulent et poussent dehors ceux des vrais téléphones.
@@ -8714,6 +8839,7 @@ void afficherAideDistante(uint8_t source) {
   Console.println("  Écran    page | page suivante | page precedente (ou + / -) | page fixe | page auto");
   Console.println("           page co2 | aerer | pm1 | pm2.5 | pm10 | atmo | courbe | wifi | etat");
   if (bt) Console.println("           lum | lum + | lum - | lum jour|nuit <1..10> | lum defaut | nuit <début> <fin> | nuit off");
+  if (bt) Console.println("  Heure    heure | heure jj/mm/aaaa hh:mm (heure de France) | heure <secondes UTC>   (sans Internet)");
   Console.println("  Carte    status | verbose on | verbose off | reboot | plantages | plantages effacer");
   Console.println("           plantages detail | plantages reseau | plantages journal | diag lwip   (diagnostic des plantages)");
   Console.println("  Calibrage (station de référence)   correction | correction on | correction off");
@@ -8721,7 +8847,7 @@ void afficherAideDistante(uint8_t source) {
   Console.println("  Réseau   wifi scan | wifi connect | diag relais | diag tls");
   Console.println("  Mise à jour   maj | maj installer");
   Console.printf("Câble USB seulement : ajout / suppression de Wi-Fi, clé, relais, jeton, Bluetooth, effacements%s.\n",
-                 bt ? "" : " ; lum et nuit : câble USB ou Bluetooth");
+                 bt ? "" : " ; lum, nuit et heure : câble USB ou Bluetooth");
 }
 
 // Commande « aide » (ou « help ») : complète au câble USB, réduite à ce qui est possible par Bluetooth ou à distance.
@@ -8738,6 +8864,7 @@ void afficherAide(uint8_t source) {
     "  status                état de la carte (réseau, file d'attente, clé...)",
     "  verbose on|off        active / coupe l'affichage automatique des mesures",
     "  reboot                redémarre la carte",
+    "  heure [jj/mm/aaaa hh:mm]   heure de la carte ; la règle (heure de France) si elle n'en a pas (sans Internet)",
     "  plantages             historique des plantages + résumé détaillé du dernier (tâche, registres, réseau)",
     "  plantages detail      dernier plantage : registres, pile, appels de chaque tâche, interface réseau, core dump",
     "  plantages reseau      dernier plantage : envoi UDP et résolution DNS en cours, appels lwIP hors tiT, derniers événements",
@@ -8786,7 +8913,7 @@ static void expliquerRefus(const String &bas, uint8_t source) {
   String mot = (sp < 0) ? bas : bas.substring(0, sp);
   bool sansSecret = mot.startsWith("page") || mot.startsWith("lum") || mot == "nuit" || mot == "verbose" || mot == "maj" ||
                     mot == "aide" || mot == "help" || mot == "status" || mot == "reboot" || mot == "diag" || mot == "plantages" ||
-                    mot == "correction";
+                    mot == "correction" || mot == "heure";
   String montre = sansSecret ? bas.substring(0, 40) : ((sp < 0) ? bas.substring(0, 20) : mot.substring(0, 20) + " ...");
   if (mot.startsWith("page")) {   // aussi « page1 », « pages »
     Console.printf("> %s : forme inconnue (%s). Voici les formes possibles :\n", montre.c_str(), origine);
@@ -8797,6 +8924,11 @@ static void expliquerRefus(const String &bas, uint8_t source) {
     if (source == SOURCE_RELAIS) Console.printf("> %s : réglage de l'écran au câble USB ou par Bluetooth seulement.\n", montre.c_str());
     else Console.printf("> %s : forme inconnue (%s). Voici les formes possibles :\n", montre.c_str(), origine);
     aideEcran(source);
+    return;
+  }
+  if (mot == "heure") {
+    if (source == SOURCE_RELAIS) Console.printf("> %s : câble USB ou Bluetooth seulement (le relais règle déjà l'heure de la carte).\n", montre.c_str());
+    else Console.printf("> %s : forme inconnue. heure | heure jj/mm/aaaa hh:mm (heure de France) | heure <secondes UTC>\n", montre.c_str());
     return;
   }
   if (commandeUsbSeule(bas, mot)) {
@@ -8901,7 +9033,8 @@ void afficherStatus() {
                     : caEduroamValide == 0 ? "certificat du serveur ENT : ca_eduroam.h ILLISIBLE (connexion impossible)"
                     : "certificat du serveur ENT : NON vérifié, mot de passe ENT exposé (voir src/ca_eduroam.h.exemple)");
 #endif
-  Console.printf("heure (serveur) : %s | mode nuit : %s\n", heureValide() ? "valide" : "pas encore", estNuit() ? "oui" : "non");
+  Console.printf("heure : %s | mode nuit : %s\n", heureValide() ? texteSourceHeure() : "pas encore ('heure' par Bluetooth)",
+                 estNuit() ? "oui" : "non");
   // NextPM : version et classes de taille (voir lireClassesNextPM)
   if (versionNextPM) Console.printf("NextPM : micrologiciel %u (registre 0x%04X)", (unsigned)versionNextPM, (unsigned)versionNextPMBrute);
   else Console.print("NextPM : micrologiciel pas encore lu");
@@ -9372,6 +9505,8 @@ void executerCommande(const String &cmd) {
   } else if (bas == "lum" || bas.startsWith("lum ") || bas == "nuit" || bas.startsWith("nuit ")) {
     Console.printf("Écran : « %s » : forme inconnue.\n", bas.substring(0, 40).c_str());
     aideEcran(sourceCommande);
+  } else if (commandeHeureForme(bas)) {
+    commandeHeure(bas);   // heure, heure jj/mm/aaaa hh:mm, heure <secondes> (espaces répétés acceptés)
   } else if (commandePage(bas, true)) {
     // page, page suivante, page co2... (exécutée)
   } else if (bas.startsWith("page")) {
@@ -9635,8 +9770,9 @@ bool commandeAutoriseeADistance(const String &bas) {
 
 // Bluetooth : il faut un téléphone appairé, à portée de la carte. Il a la liste blanche du relais, plus le réglage
 // de l'écran (« lum », « nuit »), refusé au relais : régler l'écran ne se fait pas à distance par le Wi-Fi.
+// Aussi « heure » (voir commandeHeure) : la console à distance n'en a pas besoin (le relais donne lui-même l'heure).
 bool commandeAutoriseeBluetooth(const String &bas) {
-  return commandeAutoriseeADistance(bas) || commandeEcran(bas, false);
+  return commandeAutoriseeADistance(bas) || commandeEcran(bas, false) || commandeHeureForme(bas);
 }
 
 // Commande dont la sortie ne doit pas quitter le câble USB (noms de réseaux, identifiant ENT, longueurs...).

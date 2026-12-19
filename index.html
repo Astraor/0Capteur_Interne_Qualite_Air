@@ -666,7 +666,7 @@
       </ol>
       <ul class="chemin-cote">
         <li data-i18n-html="pied.chemin.veille"><b>Veille automatique</b> : toutes les 5&nbsp;min, GitHub Actions vérifie par le relais que des mesures arrivent. Sinon, un mail d’alerte part («&nbsp;capteur muet&nbsp;», «&nbsp;CO₂ à vérifier&nbsp;»), puis un autre au retour.</li>
-        <li data-i18n-html="pied.chemin.console"><b>Console de la carte</b> : journal, commandes et mises à jour signées passent par le même relais (protégé par mot de passe), ou par Bluetooth à côté de la carte. Elle ne touche jamais aux mesures.</li>
+        <li data-i18n-html="pied.chemin.console"><b>Console de la carte</b> : journal, commandes et mises à jour signées passent par le même relais (protégé par mot de passe), ou par Bluetooth à côté de la carte (<a href="bluetooth.html">console Bluetooth</a>, qui lui donne aussi l’heure quand elle a démarré sans Internet). Elle ne touche jamais aux mesures.</li>
         <li data-i18n-html="pied.chemin.calibrage"><b>Calibrage automatique</b> : les mesures sont corrigées d’après la station AtmoSud FR03043 Marseille-Longchamp (régression de Huber, validation croisée par jour, modèle le plus simple retenu, correction appliquée progressivement). Le calcul est refait deux fois par heure pendant une colocalisation. Chaque mesure corrigée a son incertitude (GUM, bootstrap des jours, validation Monte-Carlo) : U, avec k = 2.</li>
         <li data-i18n-html="pied.chemin.recap"><b>Récap’air Longchamp</b> : l’analyse de la colocalisation avec la station, rédigée en termes scientifiques, au choix pour PM2.5, PM10, PM1 ou CO₂.</li>
         <li data-i18n-html="pied.chemin.tri"><b>Tri des mesures</b> : une mesure de particules isolée (plus de 2 × la médiane de ses voisines et au moins 8 µg/m³ au-dessus) est écartée ; un point isolé n’est pas non plus un pic local.</li>
@@ -737,9 +737,9 @@
 <!-- Traductions : un fichier par langue, puis le moteur. L'ordre compte (voir js/i18n.js).
      ?v=… : à changer à chaque modification de ces fichiers, sinon le navigateur peut garder l'ancienne version en cache
      (la page affichait alors les noms des clés, « pied.devise »…). -->
-<script src="lang/fr.js?v=20261218a"></script>
-<script src="lang/en.js?v=20261218a"></script>
-<script src="lang/ja.js?v=20261218a"></script>
+<script src="lang/fr.js?v=20261219a"></script>
+<script src="lang/en.js?v=20261219a"></script>
+<script src="lang/ja.js?v=20261219a"></script>
 <script src="js/i18n.js?v=20261124b"></script>
 <!-- Logo LED de la carte : onglet animé, écran d'entrée, introduction, chargement, pied de page (initLogosLed) -->
 <script src="js/logo-led.js?v=20261129a"></script>

@@ -21,6 +21,7 @@ js/
     periodes.mjs                plages de dates du bouton « Sur mesure » (clés "@AAAA-MM-JJ_AAAA-MM-JJ", raccourcis)
     pont.mjs                    pose ces fonctions sur `window` pour les scripts classiques (mêmes noms qu'avant)
   amorce.js                   repli du moteur de traduction
+  console-bluetooth.js        page bluetooth.html : console Bluetooth de la carte (Web Bluetooth), envoie l'heure du terminal
   config.js                   réglages : adresse de l'API (URL_API), périodes, champs, couleurs
   outils.js                   petits outils partagés (mémoire du navigateur, pause des animations…)
   lecture-mesures.js          lecture de l'API, séries (la logique pure est dans logique/mesures.mjs)

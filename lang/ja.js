@@ -453,7 +453,7 @@ window.I18N_DICT.ja = {
   "pied.chemin.4": "<span class='lieu'>Cloudflare Workers</span><b>リレー</b><span class='hote'>mair-relais<wbr>.astraor<wbr>.workers<wbr>.dev</span>。AirCarto APIの鍵を秘密に保管している唯一の場所です。測定値を読み取り、読み取り専用・圧縮・60秒のメモリー保存・訪問者ごとのリクエスト数制限つきでこのサイトに渡します。鍵を読んだり、偽の測定値を送るために使ったりすることは誰にもできません。",
   "pied.chemin.5": "<span class='lieu'>あなたのブラウザー</span><b>このページ</b>GitHub Pagesで公開しています。5分ごとに新しい測定値だけを取得し、各測定値を実際の時刻(到着時刻 − 経過時間)に戻し、重複・ありえない値・孤立した異常な粒子の測定値を除き、校正を適用してから、平均・ATMO判定・グラフを計算します。",
   "pied.chemin.veille": "<b>自動監視</b>:5分ごとにGitHub Actionsがリレー経由で測定値の到着を確認します。届いていなければ警告メール(「センサー無応答」「CO₂を確認」)を送り、復旧したときにもう一度送ります。",
-  "pied.chemin.console": "<b>ボードのコンソール</b>:ログ、コマンド、署名付きアップデートは同じリレー(パスワードで保護)か、ボードのそばからBluetoothで届きます。測定値には一切触れません。",
+  "pied.chemin.console": "<b>ボードのコンソール</b>:ログ、コマンド、署名付きアップデートは同じリレー(パスワードで保護)か、ボードのそばからBluetoothで届きます(<a href='bluetooth.html'>Bluetoothコンソール</a>:インターネットなしで起動したボードに時刻も渡します)。測定値には一切触れません。",
   "pied.chemin.calibrage": "<b>自動校正</b>:AtmoSudの観測所FR03043 Marseille-Longchampを基準に測定値を補正します(Huber回帰、日ごとの交差検証、最も単純なモデルを採用、補正は段階的に適用)。同じ場所に並べて設置している間は、1時間に2回再計算します。補正後の各測定値には不確かさ(GUM、日単位のブートストラップ、モンテカルロ検証)が付き、Uはk = 2で示します。",
   "pied.chemin.recap": "<b>Récap’air Longchamp</b>:観測所との並行測定を科学的な言葉で解説します。PM2.5、PM10、PM1、CO₂から選べます。",
   "pied.chemin.tri": "<b>測定値の選別</b>:孤立した粒子の測定値(近傍の中央値の2 ×を超え、かつ8 µg/m³以上高い)は除外します。孤立した1点はローカルなピークとも見なしません。",

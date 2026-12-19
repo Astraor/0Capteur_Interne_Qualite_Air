@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="robots" content="noindex">
+<!-- Aucun fichier extérieur, aucun script dans la page (js/console-bluetooth.js seulement), aucune connexion réseau :
+     tout passe par le Bluetooth, entre ce navigateur et la carte. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta name="theme-color" content="#0f1c2b">
+<title>Console Bluetooth · La Bonne M'Air</title>
+<link rel="icon" href="img/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" type="image/svg+xml" href="img/favicon.svg">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<style>
+  /* Console Bluetooth de la carte (décembre 2026) : mêmes couleurs que la console du relais (encre bleu nuit, cyan du
+     logo pour ce qui est en direct). Polices système seulement. Pas d'attribut style="..." ni onclick="...". */
+  :root {
+    color-scheme: dark;
+    --encre: #0f1c2b; --plaque: #15263a; --touche: #1c3249; --touche-bord: #2b4a66; --trait: #243d55;
+    --texte: #e4e8e3; --brume: #8ea3b0; --led: #00ffe6; --ecran: #08131d; --ecran-texte: #cfdde0;
+    --ok: #50f0e6; --alerte: #f0e641; --danger: #ff7a6e;
+    --titre: "Bahnschrift SemiCondensed", Bahnschrift, "DIN Alternate", "Roboto Condensed", "Arial Narrow", system-ui, sans-serif;
+    --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { color-scheme: light; --encre: #e9eff0; --plaque: #f8fbfb; --touche: #fff; --touche-bord: #b9c9cf;
+      --trait: #cdd9dd; --texte: #13263a; --brume: #52687a; --led: #007f78; --ok: #007f78; --alerte: #7a5800; --danger: #b3261e; }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--encre); color: var(--texte); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 3px solid var(--led); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+  main { width: min(860px, 100%); margin: 0 auto; padding: 20px max(14px, env(safe-area-inset-left)) calc(20px + env(safe-area-inset-bottom));
+    display: grid; gap: 14px; }
+  h1 { font-family: var(--titre); font-weight: 600; font-size: 28px; margin: 0; line-height: 1.15; }
+  .discret { color: var(--brume); margin: 0; }
+  .plaque { background: var(--plaque); border: 1px solid var(--trait); border-radius: 14px; padding: 14px; display: grid; gap: 10px; }
+  .ligne { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .touche { background: var(--touche); border: 1px solid var(--touche-bord); border-radius: 10px; padding: 8px 14px; }
+  .touche:disabled { opacity: .45; cursor: default; }
+  .principale { border-color: var(--led); color: var(--led); font-weight: 600; }
+  #etat { font-weight: 600; }
+  #etat[data-etat="ok"] { color: var(--ok); }
+  #etat[data-etat="attente"] { color: var(--alerte); }
+  #etat[data-etat="erreur"] { color: var(--danger); }
+  #heureEtat { font-family: var(--mono); font-size: 13px; }
+  #journal { background: var(--ecran); color: var(--ecran-texte); font: 13px/1.45 var(--mono); border-radius: 12px; padding: 12px;
+    min-height: 260px; max-height: 55vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+  #journal .moi { color: var(--led); }
+  #journal .info { color: var(--brume); font-style: italic; }
+  #formCommande { display: flex; gap: 8px; }
+  #commande { flex: 1; min-width: 0; background: var(--touche); border: 1px solid var(--touche-bord); border-radius: 10px; padding: 8px 12px; font-family: var(--mono); }
+  code { font-family: var(--mono); background: var(--touche); padding: 1px 5px; border-radius: 5px; }
+  a { color: var(--led); }
+</style>
+<script src="js/console-bluetooth.js?v=20261219a" defer></script>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Console Bluetooth</h1>
+    <p class="discret">À côté de la carte, sans Wi-Fi ni Internet. À la connexion, ce navigateur donne son heure à la carte
+      si elle n'en a pas (carte démarrée sans Internet) : ses mesures hors ligne sont alors datées.</p>
+  </header>
+
+  <section class="plaque" id="nonGere" hidden>
+    <p><b>Ce navigateur ne gère pas le Bluetooth web</b> (Safari sur iPhone et iPad, Firefox). Utilisez Chrome ou Edge sur
+      Android ou sur ordinateur, ou bien votre appli de terminal Bluetooth (Bluefruit Connect, nRF Toolbox, Serial Bluetooth
+      Terminal) avec la commande ci-dessous.</p>
+    <div class="ligne">
+      <button class="touche principale" id="copierHeure" type="button">Copier la commande « heure »</button>
+      <span class="discret" id="copieEtat" aria-live="polite"></span>
+    </div>
+    <p class="discret">Collez-la dans l'appli dans les secondes qui suivent. À la main : <code>heure jj/mm/aaaa hh:mm</code>
+      (heure de France).</p>
+  </section>
+
+  <section class="plaque" id="pupitre">
+    <div class="ligne">
+      <button class="touche principale" id="connecter" type="button">Se connecter à la carte</button>
+      <button class="touche" id="renvoyerHeure" type="button" hidden>Renvoyer l'heure</button>
+      <button class="touche" id="deconnecter" type="button" hidden>Se déconnecter</button>
+      <span id="etat" data-etat="" aria-live="polite">Pas connecté</span>
+    </div>
+    <p class="discret" id="heureEtat" aria-live="polite"></p>
+    <p class="discret">Première fois : tapez <code>bt appairer</code> au câble USB (ou débranchez / rebranchez la carte si
+      l'option est active), puis saisissez le code à 6 chiffres affiché sur l'écran de la carte.</p>
+  </section>
+
+  <pre id="journal" aria-live="polite" aria-label="Réponses de la carte"></pre>
+
+  <form id="formCommande" autocomplete="off">
+    <input id="commande" type="text" maxlength="100" placeholder="Commande (aide, status, heure…)" aria-label="Commande" disabled>
+    <button class="touche" id="envoyer" type="submit" disabled>Envoyer</button>
+  </form>
+  <div class="ligne" id="raccourcis">
+    <button class="touche" type="button" data-commande="aide" disabled>aide</button>
+    <button class="touche" type="button" data-commande="status" disabled>status</button>
+    <button class="touche" type="button" data-commande="heure" disabled>heure</button>
+    <button class="touche" type="button" data-commande="page suivante" disabled>page suivante</button>
+  </div>
+  <p class="discret"><a href="./">Retour au site</a></p>
+</main>
+</body>
+</html>
