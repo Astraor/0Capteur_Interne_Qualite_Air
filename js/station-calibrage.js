@@ -340,6 +340,7 @@ function ecrireEvolutionCorrection() {
     && Array.isArray(mesures[c].evolution.jours) && mesures[c].evolution.jours.length >= 2);
   zone.replaceChildren();
   zone.hidden = !champs.length;
+  majDetailCorrection();
   if (!champs.length) return;
   if (!champs.includes(evolutionChamp)) evolutionChamp = champs.includes("pm25") ? "pm25" : champs[0];
 
@@ -741,6 +742,28 @@ function serieRef(serie, pasMs, periode) {
 }
 
 // Lignes d'état sous les interrupteurs : source de la courbe de référence, puis état du calibrage.
+// Détail de la correction (ligne du calibrage + évolution jour après jour) : affiché d'office pendant la colocation,
+// replié sinon ; le bouton le montre ou le cache, et le choix de la personne l'emporte ensuite.
+let detailCorrectionVoulu = null;   // null : défaut selon la colocation ; true / false : choix manuel
+function majDetailCorrection() {
+  const bouton = document.getElementById("detail-correction");
+  const bloc = document.getElementById("detail-correction-bloc");
+  if (!bouton || !bloc) return;
+  const evol = document.getElementById("evol-correction");
+  const calEtat = document.getElementById("cal-etat");
+  const existe = !!((calEtat && calEtat.textContent) || (evol && !evol.hidden));
+  bouton.hidden = !existe;
+  const ouvert = detailCorrectionVoulu === null ? !!periodesColoc() && enColoc(Date.now()) : detailCorrectionVoulu;
+  bloc.classList.toggle("replie", !ouvert);
+  bouton.setAttribute("aria-expanded", String(ouvert));
+  bouton.textContent = trad(ouvert ? "detail.masquer" : "detail.afficher");
+}
+document.getElementById("detail-correction")?.addEventListener("click", () => {
+  const b = document.getElementById("detail-correction");
+  detailCorrectionVoulu = b.getAttribute("aria-expanded") !== "true";
+  majDetailCorrection();
+});
+
 function ecrireEtatRef() {
   const ligneRef = document.getElementById("ref-etat");
   if (ligneRef) {
@@ -814,6 +837,7 @@ function ecrireEtatRef() {
       if (t.apprentissage) ligneExp.append(el("span", "exp-apprentissage", t.apprentissage));
     }
   }
+  majDetailCorrection();
 }
 
 function texteCalibrage() {

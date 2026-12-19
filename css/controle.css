@@ -479,3 +479,6 @@ html.mouvement-reduit .perso-mode, html.mouvement-reduit .perso-puce { transitio
 }
 @media (prefers-reduced-motion: reduce) { .toast { animation: none; } .toast.sortie { transition: none; } }
 @media print { .toasts { display: none !important; } }
+
+.detail-correction { justify-self: start; margin: 16px 0 0; font: 500 .78rem/1.4 var(--mono); color: var(--doux); background: none; border: 1px solid var(--filet); border-radius: 999px; padding: 4px 12px; cursor: pointer; }
+.detail-correction[hidden], #detail-correction-bloc.replie { display: none; }

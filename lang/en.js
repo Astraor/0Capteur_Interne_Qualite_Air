@@ -277,6 +277,8 @@ window.I18N_DICT.en = {
   "ref.r2": "R² sensor / station: {liste}.",
   "ref.r2_masquer": "Hide R²",
   "ref.r2_montrer": "Show R²",
+  "detail.afficher": "Show correction details",
+  "detail.masquer": "Hide correction details",
   "evol.titre": "How the correction evolved",
   "evol.sous_titre": "By how much does the calibration adjust the sensor's reading, day after day?",
   "evol.choix": "Quantity shown",

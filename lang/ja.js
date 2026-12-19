@@ -274,6 +274,8 @@ window.I18N_DICT.ja = {
   "ref.r2": "R²（センサー／観測局）：{liste}。",
   "ref.r2_masquer": "R²を隠す",
   "ref.r2_montrer": "R²を表示",
+  "detail.afficher": "補正の詳細を表示",
+  "detail.masquer": "補正の詳細を隠す",
   "evol.titre": "補正の推移",
   "evol.sous_titre": "校正はセンサーの測定値を、日ごとにどれだけ直しているでしょうか。",
   "evol.choix": "表示する項目",

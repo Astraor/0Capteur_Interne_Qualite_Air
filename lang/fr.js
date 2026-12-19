@@ -282,6 +282,8 @@ window.I18N_DICT.fr = {
   "ref.r2": "R² capteur / station : {liste}.",
   "ref.r2_masquer": "Masquer le R²",
   "ref.r2_montrer": "Afficher le R²",
+  "detail.afficher": "Afficher le détail de la correction",
+  "detail.masquer": "Masquer le détail de la correction",
   "evol.titre": "Évolution de la correction",
   "evol.sous_titre": "De combien le calibrage rectifie-t-il la mesure du capteur, jour après jour ?",
   "evol.choix": "Grandeur affichée",

@@ -522,6 +522,8 @@
 
    <div class="air-suite">
     <div class="bloc-corps revele">
+      <button type="button" class="detail-correction" id="detail-correction" aria-expanded="false" aria-controls="detail-correction-bloc" hidden></button>
+      <div id="detail-correction-bloc" class="replie">
       <!-- Notes de la comparaison (station, calibrage, modèle expérimental), après la scène du graphe -->
       <div class="notes-graphe">
         <p class="ref-etat" id="ref-etat" aria-live="polite"></p>
@@ -530,6 +532,7 @@
       </div>
       <!-- Évolution de la correction jour après jour (comparaison.json, champ « evolution ») -->
       <div class="evol-correction" id="evol-correction" hidden></div>
+      </div>
     </div>
    </div>
   </section>
