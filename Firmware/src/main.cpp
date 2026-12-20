@@ -176,6 +176,10 @@ test telechargement maj
 #if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
 #error "Ce programme est écrit pour ESP32 Arduino 2.x : timerBegin(), esp_task_wdt_init() et esp_wpa2.h changent en 3.x. Dans platformio.ini : platform = espressif32@^6.0.0"
 #endif
+// Pile de la tâche setup()/loop() : 6 Ko au lieu des 8 Ko d'Arduino. Mesuré le 20/12 (« pile libre au plus bas : loop
+// 5380 » sur 8192, démarrage et commande status compris) : 2,8 Ko utilisés au plus, marge 3,3 Ko. Les 2 Ko gagnés vont
+// à la mémoire générale (connexions HTTPS). Si « loop » descend sous 1500 octets dans status, remettre 8192.
+SET_LOOP_TASK_STACK_SIZE(6 * 1024);
 #include <WiFi.h>
 #include <esp_wifi.h>               // esp_wifi_scan_stop : arrêt d'un scan bloqué
 #include <HTTPClient.h>
@@ -711,6 +715,7 @@ void refreshTask(void*) {
 }
 
 static const BaseType_t COEUR_ECRAN = 1;   // cœur de refreshTask (le même que loop : voir plus haut)
+TaskHandle_t hTacheEcran = NULL;           // pile restante de refreshTask (commande status)
 
 void setupDisplay() {
 #if ECRAN_TEMPS_PRECIS
@@ -725,7 +730,9 @@ void setupDisplay() {
   // Le timer « donne » ce sémaphore toutes les 4 ms ; refreshTask l'attend, se réveille et rafraîchit l'écran.
   // (le timer est créé ici, depuis setup, donc sur le cœur 1 lui aussi : réveil sans passer d'un cœur à l'autre)
   refreshSem = xSemaphoreCreateBinary();
-  xTaskCreatePinnedToCore(refreshTask, "refresh", 4096, NULL, configMAX_PRIORITIES - 1, NULL, COEUR_ECRAN);  // priorité max
+  // Pile de 2,5 Ko (4 Ko avant le 20/12) : la tâche ne fait que des écritures SPI et des digitalWrite, sans tampon local.
+  // « status » affiche ce qu'il en reste (« écran ») : la ré-agrandir si cela descend sous 600 octets.
+  xTaskCreatePinnedToCore(refreshTask, "refresh", 2560, NULL, configMAX_PRIORITIES - 1, &hTacheEcran, COEUR_ECRAN);  // priorité max
   timer = timerBegin(0, 80, true);        // 80 MHz / 80 : un tic par µs
   timerAttachInterrupt(timer, &onTimer, true);
   timerAlarmWrite(timer, 4000, true);     // toutes les 4000 µs, en boucle
@@ -938,7 +945,7 @@ class ClientTlsDate : public WiFiClientSecure {
 // ce verrou. AirCarto attend jusqu'à 5 s (sinon l'envoi est reporté au créneau suivant), le relais jusqu'à 20 s ;
 // le relais laisse toujours au moins SYNC_LIVE_MS libres entre deux échanges, dans lesquels AirCarto passe.
 SemaphoreHandle_t mutexTls = NULL;
-TaskHandle_t hTacheLoop = NULL, hTacheEnvoi = NULL, hTacheRelais = NULL;   // pile restante (commande status)
+TaskHandle_t hTacheLoop = NULL, hTacheEnvoi = NULL, hTacheRelais = NULL, hTacheMemo = NULL;   // pile restante (status)
 // ---------- Réserve mémoire des connexions HTTPS ----------
 // Une connexion HTTPS demande deux tampons de ~16,7 Ko d'un seul tenant (réception, émission). Pris puis rendus à
 // chaque échange (AirCarto toutes les 10 s quand des mesures sont en retard, relais toutes les 1 à 20 s), ils
@@ -962,6 +969,9 @@ static const size_t TAMPON_TLS_OCTETS = 16384 + 512;   // 16 Ko de contenu + en-
 static const size_t TAMPON_TLS_MIN_OCTETS = 8192;      // demande plus petite : mémoire générale
 // Avec la réserve, la mémoire générale ne sert plus qu'aux calculs de la poignée de main (blocs de 3 Ko au plus).
 static const uint32_t TLS_BLOC_RESERVE_MIN_OCTETS = 6144;
+// Reprise de session : ni certificats ni RSA, les demandes de mbedTLS restent sous 3 Ko (6,4 Ko pris au total, relevé du
+// 20/12). Avec 6144 ici aussi, AirCarto restait reporté sans fin : 21,7 Ko libres mais plus grand bloc 5620 octets.
+static const uint32_t TLS_BLOC_REPRISE_MIN_OCTETS = 4096;
 // Mémoire générale (hors réserve) demandée avant d'ouvrir une connexion, réserve en place. Avant le 19/12 : 22,2 Ko pour
 // toute poignée de main (56 000 réserve comprise). Relevé du 19/12 : une poignée de main COMPLÈTE partie avec ~22 Ko a
 // manqué de mémoire en vérifiant une signature RSA (« BIGNUM - Memory allocation failed », 1 Ko refusé, plus grand bloc
@@ -1097,7 +1107,8 @@ bool memoireTlsOK(uint32_t enMoins = 0, bool reprise = false) {
   bloc = (bloc > enMoins) ? bloc - enMoins : 0;
   bool ok;
   if (reserveTlsComplete() && tamponsTlsLibres() == nbTamponsTls)
-    ok = libre >= (reprise ? TLS_GENERAL_REPRISE_OCTETS : TLS_GENERAL_COMPLET_OCTETS) && bloc >= TLS_BLOC_RESERVE_MIN_OCTETS;
+    ok = libre >= (reprise ? TLS_GENERAL_REPRISE_OCTETS : TLS_GENERAL_COMPLET_OCTETS) &&
+         bloc >= (reprise ? TLS_BLOC_REPRISE_MIN_OCTETS : TLS_BLOC_RESERVE_MIN_OCTETS);
   else
     ok = libre >= TLS_MEMOIRE_MIN_OCTETS && bloc >= TLS_BLOC_MIN_OCTETS;
   if (ok) tBlocageTls = 0;
@@ -1121,7 +1132,8 @@ bool memoirePourConnexion(ClientTlsDate &c) {
   if (c.tEssaiForce != 0 && millis() - c.tEssaiForce < ESSAI_FORCE_ECART_MS) return false;
   if (!reserveTlsComplete() || tamponsTlsLibres() != nbTamponsTls) return false;
   if (heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL) < TLS_GENERAL_ESSAI_OCTETS ||
-      heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL) < TLS_BLOC_RESERVE_MIN_OCTETS) return false;
+      heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL) <
+          (c.repriseProbable() ? TLS_BLOC_REPRISE_MIN_OCTETS : TLS_BLOC_RESERVE_MIN_OCTETS)) return false;
   c.tEssaiForce = millis() | 1UL;
   c.nbEssaisForces++;
   c.reportsDeSuite = 0;
@@ -6613,7 +6625,10 @@ static void diagnostiquerReseau() {
 void tacheRelais(void* param) {
   clientRelais.racines(BUNDLE_TLS);        // 10 racines publiques (Cloudflare change d'autorité)
   clientRelais.setHandshakeTimeout(15);
-  unsigned long tSync = 0, attente = 5000;   // premier échange ~5 s après le démarrage
+  // Premier échange ~45 s après le démarrage (5 s avant le 20/12) : sa poignée de main complète est la plus gourmande
+  // (~25 Ko). Partie à 10 s, pendant que le Wi-Fi prenait encore ses tampons, elle faisait tomber la mémoire à 1,7 Ko
+  // et la laissait morcelée (envois AirCarto reportés ensuite). À 45 s : Wi-Fi stable, AirCarto déjà passé.
+  unsigned long tSync = 0, attente = 45000;
   uint8_t echecs = 0;
   bool secondEssai = false;   // la connexion vient d'échouer une fois : nouvel essai 2 s plus tard, sans message
   for (;;) {
@@ -6824,7 +6839,8 @@ volatile bool btAbonne = false;                 // le téléphone s'est abonné 
 volatile int  btRaisonDeco = -1;                // raison de la dernière déconnexion, affichée par loop() (-1 : rien)
 volatile bool btCleInconnue = false;            // échec de chiffrement d'un téléphone inconnu : conseil affiché par loop()
 
-char btTampon[BT_TAMPON];
+// Pris au démarrage du Bluetooth seulement (initialiserBluetooth) : avec « bt off », ces 2 Ko restent à la mémoire générale.
+static char* btTampon = nullptr;
 size_t btLong = 0;
 SemaphoreHandle_t mutexBt = NULL;
 String btNom;
@@ -6861,7 +6877,7 @@ static void btEffacerConnexion() {
 }
 
 void btEcrire(const uint8_t* b, size_t n) {
-  if (!btAutorise || mutexBt == NULL) return;
+  if (!btAutorise || mutexBt == NULL || btTampon == nullptr) return;
   if (xSemaphoreTake(mutexBt, pdMS_TO_TICKS(20)) != pdTRUE) return;
   if (n > BT_TAMPON) { b += n - BT_TAMPON; n = BT_TAMPON; }
   if (btLong + n > BT_TAMPON) btRetirer(btLong + n - BT_TAMPON);   // plein : on oublie le début
@@ -7065,6 +7081,7 @@ class BtReception : public NimBLECharacteristicCallbacks {
 };
 
 void initialiserBluetooth() {
+  btTampon = (char*)malloc(BT_TAMPON);   // (avant le Wi-Fi : la mémoire est encore d'un seul tenant)
   mutexBt = xSemaphoreCreateMutex();
   // nom = MAir- + les 4 derniers chiffres de l'adresse MAC (AA:BB:CC:DD:EE:FF -> MAir-EEFF)
   unsigned l = deviceId.length();
@@ -9026,10 +9043,12 @@ void afficherStatus() {
   Console.printf("réserve HTTPS : %u tampon(s) de %u octets, %u libre(s) | grands tampons hors réserve : %lu\n",
                  (unsigned)nbTamponsTls, (unsigned)TAMPON_TLS_OCTETS, (unsigned)tamponsTlsLibres(),
                  (unsigned long)nbGrandsHorsReserve);
-  Console.printf("pile libre au plus bas : loop %u | envoi %u | relais %u octets\n",
+  Console.printf("pile libre au plus bas : loop %u | envoi %u | relais %u | écran %u | memo %u octets\n",
                  hTacheLoop ? (unsigned)uxTaskGetStackHighWaterMark(hTacheLoop) : 0u,
                  hTacheEnvoi ? (unsigned)uxTaskGetStackHighWaterMark(hTacheEnvoi) : 0u,
-                 hTacheRelais ? (unsigned)uxTaskGetStackHighWaterMark(hTacheRelais) : 0u);
+                 hTacheRelais ? (unsigned)uxTaskGetStackHighWaterMark(hTacheRelais) : 0u,
+                 hTacheEcran ? (unsigned)uxTaskGetStackHighWaterMark(hTacheEcran) : 0u,
+                 hTacheMemo ? (unsigned)uxTaskGetStackHighWaterMark(hTacheMemo) : 0u);
   if (reseauOK()) {
     Console.printf("WiFi : connecté à %s (%s) | IP %s | %d dBm\n", nomAffichable(WiFi.SSID()).c_str(), typeReseau(reseauCourant),
                   WiFi.localIP().toString().c_str(), WiFi.RSSI());
@@ -10023,7 +10042,7 @@ void setup() {
   else
     LOG("HTTPS : %u tampon(s) de %u octets réservés.\n", (unsigned)nbTamponsTls, (unsigned)TAMPON_TLS_OCTETS);
   heap_caps_register_failed_alloc_callback(echecAllocation);
-  xTaskCreatePinnedToCore(tacheSurveillanceMemoire, "memo", 4096, NULL, 1, NULL, 0);
+  xTaskCreatePinnedToCore(tacheSurveillanceMemoire, "memo", 4096, NULL, 1, &hTacheMemo, 0);
   lireCaptureRtc();   // creux sérieux du démarrage précédent (s'il y en a un) : affiché par status
   noterEtapeMem("après réserve");
   lireRebootDistant();                        // ce démarrage vient-il d'un « reboot » demandé à distance ?
@@ -10133,10 +10152,14 @@ void setup() {
   clientAircarto.racines(BUNDLE_AIRCARTO);   // racines de Let's Encrypt seulement
   clientAircarto.setHandshakeTimeout(10);
 #endif
-  // réseau + fichier hors ligne, cœur 1 comme loop() ; pile agrandie (8 -> 12 Ko) pour la poignée de main HTTPS
-  xTaskCreatePinnedToCore(tacheEnvoi, "envoi", 12288, NULL, 1, &hTacheEnvoi, 1);
+  // réseau + fichier hors ligne, cœur 1 comme loop(). Piles ajustées le 20/12 d'après « status » (pile libre au plus
+  // bas, après une poignée de main HTTPS complète dans chaque tâche) : envoi 4,7 Ko utilisés, relais 6,1 Ko ; avant
+  // 12 Ko chacune. Marge gardée : ~4 Ko. Si « pile libre au plus bas » descend sous 1500 octets, les ré-agrandir.
+  // Le 20/12 (2e réglage) : envoi 9 Ko -> 8 Ko (4,7 Ko utilisés au plus, marge 3,5 Ko). Le relais garde 10 Ko : la
+  // mise à jour (GitHub + vérification de la signature) passe par lui et n'a pas encore été mesurée.
+  xTaskCreatePinnedToCore(tacheEnvoi, "envoi", 8192, NULL, 1, &hTacheEnvoi, 1);
 #if CONSOLE_DISTANTE
-  xTaskCreatePinnedToCore(tacheRelais, "relais", 12288, NULL, 1, &hTacheRelais, 0); // console à distance + mise à jour (HTTPS)
+  xTaskCreatePinnedToCore(tacheRelais, "relais", 10240, NULL, 1, &hTacheRelais, 0); // console à distance + mise à jour (HTTPS)
 #endif
 
   noterEtapeMem("fin du démarrage");
