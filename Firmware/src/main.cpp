@@ -6637,8 +6637,24 @@ void tacheRelais(void* param) {
       if (!prendreVerrouTls(20000)) {
         Console.println("Mise à jour : une autre connexion HTTPS est en cours, réessayez.");
       } else {
-        if (!memoireTlsOK()) Console.println("Mise à jour : mémoire insuffisante, réessayez.");
-        else verifierMiseAJour(installer, testDebit);
+        // Comme pour un envoi : la connexion du relais vient d'être lâchée et sa mémoire revient dans la seconde (jusqu'à 3 s
+        // d'attente, verrou gardé), seuil de reprise de session si elle est probable, puis un essai quand même s'il reste
+        // de quoi tenter la poignée de main (la mémoire reste parfois juste sous le seuil : « mémoire insuffisante » sans fin).
+        const bool repriseMaj = clientRelais.repriseProbable();
+        bool memoireMaj = memoireTlsOK(0, repriseMaj);
+        for (uint8_t i = 0; !memoireMaj && i < 15; i++) {
+          vTaskDelay(pdMS_TO_TICKS(200));
+          memoireMaj = memoireTlsOK(0, repriseMaj);
+        }
+        if (!memoireMaj && reserveTlsComplete() && tamponsTlsLibres() == nbTamponsTls &&
+            heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL) >= TLS_GENERAL_ESSAI_OCTETS &&
+            heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL) >= TLS_BLOC_RESERVE_MIN_OCTETS)
+          memoireMaj = true;   // si la mémoire manque vraiment, la poignée de main échoue proprement
+        if (!memoireMaj) {
+          Console.printf("Mise à jour : mémoire insuffisante (libre %u, plus grand bloc %u octets), réessayez.\n",
+                         (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL),
+                         (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
+        } else verifierMiseAJour(installer, testDebit);
         clientRelais.stop();   // (la connexion du manifeste peut être restée ouverte)
         rendreVerrouTls();
       }
