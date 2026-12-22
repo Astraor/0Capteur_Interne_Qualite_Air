@@ -791,12 +791,16 @@ function ecrireEtatRef() {
           const fin = refDonnees.derniere + refDonnees.res;
           ligneRef.append(sep + trad("ref.derniere", { heure: I18N.date(fin, { hour: "2-digit", minute: "2-digit" }) }));
         }
-        if (cache && !refsAffichees) ligneRef.append(sep + trad("ref.vide"));
-        // période affichée qui commence avant l'installation du capteur à côté de la station : on dit pourquoi la courbe démarre plus tard
+        // Période affichée qui déborde de la colocalisation : on dit pourquoi la courbe de la station s'arrête (ou manque).
         const colocs = periodesColoc();
-        if (cache && colocs && bornesPeriode(cache.periode, Date.now()).debut < colocs[0].debut) {
-          const debutColoc = Math.min(...colocs.map(p => p.debut));
-          ligneRef.append(sep + trad("ref.coloc", { date: I18N.date(debutColoc, { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) }));
+        const vue = cache && colocs ? bornesPeriode(cache.periode, Date.now()) : null;
+        const debutColoc = colocs ? Math.min(...colocs.map(p => p.debut)) : 0, finColoc = colocs ? Math.max(...colocs.map(p => p.fin)) : Infinity;
+        const horsColoc = !!vue && !colocs.some(p => vue.debut < p.fin && vue.fin > p.debut);
+        if (cache && !refsAffichees && !horsColoc) ligneRef.append(sep + trad("ref.vide"));
+        if (vue && (vue.debut < debutColoc || vue.fin > finColoc || horsColoc)) {
+          const quand = t => I18N.date(t, { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+          ligneRef.append(sep + (Number.isFinite(finColoc) ? trad("ref.coloc_finie", { debut: quand(debutColoc), fin: quand(finColoc) })
+            : trad("ref.coloc", { date: quand(debutColoc) })));
         }
         // Écart moyen capteur / station sur la période (valeurs affichées), et celui du modèle expérimental
         if (cache && refsAffichees) {

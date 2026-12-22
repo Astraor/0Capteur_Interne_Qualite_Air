@@ -47,6 +47,16 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
   utilisé par la page doit être ajouté à cette ligne.
 - `.github/scripts/calibrer.mjs` et `surveiller-capteur.mjs` lisent `const URL_API = "…"` dans `js/config.js`.
 
+## 22 décembre 2026 : pied de page et autres textes remis à jour
+
+Même vérification que pour le chapitre 04, sur le pied de page, les points forts et les notes du graphe.
+- Pied de page : environ 4 jours de mesures gardées sans réseau (au lieu de ~10 h), renvoyées par lots avec leur date réelle ; le pic
+  n'est plus envoyé ; une mesure toutes les 10 s même hors ligne ; la carte connaît aussi la clé AirCarto ; recalcul du calibrage,
+  incertitude, contenu de l'export CSV et réouverture au dernier chapitre lu précisés ; arrêté du 27 décembre 2022 ajouté aux sources.
+- Note de la station : la colocalisation étant terminée, elle indique ses dates de début et de fin, y compris quand la période
+  affichée est entièrement en dehors (nouvelle clé `ref.coloc_finie`).
+Fichiers : `index.html`, `js/station-calibrage.js` (version `20261222a`), `lang/*.js` (version `20261222b`).
+
 ## 22 décembre 2026 : chapitre 04 « Comprendre les mesures » remis à jour
 
 Chaque affirmation a été vérifiée par rapport au code de la carte, du site et du calibrage, et aux sources officielles.

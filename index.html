@@ -55,7 +55,7 @@
 <div class="entree-plein" id="entree-plein" role="dialog" aria-modal="true" aria-labelledby="ep-titre" hidden>
   <div class="ep-int">
     <canvas class="ep-logo" id="ep-logo" width="96" height="96" role="img" aria-label="La Bonne M’air"></canvas>
-    <p class="ep-sur" data-i18n="ep.sur">Qualité de l'air · mesures en direct</p>
+    <p class="ep-sur" data-i18n="ep.sur">La Bonne M’air · mesures en direct</p>
     <p id="ep-titre" class="ep-titre" data-i18n="ep.titre">Pour une meilleure visibilité</p>
     <p class="ep-texte" data-i18n-html="ep.texte">Touchez ou cliquez n'importe où pour passer en plein écran. <kbd>Échap</kbd> ou le bouton en bas à droite permet d'en sortir.</p>
     <button type="button" class="ep-go" data-i18n="ep.go">Entrer en plein écran</button>
@@ -178,7 +178,7 @@
         <li class="atout">
           <p class="atout-chiffre">1<small data-i18n="reel.6.u">station</small></p>
           <h3 data-i18n="reel.6.t">Calibré face à une station officielle.</h3>
-          <p data-i18n="reel.6.p">Installé près de la station AtmoSud de Marseille-Longchamp, le capteur a appris à corriger ses mesures&nbsp;: l’écran et le site affichent les valeurs corrigées.</p>
+          <p data-i18n="reel.6.p">En mesurant près de la station AtmoSud de Marseille-Longchamp, en décembre 2026, le capteur a appris à corriger ses mesures&nbsp;: l’écran et le site affichent les valeurs corrigées.</p>
         </li>
         <li class="atout">
           <p class="atout-chiffre">4<small data-i18n="reel.7.u">jours</small></p>
@@ -505,7 +505,7 @@
             <span class="zoom-groupe">
               <button type="button" class="zb" data-zoom="moins" aria-label="Dézoomer" title="Dézoomer" data-i18n-attr="aria-label:graphe.zoom_moins;title:graphe.zoom_moins"><span aria-hidden="true">−</span></button>
               <button type="button" class="zb" data-zoom="plus" aria-label="Zoomer" title="Zoomer" data-i18n-attr="aria-label:graphe.zoom_plus;title:graphe.zoom_plus"><span aria-hidden="true">+</span></button>
-              <button type="button" class="zb zb-texte" data-zoom="tout" data-i18n="graphe.zoom_tout">Tout voir</button>
+              <button type="button" class="zb zb-texte" data-zoom="tout" data-i18n="graphe.zoom_tout">Réinitialiser la vue</button>
             </span>
             <button type="button" class="zb zb-texte zb-echelle" aria-expanded="false" aria-controls="echelle-graphe-air"><span data-i18n="graphe.echelle">Échelle verticale</span><i class="zb-mode" aria-hidden="true"></i></button>
           </div>
@@ -663,23 +663,23 @@
     <section class="pied-chemin" aria-labelledby="pied-chemin-titre">
       <div class="chemin-tete">
         <h2 id="pied-chemin-titre" data-i18n="pied.chemin.titre">D’où viennent les données</h2>
-        <p class="chemin-intro" data-i18n="pied.chemin.intro">Le trajet d’une mesure, du capteur jusqu’à votre écran : 5 minutes au plus.</p>
+        <p class="chemin-intro" data-i18n="pied.chemin.intro">Le trajet d’une mesure, du capteur jusqu’à votre écran&nbsp;: environ 5&nbsp;minutes au plus.</p>
       </div>
       <ol class="chemin-etapes">
         <li data-i18n-html="pied.chemin.1"><span class="lieu">Dans la pièce</span><b>Capteurs</b> NextPM (particules PM1, PM2.5 et PM10, par diffusion laser) et MH-Z19C (CO₂, par absorption infrarouge), lus chaque seconde par la carte.</li>
-        <li data-i18n-html="pied.chemin.2"><span class="lieu">Dans le boîtier</span><b>Carte ESP32</b> Moyenne et pic de chaque période (10&nbsp;s en direct), envoyés en HTTPS (chiffré) au serveur AirCarto avec la clé du groupe. Sans réseau, jusqu’à ~10&nbsp;h de mesures attendent en mémoire, puis repartent avec leur âge.</li>
-        <li data-i18n-html="pied.chemin.3"><span class="lieu">api.aircarto.fr</span><b>Serveur AirCarto</b> Enregistre chaque mesure à son arrivée (un envoi toutes les 10&nbsp;s au plus) et calcule les moyennes des longues périodes.</li>
-        <li data-i18n-html="pied.chemin.4"><span class="lieu">Cloudflare Workers</span><b>Relais</b> <span class="hote">mair-relais<wbr>.astraor<wbr>.workers<wbr>.dev</span>. Seul à connaître la clé de l’API AirCarto, gardée secrète : il lit les mesures et les renvoie à ce site en lecture seule, compressées, gardées 60&nbsp;s en mémoire, avec un nombre de demandes limité par visiteur. Personne ne peut lire la clé ni s’en servir pour envoyer de fausses mesures.</li>
-        <li data-i18n-html="pied.chemin.5"><span class="lieu">Votre navigateur</span><b>Cette page</b> Hébergée par GitHub Pages. Toutes les 5&nbsp;min, elle ne demande que les nouvelles mesures, remet chacune à son heure réelle (heure d’arrivée − âge), écarte doublons, valeurs impossibles et mesures de particules isolées aberrantes, applique le calibrage, puis calcule moyennes, verdict ATMO et graphiques.</li>
+        <li data-i18n-html="pied.chemin.2"><span class="lieu">Dans le boîtier</span><b>Carte ESP32</b> Moyenne de chaque période de 10&nbsp;s, envoyée en HTTPS (chiffré) au serveur AirCarto avec la clé du groupe. Sans réseau, environ 4&nbsp;jours de mesures attendent en mémoire, puis repartent par lots avec leur date réelle.</li>
+        <li data-i18n-html="pied.chemin.3"><span class="lieu">api.aircarto.fr</span><b>Serveur AirCarto</b> Enregistre les mesures reçues (un envoi toutes les 10&nbsp;s au plus) et calcule les moyennes des longues périodes.</li>
+        <li data-i18n-html="pied.chemin.4"><span class="lieu">Cloudflare Workers</span><b>Relais</b> <span class="hote">mair-relais<wbr>.astraor<wbr>.workers<wbr>.dev</span>. Seul, avec la carte, à connaître la clé de l’API AirCarto, gardée secrète&nbsp;: il lit les mesures et les renvoie à ce site en lecture seule, compressées, gardées 60&nbsp;s en mémoire, avec un nombre de demandes limité par visiteur. Personne ne peut lire la clé ni s’en servir pour envoyer de fausses mesures.</li>
+        <li data-i18n-html="pied.chemin.5"><span class="lieu">Votre navigateur</span><b>Cette page</b> Hébergée par GitHub Pages. Toutes les 5&nbsp;min, elle ne demande que les nouvelles mesures, remet à leur heure réelle celles arrivées en retard, écarte doublons, valeurs impossibles et mesures de particules isolées aberrantes, applique le calibrage, puis calcule moyennes, verdict ATMO et graphiques.</li>
       </ol>
       <ul class="chemin-cote">
-        <li data-i18n-html="pied.chemin.veille"><b>Veille automatique</b> : toutes les 5&nbsp;min, GitHub Actions vérifie par le relais que des mesures arrivent. Sinon, un mail d’alerte part («&nbsp;capteur muet&nbsp;», «&nbsp;CO₂ à vérifier&nbsp;»), puis un autre au retour.</li>
-        <li data-i18n-html="pied.chemin.console"><b>Console de la carte</b> : journal, commandes et mises à jour signées passent par le même relais (protégé par mot de passe), ou par Bluetooth à côté de la carte (<a href="bluetooth.html">console Bluetooth</a>, qui lui donne aussi l’heure quand elle a démarré sans Internet). Elle ne touche jamais aux mesures.</li>
-        <li data-i18n-html="pied.chemin.calibrage"><b>Calibrage automatique</b> : les mesures sont corrigées d’après la station AtmoSud FR03043 Marseille-Longchamp (régression de Huber, validation croisée par jour, modèle le plus simple retenu, correction appliquée progressivement). Le calcul est refait deux fois par heure pendant une colocalisation. Chaque mesure corrigée a son incertitude (GUM, bootstrap des jours, validation Monte-Carlo) : U, avec k = 2.</li>
+        <li data-i18n-html="pied.chemin.veille"><b>Veille automatique</b>&nbsp;: toutes les 5&nbsp;min environ, sauf pause programmée, GitHub Actions vérifie par le relais que des mesures arrivent. Sinon, un mail d’alerte part («&nbsp;capteur muet&nbsp;», «&nbsp;CO₂ à vérifier&nbsp;»), puis un autre au retour.</li>
+        <li data-i18n-html="pied.chemin.console"><b>Console de la carte</b>&nbsp;: journal, commandes et mises à jour signées passent par le même relais (protégé par mot de passe), ou par Bluetooth à côté de la carte (<a href="bluetooth.html">console Bluetooth</a>, qui lui donne aussi l’heure quand elle a démarré sans Internet). Elle ne peut pas modifier les mesures déjà envoyées.</li>
+        <li data-i18n-html="pied.chemin.calibrage"><b>Calibrage automatique</b>&nbsp;: les mesures sont corrigées d’après la station AtmoSud FR03043 Marseille-Longchamp (régression de Huber, validation croisée par jour, un modèle plus complexe n’est retenu que s’il réduit nettement l’erreur, correction appliquée progressivement). Le calcul est refait plusieurs fois par jour pendant une colocalisation (la dernière&nbsp;: du 1er au 14 décembre 2026), chaque nuit sinon. Quand le modèle retenu le permet, la mesure corrigée a son incertitude (GUM, bootstrap des jours, validation Monte-Carlo)&nbsp;: U, avec k&nbsp;=&nbsp;2.</li>
         <li data-i18n-html="pied.chemin.recap"><b>Récap’air Longchamp</b> : l’analyse de la colocalisation avec la station, rédigée en termes scientifiques, au choix pour PM2.5, PM10, PM1 ou CO₂.</li>
         <li data-i18n-html="pied.chemin.tri"><b>Tri des mesures</b> : une mesure de particules isolée (plus de 2 × la médiane de ses voisines et au moins 8 µg/m³ au-dessus) est écartée ; un point isolé n’est pas non plus un pic local.</li>
-        <li data-i18n-html="pied.chemin.export"><b>Export CSV</b> : valeur brute et corrigée, incertitudes u_c et U (k = 2), humidité du NextPM, détail de la correction et valeur d’origine des mesures écartées ; la fiche de métrologie est téléchargée avec le fichier.</li>
-        <li data-i18n-html="pied.chemin.confort"><b>Navigation</b> : un écran de chargement précharge tout (mesures, station, calibrage, graphique, polices, affiche, récap), l’introduction passe en plein écran, la page se rouvre à la dernière position lue, la jauge d’avancement et le ciel étoilé restent stables.</li>
+        <li data-i18n-html="pied.chemin.export"><b>Export CSV</b>&nbsp;: valeur brute et corrigée, incertitudes u_c et U (k&nbsp;=&nbsp;2) quand elles sont disponibles, humidité, température et classes de taille du NextPM, valeurs de la station pendant la colocalisation, détail de la correction et valeur d’origine des mesures écartées&nbsp;; la fiche de métrologie est téléchargée avec le fichier.</li>
+        <li data-i18n-html="pied.chemin.confort"><b>Navigation</b>&nbsp;: un écran de chargement précharge tout (mesures, station, calibrage, graphique, polices, affiche, récap), l’introduction passe en plein écran, le choix du plein écran est mémorisé et la page se rouvre au dernier chapitre lu.</li>
       </ul>
     </section>
 
@@ -691,9 +691,9 @@
           <dt data-i18n="pied.grandeurs.dt">Grandeurs</dt>
           <dd data-i18n="pied.grandeurs.dd">PM1, PM2.5 et PM10 (µg/m³) · CO₂ (ppm) · température et humidité dans le boîtier du NextPM</dd>
           <dt data-i18n="pied.cadence.dt">Cadence</dt>
-          <dd data-i18n="pied.cadence.dd">Capteurs lus chaque seconde ; une mesure (moyenne et pic) toutes les ~10 s, 30 s pendant une longue coupure</dd>
+          <dd data-i18n="pied.cadence.dd">Capteurs lus chaque seconde&nbsp;; une mesure (leur moyenne) toutes les ~10&nbsp;s, même pendant une coupure</dd>
           <dt data-i18n="pied.incert.dt">Incertitude</dt>
-          <dd data-i18n="pied.incert.dd">±(1 µg/m³ + 10 %) pour les particules, ±(50 ppm + 5 %) pour le CO₂ (fiches techniques) ; mesures corrigées&nbsp;: incertitude élargie U (k&nbsp;=&nbsp;2)</dd>
+          <dd data-i18n="pied.incert.dd">±(1&nbsp;µg/m³ + 10&nbsp;%) pour les particules, ±(50&nbsp;ppm + 5&nbsp;%) pour le CO₂ (fiches techniques) ; mesures corrigées&nbsp;: incertitude élargie U (k&nbsp;=&nbsp;2) dans l’export CSV, quand elle est disponible</dd>
           <dt data-i18n="pied.actualisation.dt">Actualisation</dt>
           <dd data-i18n-html="pied.actualisation.dd">Automatique, <span id="frequence">toutes les 5 minutes</span>. Dernière&nbsp;: <span id="pied-maj">—</span></dd>
         </dl>
@@ -703,9 +703,9 @@
       <section class="pied-col pied-sources" aria-labelledby="pied-sources-titre">
         <h2 id="pied-sources-titre" data-i18n="pied.sources.titre">Sources</h2>
         <ul class="pied-liens">
-          <li data-i18n-html="pied.sources.atmo"><a href="https://www.atmo-france.org/article/lindice-atmo" target="_blank" rel="noopener">Atmo France · l’indice ATMO</a> : seuils et couleurs des particules, sur la carte et ici</li>
+          <li data-i18n-html="pied.sources.atmo"><a href="https://www.atmo-france.org/article/lindice-atmo" target="_blank" rel="noopener">Atmo France · l’indice ATMO</a>&nbsp;: seuils des particules, sur la carte et ici, et couleurs de cette page</li>
           <li data-i18n-html="pied.sources.guide"><a href="https://www.airpl.org/sites/default/files/reports/guide_calcul_nouvel_indice_ATMO_VF_version14decembre2020%281%29.pdf" target="_blank" rel="noopener">Guide de calcul de l’indice ATMO</a> (décembre 2020, PDF) et <a href="https://aida.ineris.fr/reglementation/arrete-100720-relatif-a-lindice-qualite-lair-ambiant" target="_blank" rel="noopener">arrêté du 10 juillet 2020</a></li>
-          <li data-i18n-html="pied.sources.hcsp"><a href="https://www.hcsp.fr/Explore.cgi/Telecharger?NomFichier=hcspa20210428_covaravenetmesducodanleserp.pdf" target="_blank" rel="noopener">HCSP · avis du 28 avril 2021</a> : aération et CO₂ (800 ppm)</li>
+          <li data-i18n-html="pied.sources.hcsp"><a href="https://www.hcsp.fr/Explore.cgi/Telecharger?NomFichier=hcspa20210428_covaravenetmesducodanleserp.pdf" target="_blank" rel="noopener">HCSP · avis du 28 avril 2021</a>&nbsp;: aération et CO₂ (800&nbsp;ppm) · <a href="https://aida.ineris.fr/reglementation/arrete-271222-fixant-conditions-realisation-mesure-a-lecture-directe-concentration" target="_blank" rel="noopener">arrêté du 27 décembre 2022</a> (800 et 1&nbsp;500&nbsp;ppm)</li>
           <li data-i18n-html="pied.sources.capteurs">Fiches techniques du <a href="https://tera-sensor.gitbook.io/tera-sensor/sensors/nextpm/nextpm-datasheet" target="_blank" rel="noopener">NextPM</a> (Tera Sensor) et du <a href="https://www.winsen-sensor.com/product/mh-z19c.html" target="_blank" rel="noopener">MH-Z19C</a> (Winsen) · <a href="https://www.aqmd.gov/docs/default-source/aq-spec/summary/tera-sensor-nextpm---summary-report.pdf?sfvrsn=6" target="_blank" rel="noopener">évaluation AQ-SPEC du NextPM</a> (PDF)</li>
           <li data-i18n-html="pied.sources.chemin"><a href="https://aircarto.fr" target="_blank" rel="noopener">AirCarto</a> (serveur des mesures, projet <a href="https://github.com/aircarto/ModuleAir_V2" target="_blank" rel="noopener">ModuleAir</a>) · <a href="https://www.atmosud.org/" target="_blank" rel="noopener">AtmoSud</a> (station Marseille-Longchamp) · Cloudflare Workers (relais) · GitHub Pages et GitHub Actions (site, veille)</li>
         </ul>
@@ -745,9 +745,9 @@
 <!-- Traductions : un fichier par langue, puis le moteur. L'ordre compte (voir js/i18n.js).
      ?v=… : à changer à chaque modification de ces fichiers, sinon le navigateur peut garder l'ancienne version en cache
      (la page affichait alors les noms des clés, « pied.devise »…). -->
-<script src="lang/fr.js?v=20261222a"></script>
-<script src="lang/en.js?v=20261222a"></script>
-<script src="lang/ja.js?v=20261222a"></script>
+<script src="lang/fr.js?v=20261222b"></script>
+<script src="lang/en.js?v=20261222b"></script>
+<script src="lang/ja.js?v=20261222b"></script>
 <script src="js/i18n.js?v=20261124b"></script>
 <!-- Logo LED de la carte : onglet animé, écran d'entrée, introduction, chargement, pied de page (initLogosLed) -->
 <script src="js/logo-led.js?v=20261129a"></script>
@@ -760,7 +760,7 @@
 <script defer src="js/lecture-mesures.js?v=20261216p"></script>
 <script defer src="js/graphes.js?v=20261216a"></script>
 <script defer src="js/graphes-zoom.js?v=20261216b"></script>
-<script defer src="js/station-calibrage.js?v=20261216p"></script>
+<script defer src="js/station-calibrage.js?v=20261222a"></script>
 <script defer src="js/affichage.js?v=20261216p"></script>
 <script defer src="js/animations.js?v=20261218a"></script>
 <script defer src="js/chargement-plein-ecran.js?v=20261218a"></script>
