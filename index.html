@@ -461,7 +461,8 @@
         <!-- Comparaison avec la station officielle où le capteur est installé, et calibrage qui en découle
              (voir « Station de référence et calibrage » dans le script) -->
         <div class="comparer">
-          <label class="option">
+          <!-- Visible seulement si la période affichée contient des mesures prises à côté de la station (voir afficherTout) -->
+          <label class="option" id="option-station">
             <input type="checkbox" id="station-ref" data-bascule="station">
             <span class="interrupteur" aria-hidden="true"></span>
             <span data-i18n="ref.interrupteur">Station Longchamp (AtmoSud)</span>
@@ -760,8 +761,8 @@
 <script defer src="js/lecture-mesures.js?v=20261216p"></script>
 <script defer src="js/graphes.js?v=20261216a"></script>
 <script defer src="js/graphes-zoom.js?v=20261216b"></script>
-<script defer src="js/station-calibrage.js?v=20261222a"></script>
-<script defer src="js/affichage.js?v=20261216p"></script>
+<script defer src="js/station-calibrage.js?v=20261222b"></script>
+<script defer src="js/affichage.js?v=20261222a"></script>
 <script defer src="js/animations.js?v=20261218a"></script>
 <script defer src="js/chargement-plein-ecran.js?v=20261218a"></script>
 <script defer src="js/story-scrolling.js?v=20261218a"></script>

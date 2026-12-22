@@ -769,7 +769,7 @@ function ecrireEtatRef() {
   if (ligneRef) {
     ligneRef.replaceChildren();
     ligneRef.classList.remove("erreur");
-    if (refActive) {
+    if (refActive && jaugesEnColoc) {   // hors colocation, l'interrupteur est masqué : pas de note non plus
       if (refEchec && !refDonnees) {
         ligneRef.classList.add("erreur");
         ligneRef.textContent = trad("ref.erreur", { nom: STATION_REF.nom });
@@ -795,9 +795,8 @@ function ecrireEtatRef() {
         const colocs = periodesColoc();
         const vue = cache && colocs ? bornesPeriode(cache.periode, Date.now()) : null;
         const debutColoc = colocs ? Math.min(...colocs.map(p => p.debut)) : 0, finColoc = colocs ? Math.max(...colocs.map(p => p.fin)) : Infinity;
-        const horsColoc = !!vue && !colocs.some(p => vue.debut < p.fin && vue.fin > p.debut);
-        if (cache && !refsAffichees && !horsColoc) ligneRef.append(sep + trad("ref.vide"));
-        if (vue && (vue.debut < debutColoc || vue.fin > finColoc || horsColoc)) {
+        if (cache && !refsAffichees) ligneRef.append(sep + trad("ref.vide"));
+        if (vue && (vue.debut < debutColoc || vue.fin > finColoc)) {
           const quand = t => I18N.date(t, { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
           ligneRef.append(sep + (Number.isFinite(finColoc) ? trad("ref.coloc_finie", { debut: quand(debutColoc), fin: quand(finColoc) })
             : trad("ref.coloc", { date: quand(debutColoc) })));

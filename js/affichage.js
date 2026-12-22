@@ -788,13 +788,15 @@ function afficherTout() {
     cache.variantes = variantesDerniere(lus, stats);
     cache.varLus = lus; cache.varStats = stats; cache.varCal = calibrage;
   }
-  // Colocation : l'interrupteur « Longchamp » des jauges est proposé si la période affichée contient des mesures prises à
+  // Colocation : l'interrupteur « Longchamp » (jauges et graphe) est proposé si la période affichée contient des mesures prises à
   // côté de la station. Activé alors que les dernières mesures sont hors colocation, les jauges montrent la dernière
   // mesure de la colocation (la station n'a de sens que là).
   const lusColoc = lus.filter(l => enColoc(l.t));
   jaugesEnColoc = lusColoc.length > 0;
   const outilsJauges = document.getElementById("outils-jauges");
   if (outilsJauges) outilsJauges.hidden = !jaugesEnColoc;
+  const optionStation = document.getElementById("option-station");
+  if (optionStation) optionStation.hidden = !jaugesEnColoc;
   const dernierT = Math.max(0, ...Object.keys(stats).map(c => stats[c].derniere.t));
   let statsJ = stats, variantesJ = cache.variantes;
   if (refActive && jaugesEnColoc && !enColoc(dernierT)) {
@@ -815,7 +817,7 @@ function afficherTout() {
 
   // Les sections de mesures n'apparaissent qu'une fois les données reçues
   sectionsDonnees().forEach(s => { s.hidden = false; });
-  const refs = refActive ? serieRef(serie, enMs(moyenne), periode) : null;   // station de référence (pointillés)
+  const refs = refActive && jaugesEnColoc ? serieRef(serie, enMs(moyenne), periode) : null;   // station de référence (pointillés)
   refsAffichees = refs;
   // Modèle expérimental : prédictions de chaque mesure (une fois par lot de mesures et par calibrage), puis moyennes
   // sur les mêmes cases que le graphe
