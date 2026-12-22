@@ -77,8 +77,9 @@ test telechargement maj
  *     x_temp_pm, x_hum_pm   température / humidité internes du NextPM (l'humidité sert au calibrage)
  *     x_n03_05, x_n05_1, x_n1_25, x_n25_5, x_n5_10
  *                       particules par litre en 5 classes de taille (0,3-0,5 / 0,5-1 / 1-2,5 / 2,5-5 / 5-10 µm),
- *                       moyenne sur 1 min (micrologiciel du NextPM 1045 ou plus) : UNE mesure par minute, en direct
- *                       seulement (pas stockées hors ligne). Refusées par AirCarto : coupées jusqu'au redémarrage.
+ *                       moyenne sur 1 min (micrologiciel du NextPM 1045 ou plus) : UNE mesure par minute, exactes en
+ *                       direct, arrondies à ~6 % près si la mesure est passée par la mémoire hors ligne. Refusées par
+ *                       AirCarto : coupées jusqu'au redémarrage.
  *   => 8 champs x_ au plus par mesure (10 au maximum, guide AirCarto) ; l'état du NextPM est dans le champ officiel
  *      npm_status. Ne partent plus (inutilisés hors de la carte ; l'écran les calcule lui-même) : x_co2_max,
  *      x_pm25_max, x_aeration, x_pct_co2_1000, x_alim (détection secteur désactivée), x_reset (dans le journal).
@@ -1374,7 +1375,7 @@ enum : uint16_t {
   CH_PM25_MAX = 1 << 6, CH_NPM = 1 << 7, CH_TEMP = 1 << 8, CH_HUM = 1 << 9, CH_PCT = 1 << 10,
   CH_ALIM = 1 << 11, CH_AERATION = 1 << 12,  // x_alim et x_aeration sont toujours envoyés : le bit est leur valeur
   CH_TEMP_ZN = 1 << 13, CH_HUM_ZN = 1 << 14,  // valeur arrondie à « -0,0 » (entre -0,05 et 0) : gardée telle quelle
-  CH_CLASSES = 1 << 15   // classes de taille du NextPM (mesure en direct seulement : jamais écrites en flash)
+  CH_CLASSES = 1 << 15   // classes de taille du NextPM (en flash : arrondies et rangées autrement, voir coderEnreg)
 };
 struct Releve {
   uint16_t champs = 0;      // bits CH_...
@@ -1392,7 +1393,7 @@ struct Releve {
   uint32_t classes[5] = {0, 0, 0, 0, 0};               // particules par litre, 5 classes (si CH_CLASSES)
 };
 // Classes de taille du NextPM (lireClassesNextPM) : lues une fois par minute, portées par la mesure suivante.
-// Elles ne partent qu'avec les mesures en direct (pas de place dans le format binaire hors ligne : il est inchangé).
+// Hors ligne, elles sont gardées avec la mesure, arrondies à ~6 % près (coderClasse), et partent au renvoi.
 enum EtatClasses : uint8_t {
   CLASSES_INCONNU,    // pas encore lues
   CLASSES_ACTIVES,    // lues et envoyées
@@ -3414,19 +3415,28 @@ bool decoderMesure(const uint8_t* o, Releve &m) {
 // --- Format COMPACT (écrit depuis le 19/12/2026) : ENREG_OCTETS = 22 octets par enregistrement, petit-boutiste ---
 // Deux sortes d'enregistrements dans un segment :
 //  - EN-TÊTE DE TEMPS (premier enregistrement de chaque segment, puis à chaque redémarrage, réglage de l'horloge ou
-//    toutes les ~4,5 h) : 0 = 0xA3 | 1 = 0xFF | 2-5 boot | 6-9 uptime | 10-13 epoch (0 : pas d'heure) | 14-20 à 0 |
+//    toutes les ~4,5 h) : 0 = 0xA3 | 1 = 0xFF | 2-5 boot | 6-9 uptime | 10-13 epoch (0 : pas d'heure) |
+//    14 version des mesures qui le suivent (ENREG_VERSION ; 0 avant le 22/12/2026), 15-20 à 0 |
 //    21 contrôle (CRC-8 des octets 0 à 20)
 //  - MESURE : 0-1 champs (bit 15 toujours 0 : c'est ce qui la distingue d'un en-tête) | 2-3 temps : 14 bits = secondes
 //    depuis l'en-tête (uptime), 2 bits = écart de l'heure réelle par rapport à ce temps (-1, 0, +1 s : arrondis de la
-//    seconde) | 4 heap (Ko) | 5 rssi | 6 x_reset | 7 npm_status | 8-9 co2 | 10 x_co2_max (écart à co2, pas de 8 ppm) |
-//    11-12 pm1 | 13-14 pm25 | 15-16 pm10 (dixièmes de ug/m3, exacts) | 17 x_pm25_max (écart à pm25 : dixièmes exacts
-//    jusqu'à 12,7, puis pas de 1,6) | 18 x_temp_pm (demi-degrés, -40 à +87,5) | 19 x_hum_pm (demi-%) |
-//    20 x_pct_co2_1000 (demi-%) | 21 contrôle (CRC-8 des octets 0 à 20)
-// CO2 et PM restent exacts ; les maximums, la température, l'humidité et la part au-dessus de 1000 ppm sont arrondis
-// (mesures hors ligne seulement : la mesure en direct part telle quelle, sans passer par la flash).
+//    seconde) | 4 heap (Ko) | 5 rssi | 7 npm_status | 8-9 co2 | 11-12 pm1 | 13-14 pm25 | 15-16 pm10 (dixièmes de ug/m3,
+//    exacts) | 18 x_temp_pm (demi-degrés, -40 à +87,5) | 19 x_hum_pm (demi-%) | 6, 10, 17, 20 classes de taille |
+//    21 contrôle (CRC-8 des octets 0 à 20)
+// Classes de taille (une mesure par minute) : 5 codes de 7 bits (coderClasse) = 35 bits, sans un octet de plus. Les 32 bits
+// de poids faible sont dans les octets 6, 10, 17 et 20, les 3 autres et la présence des classes dans des bits de « champs »
+// (EN_CLASSES...). Ces places servaient à x_reset, x_co2_max, x_pm25_max, x_pct_co2_1000, x_alim et x_aeration, qui ne
+// partent plus vers AirCarto (voir champsReleve). C'est la version de l'en-tête qui dit ce qu'elles contiennent : les mesures
+// rangées par un programme plus ancien (version 0) sont relues sans classes, et un programme plus ancien ignore les classes.
+// CO2 et PM restent exacts ; la température, l'humidité et les classes sont arrondies (mesures hors ligne seulement : la
+// mesure en direct part telle quelle, sans passer par la flash).
 static const uint8_t ENTETE_FORMAT = 0xA3;
 static const uint16_t ENREG_DT_MAX = 0x3FFF;   // 16 383 s (~4,5 h) au plus entre une mesure et son en-tête
-struct EnteteTemps { bool ok = false; uint32_t boot = 0, uptime = 0, epoch = 0; };
+static const uint8_t ENREG_VERSION = 1;        // 1 : classes de taille dans la mesure
+struct EnteteTemps { bool ok = false; uint32_t boot = 0, uptime = 0, epoch = 0; uint8_t version = ENREG_VERSION; };
+// Bits de « champs » réutilisés dans l'enregistrement (version 1) : présence des classes, puis bits 32 à 34 de leurs codes
+static const uint16_t EN_CLASSES = CH_CO2_MAX, EN_BIT32 = CH_PM25_MAX, EN_BIT33 = CH_PCT, EN_BIT34 = CH_ALIM;
+static const uint16_t EN_REUTILISES = EN_CLASSES | EN_BIT32 | EN_BIT33 | EN_BIT34 | CH_AERATION;
 enum TypeEnreg : uint8_t { ENREG_MESURE, ENREG_ENTETE, ENREG_ABIME };
 
 static uint8_t crc8(const uint8_t* d, size_t n) {   // CRC-8 (polynôme 0x07)
@@ -3440,6 +3450,20 @@ static uint8_t crc8(const uint8_t* d, size_t n) {   // CRC-8 (polynôme 0x07)
 static uint8_t borne8(long v) { return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
 static long arrondiDiv(long v, long d) { return v >= 0 ? (v + d / 2) / d : -((-v + d / 2) / d); }
 
+// Une classe de taille (0 à CLASSE_MAX_PAR_LITRE particules par litre) sur 7 bits, en échelle logarithmique : 0 = aucune
+// particule, 1 à 127 = de 1 à CLASSE_MAX_PAR_LITRE, soit ~13,6 % entre deux codes : erreur d'environ
+// 6,6 % au plus, à l'arrondi à l'unité près (petits comptages).
+static uint8_t coderClasse(uint32_t v) {
+  if (v == 0) return 0;
+  if (v >= CLASSE_MAX_PAR_LITRE) return 127;
+  return (uint8_t)(1 + lroundf(126.0f * logf((float)v) / logf((float)CLASSE_MAX_PAR_LITRE)));
+}
+static uint32_t decoderClasse(uint8_t c) {
+  if (c == 0) return 0;
+  if (c >= 127) return CLASSE_MAX_PAR_LITRE;
+  return (uint32_t)lroundf(expf((float)(c - 1) * logf((float)CLASSE_MAX_PAR_LITRE) / 126.0f));
+}
+
 void coderEntete(const EnteteTemps &h, uint8_t* o) {
   memset(o, 0, ENREG_OCTETS);
   o[0] = ENTETE_FORMAT;
@@ -3447,12 +3471,13 @@ void coderEntete(const EnteteTemps &h, uint8_t* o) {
   ecrire32(o + 2, h.boot);
   ecrire32(o + 6, h.uptime);
   ecrire32(o + 10, h.epoch);
+  o[14] = h.version;
   o[21] = crc8(o, 21);
 }
 
 // Cette mesure peut-elle se dater par cet en-tête ? (sinon : un nouvel en-tête juste avant elle)
 bool enteteConvient(const EnteteTemps &h, const Releve &m) {
-  if (!h.ok || m.boot != h.boot || m.uptime < h.uptime || m.uptime - h.uptime > ENREG_DT_MAX) return false;
+  if (!h.ok || h.version != ENREG_VERSION || m.boot != h.boot || m.uptime < h.uptime || m.uptime - h.uptime > ENREG_DT_MAX) return false;
   if ((m.epoch == 0) != (h.epoch == 0)) return false;
   if (m.epoch == 0) return true;
   const int64_t ecart = ((int64_t)m.epoch - (int64_t)h.epoch) - (int64_t)(m.uptime - h.uptime);
@@ -3461,25 +3486,32 @@ bool enteteConvient(const EnteteTemps &h, const Releve &m) {
 
 // (h doit convenir : enteteConvient)
 void coderEnreg(const Releve &m, const EnteteTemps &h, uint8_t* o) {
-  const uint16_t champs = (uint16_t)(m.champs & ~CH_CLASSES);   // bit 15 à 0 ; les classes de taille ne sont pas stockées
+  uint16_t champs = (uint16_t)(m.champs & ~(CH_CLASSES | EN_REUTILISES));   // bit 15 toujours à 0
+  uint64_t codes = 0;   // 5 classes de 7 bits, la plus petite taille en premier
+  if (m.champs & CH_CLASSES) {
+    for (uint8_t i = 0; i < 5; i++) codes |= (uint64_t)coderClasse(m.classes[i]) << (7 * i);
+    champs |= EN_CLASSES;
+    if (codes >> 32 & 1) champs |= EN_BIT32;
+    if (codes >> 33 & 1) champs |= EN_BIT33;
+    if (codes >> 34 & 1) champs |= EN_BIT34;
+  }
   ecrire16(o, champs);
   const uint32_t dt = m.uptime - h.uptime;
   const int64_t ecart = (m.epoch == 0) ? 0 : ((int64_t)m.epoch - (int64_t)h.epoch) - (int64_t)dt;
   ecrire16(o + 2, (uint16_t)(dt | ((uint16_t)(ecart + 1) << 14)));
   o[4] = borne8(((long)m.heap + 512) / 1024);
   o[5] = (uint8_t)m.rssi;
-  o[6] = m.reset;
+  o[6] = codes & 0xFF;
   o[7] = m.statutPm;
   ecrire16(o + 8, m.co2);
-  o[10] = borne8(arrondiDiv((long)m.co2Max - (long)m.co2, 8));
+  o[10] = codes >> 8 & 0xFF;
   ecrire16(o + 11, m.pm1);
   ecrire16(o + 13, m.pm25);
   ecrire16(o + 15, m.pm10);
-  const long dpm = (long)m.pm25Max - (long)m.pm25;
-  o[17] = dpm <= 0 ? 0 : dpm < 128 ? (uint8_t)dpm : borne8(128 + arrondiDiv(dpm - 128, 16));
+  o[17] = codes >> 16 & 0xFF;
   o[18] = borne8(arrondiDiv((long)m.tempPm + 400, 5));
   o[19] = borne8(arrondiDiv(m.humPm, 5));
-  o[20] = borne8(arrondiDiv(m.pctCo2, 5));
+  o[20] = codes >> 24 & 0xFF;
   o[21] = crc8(o, 21);
 }
 
@@ -3491,11 +3523,21 @@ TypeEnreg decoderEnreg(const uint8_t* o, EnteteTemps &h, Releve &m) {
     h.boot = lire32(o + 2);
     h.uptime = lire32(o + 6);
     h.epoch = lire32(o + 10);
+    h.version = o[14];
     return ENREG_ENTETE;
   }
   if ((o[1] & 0x80) || !h.ok) return ENREG_ABIME;   // (une mesure sans en-tête avant elle ne peut pas être datée)
   m = Releve();
-  m.champs = lire16(o);
+  const uint16_t champs = lire16(o);
+  m.champs = (uint16_t)(champs & ~EN_REUTILISES);
+  if (h.version >= 1 && (champs & EN_CLASSES)) {
+    uint64_t codes = (uint64_t)o[6] | (uint64_t)o[10] << 8 | (uint64_t)o[17] << 16 | (uint64_t)o[20] << 24;
+    if (champs & EN_BIT32) codes |= 1ULL << 32;
+    if (champs & EN_BIT33) codes |= 1ULL << 33;
+    if (champs & EN_BIT34) codes |= 1ULL << 34;
+    for (uint8_t i = 0; i < 5; i++) m.classes[i] = decoderClasse((uint8_t)(codes >> (7 * i) & 0x7F));
+    m.champs |= CH_CLASSES;
+  }
   const uint16_t t = lire16(o + 2);
   const uint32_t dt = t & ENREG_DT_MAX;
   const int8_t ecart = (int8_t)(t >> 14) - 1;
@@ -3504,18 +3546,13 @@ TypeEnreg decoderEnreg(const uint8_t* o, EnteteTemps &h, Releve &m) {
   m.epoch = (h.epoch == 0) ? 0 : (uint32_t)((int64_t)h.epoch + dt + ecart);
   m.heap = (uint32_t)o[4] * 1024UL;
   m.rssi = (int8_t)o[5];
-  m.reset = o[6];
   m.statutPm = o[7];
   m.co2 = lire16(o + 8);
-  m.co2Max = (uint16_t)min(65535L, (long)m.co2 + (long)o[10] * 8);
   m.pm1 = lire16(o + 11);
   m.pm25 = lire16(o + 13);
   m.pm10 = lire16(o + 15);
-  const long dpm = o[17] < 128 ? o[17] : 128 + (long)(o[17] - 128) * 16;
-  m.pm25Max = (uint16_t)min(65535L, (long)m.pm25 + dpm);
   m.tempPm = (int16_t)((long)o[18] * 5 - 400);
   m.humPm = (int16_t)((long)o[19] * 5);
-  m.pctCo2 = (uint16_t)((long)o[20] * 5);
   return ENREG_MESURE;   // (« -0,0 » : le bit CH_TEMP_ZN / CH_HUM_ZN de champs est gardé tel quel)
 }
 
@@ -3709,7 +3746,7 @@ void stockerMesure(const Releve &m) {
   size_t n = 0;
   EnteteTemps h = enteteEcriture;
   if (avecEntete) {   // la mesure date l'en-tête : écart nul avec elle
-    h.ok = true; h.boot = m.boot; h.uptime = m.uptime; h.epoch = m.epoch;
+    h.ok = true; h.boot = m.boot; h.uptime = m.uptime; h.epoch = m.epoch; h.version = ENREG_VERSION;
     coderEntete(h, o);
     n = ENREG_OCTETS;
   }
@@ -4630,8 +4667,8 @@ bool mesurerPeriode(Releve &m) {
     m.champs |= CH_CLASSES;
   }
   classesNouvelles = false;
-  // Valeurs gardées dans la mesure (et en flash) mais plus envoyées à AirCarto (voir champsReleve) : alimentation,
-  // aération détectée, % du temps au-dessus de 1000 ppm, cause du dernier redémarrage.
+  // Valeurs gardées dans la mesure en mémoire vive, mais plus envoyées à AirCarto (voir champsReleve) ni rangées en flash :
+  // alimentation, aération détectée, % du temps au-dessus de 1000 ppm, cause du dernier redémarrage.
   if (estSurSecteur) m.champs |= CH_ALIM;
   if (aerationPeriode) m.champs |= CH_AERATION;
   if (nCO2Total > 0) { m.pctCo2 = (uint16_t)enDixiemes(100.0f * nCO2Haut / nCO2Total); m.champs |= CH_PCT; }
@@ -4766,12 +4803,32 @@ static void noterRefus() {
   compterPerte(PERTE_REFUSEE, 1);
 }
 
+// La mesure partait-elle avec les classes de taille ? (voir champsReleve)
+static bool avecClasses(const Releve &m) {
+  return (m.champs & CH_CLASSES) && etatClasses != CLASSES_REFUSEES;
+}
+// Le refus vient-il de l'heure de la mesure (« ts » dans le futur, trop ancien) et non des classes ? Dans ce cas les
+// classes n'y sont pour rien : les couper les ferait disparaître jusqu'au redémarrage pour une simple erreur d'horloge.
+static bool refusPourHeure() {
+  return strstr(messageRefus, "\"ts\"") || strstr(messageRefus, "futur") || strstr(messageRefus, "heure serveur") ||
+         strstr(messageRefus, "dans le pass");
+}
+// Refus 400 d'un envoi dont la mesure (fraîche, ou renvoyée seule) portait les classes de taille : nouveaux champs refusés
+// par AirCarto (noms inconnus, trop de champs x_…). Elles sont coupées jusqu'au prochain démarrage et la mesure repart sans elles au
+// créneau suivant : rien n'est perdu. (Si le refus venait d'autre chose, l'envoi suivant, sans classes, le dira.)
+static void couperClasses() {
+  etatClasses = CLASSES_REFUSEES;
+  Console.printf("AirCarto refuse les classes de taille du NextPM (%s) : plus envoyées jusqu'au prochain démarrage, "
+                 "mesure renvoyée sans elles.\n", messageRefus[0] ? messageRefus : "sans explication");
+}
+
 // Renvoie la plus ancienne mesure stockée : l'ancien fichier texte d'abord (s'il en reste), puis les mesures
 // binaires. Celles écartées SANS envoi (vides, illisibles, abîmées, heure inconnue) sont passées à la suite, sans
 // attendre le créneau de 10 s : avant, chacune coûtait un créneau entier.
 void rejouerUneLigne() {
   for (uint8_t essais = 0; essais < 50 && nbLignesAttente > 0; essais++) {
     bool ancien = nbAttenteTexte > 0;
+    bool classes = false;   // la mesure part avec les classes de taille
     String ligne;
     size_t suite = 0;
     if (ancien) {
@@ -4792,6 +4849,7 @@ void rejouerUneLigne() {
         validerMesure();
         continue;
       }
+      classes = avecClasses(m);
       ligneDepuisMesure(m, ligne);
     }
     LOG("Renvoi d'une mesure stockée (%u en attente)...\n", (unsigned)nbLignesAttente);
@@ -4802,6 +4860,10 @@ void rejouerUneLigne() {
       continue;
     }
     if (r == PUSH_ATTENDRE) { tEssaiNtp = millis(); return; }   // on relira dans ATTENTE_NTP_REESSAI_MS
+    if (r == PUSH_REJETE && classes && !refusPourHeure()) {   // refus dû aux classes : elle repart sans elles au créneau suivant
+      couperClasses();
+      return;
+    }
     if (r == PUSH_REJETE) noterRefus();   // la renvoyer telle quelle ne servirait à rien : retirée, mais comptée
     if (r == PUSH_OK || r == PUSH_REJETE) {
       if (ancien) validerLigne(suite); else validerMesure();
@@ -4815,25 +4877,6 @@ void rejouerUneLigne() {
 // mesure à la fois. Lue aussi par loop() (rythme des mesures).
 bool lotsUtilisables() {
   return !lotsArretes && unParUnRestant == 0 && nbAttenteTexte == 0 && nbAttenteBin > 0 && heureValide();
-}
-
-// La mesure partait-elle avec les classes de taille ? (voir champsReleve)
-static bool avecClasses(const Releve &m) {
-  return (m.champs & CH_CLASSES) && etatClasses != CLASSES_REFUSEES;
-}
-// Le refus vient-il de l'heure de la mesure (« ts » dans le futur, trop ancien) et non des classes ? Dans ce cas les
-// classes n'y sont pour rien : les couper les ferait disparaître jusqu'au redémarrage pour une simple erreur d'horloge.
-static bool refusPourHeure() {
-  return strstr(messageRefus, "\"ts\"") || strstr(messageRefus, "futur") || strstr(messageRefus, "heure serveur") ||
-         strstr(messageRefus, "dans le pass");
-}
-// Refus 400 d'un envoi dont la mesure fraîche portait les classes de taille : nouveaux champs refusés par AirCarto
-// (noms inconnus, trop de champs x_…). Elles sont coupées jusqu'au prochain démarrage et la mesure repart sans elles au
-// créneau suivant : rien n'est perdu. (Si le refus venait d'autre chose, l'envoi suivant, sans classes, le dira.)
-static void couperClasses() {
-  etatClasses = CLASSES_REFUSEES;
-  Console.printf("AirCarto refuse les classes de taille du NextPM (%s) : plus envoyées jusqu'au prochain démarrage, "
-                 "mesure renvoyée sans elles.\n", messageRefus[0] ? messageRefus : "sans explication");
 }
 
 // Lot refusé pour sa taille ou envoi raté : le suivant fera moitié moins.

@@ -47,6 +47,16 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
   utilisé par la page doit être ajouté à cette ligne.
 - `.github/scripts/calibrer.mjs` et `surveiller-capteur.mjs` lisent `const URL_API = "…"` dans `js/config.js`.
 
+## 22 décembre 2026 : classes de taille du NextPM gardées hors ligne (firmware)
+
+Les 5 classes de taille n'étaient envoyées qu'en direct : elles manquaient pour toute mesure passée par la mémoire flash (coupure
+Wi-Fi, envoi raté, pause). Elles sont maintenant rangées avec la mesure, une fois par minute, et partent au renvoi.
+- Valeurs arrondies à environ 6 % près (7 bits par classe, échelle logarithmique) ; CO₂ et PM restent exacts.
+- Taille inchangée (22 octets par mesure, environ 4 jours d'autonomie) : les classes occupent des places qui ne servaient plus.
+- Les mesures déjà en mémoire au moment de la mise à jour restent lues et renvoyées (sans classes).
+- Si AirCarto refuse une mesure stockée à cause des classes, elle repart sans elles au lieu d'être écartée.
+Fichier : `Firmware/src/main.cpp` ; la carte doit être reflashée.
+
 ## 22 décembre 2026 : interrupteur « Station Longchamp » masqué hors colocalisation
 
 Dans le chapitre 03, comme dans le 02, l'interrupteur n'apparaît que si la période affichée contient des mesures prises à côté de la
