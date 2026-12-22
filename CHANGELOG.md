@@ -47,6 +47,19 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
   utilisé par la page doit être ajouté à cette ligne.
 - `.github/scripts/calibrer.mjs` et `surveiller-capteur.mjs` lisent `const URL_API = "…"` dans `js/config.js`.
 
+## 22 décembre 2026 : chapitre 04 « Comprendre les mesures » remis à jour
+
+Chaque affirmation a été vérifiée par rapport au code de la carte, du site et du calibrage, et aux sources officielles.
+- Ajoutée : la ligne « Le calibrage » (station AtmoSud de Marseille-Longchamp, 1er au 14 décembre 2026, valeurs corrigées à l'écran
+  et sur le site, mesures brutes conservées).
+- Corrigées : l'incertitude de la fiche technique porte sur la mesure brute ; le verdict est calculé sur les valeurs corrigées des
+  5 dernières minutes, sans les pics locaux ; air extérieur à environ 425 ppm de CO₂ (NOAA, moyenne mondiale 2026) au lieu de 400.
+- Précisées : message « AÉRER » au-dessus de 1 000 ppm ; 800 et 1 500 ppm sont aussi les repères de l'arrêté du 27 décembre 2022
+  (source ajoutée) ; mêmes niveaux sur l'écran LED, avec des teintes adaptées.
+- Seuils ATMO inchangés (vérifiés dans l'arrêté du 10 juillet 2020 et le guide de calcul). Le texte de repli de `index.html`, resté sur
+  une ancienne version, est de nouveau identique à `lang/fr.js`.
+Fichiers : `index.html`, `lang/fr.js`, `lang/en.js`, `lang/ja.js` (version `20261222a`).
+
 ## 18 décembre 2026 : le plein écran est mémorisé au rechargement
 
 - Un navigateur interdit d'entrer en plein écran sans geste de la personne, et le rechargement de la page quitte le plein écran

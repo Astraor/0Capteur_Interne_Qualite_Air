@@ -564,7 +564,7 @@
       <div class="texte-ligne revele">
         <h3 data-i18n="comp.projet.h3">Le projet</h3>
         <div>
-          <p data-i18n-html="comp.projet.p">Un boîtier installé à Marseille mesure en continu les particules fines (PM1, PM2.5, PM10) et le CO₂ d'une pièce, les affiche sur un écran LED de 64&nbsp;×&nbsp;32 points et les publie sur cette page. Il est construit autour d'une carte ESP32 (WROOM-32U), d'un capteur de particules NextPM (Tera Sensor, diffusion laser) et d'un capteur de CO₂ MH-Z19C (Winsen, infrarouge NDIR).</p>
+          <p data-i18n-html="comp.projet.p">Un boîtier installé à Marseille mesure en continu les particules fines (PM1, PM2.5, PM10) et le CO₂ d'une pièce, les affiche sur un écran LED de 64&nbsp;×&nbsp;32 points et les publie sur cette page. Il est construit autour d'une carte ESP32 (WROOM-32U), d'un capteur de particules NextPM (Tera Sensor, diffusion laser) et d'un capteur de CO₂ MH-Z19C (Winsen, infrarouge NDIR). Ses mesures sont corrigées d'après une station officielle de qualité de l'air.</p>
         </div>
       </div>
 
@@ -580,7 +580,7 @@
             <div class="taille"><div class="zone"><span class="rond co2"></span></div><b>CO₂</b><small data-i18n="comp.tco2">≈ 0,3 nm · agrandie</small></div>
             <!-- Barre d'échelle : 100 px = 50 µm (1 µm = 2 px, comme les ronds) -->
             <div class="taille echelle-figure" aria-hidden="true"><div class="zone"><span class="echelle-trait"></span></div><small>50 µm</small><b data-i18n="comp.echelle">Échelle</b></div>
-            <figcaption data-i18n="comp.caption">Diamètres comparés, à l'échelle, sauf la molécule de CO₂ : 3 000 fois plus petite qu'une PM1, elle serait invisible. Les trajets sont illustratifs : plus c'est petit, plus ça s'agite.</figcaption>
+            <figcaption data-i18n="comp.caption">Diamètres comparés, à l'échelle, sauf la molécule de CO₂&nbsp;: environ 3&nbsp;000 fois plus petite qu'une PM1, elle serait invisible. Les trajets sont illustratifs&nbsp;: plus c'est petit, plus ça s'agite.</figcaption>
           </figure>
         </div>
       </div>
@@ -588,14 +588,22 @@
       <div class="texte-ligne revele">
         <h3>CO₂</h3>
         <div>
-          <p data-i18n="comp.co2.p">À l'intérieur, le CO₂ vient surtout de notre respiration. Aux niveaux mesurés en salle, ce n'est pas lui qui est dangereux&nbsp;: il sert d'indicateur de confinement. Plus il monte, moins l'air est renouvelé. Le Haut Conseil de la santé publique (HCSP) fixe un objectif sous 800&nbsp;ppm dans les lieux clos et recommande d'aérer au-delà. L'air extérieur est autour de 400&nbsp;ppm.</p>
+          <p data-i18n="comp.co2.p">À l'intérieur, le CO₂ vient surtout de notre respiration. Aux niveaux mesurés en salle, ce n'est pas lui qui est dangereux&nbsp;: il sert d'indicateur de confinement. Plus il monte, moins l'air est renouvelé. Le Haut Conseil de la santé publique (HCSP) fixe un objectif sous 800&nbsp;ppm dans les lieux clos et recommande d'aérer au-delà. Au-dessus de 1&nbsp;000&nbsp;ppm, l'écran du boîtier affiche «&nbsp;AÉRER&nbsp;». L'air extérieur est autour de 425&nbsp;ppm (moyenne mondiale 2026), souvent un peu plus en ville.</p>
+        </div>
+      </div>
+
+      <div class="texte-ligne revele">
+        <h3 data-i18n="comp.calib.h3">Le calibrage</h3>
+        <div>
+          <p data-i18n-html="comp.calib.p1">Un capteur à bas coût s'écarte toujours un peu des appareils de référence. Du 1er au 14 décembre 2026, le boîtier a donc mesuré à côté de la station AtmoSud de <strong>Marseille-Longchamp</strong>. La comparaison heure par heure donne une correction pour chaque grandeur. Elle n'est appliquée que si elle réduit l'erreur d'au moins 10&nbsp;% sur des jours qui n'ont pas servi à la calculer.</p>
+          <p data-i18n-html="comp.calib.p2">L'écran du boîtier et cette page affichent les valeurs <strong>corrigées</strong>. Le serveur garde les mesures brutes&nbsp;: on les retrouve sur les jauges (repère «&nbsp;Brut&nbsp;») et dans l'export CSV. Pour les particules, cette page peut aussi tenir compte de leur répartition par taille, ce que l'écran ne fait pas&nbsp;: les deux valeurs diffèrent alors légèrement. Dans un air très différent de celui de la comparaison, la correction est moins sûre.</p>
         </div>
       </div>
 
       <div class="texte-ligne revele">
         <h3 data-i18n="comp.incert.h3">Incertitude des mesures</h3>
         <div>
-          <p data-i18n="comp.incert.p">Chaque valeur de «&nbsp;Dernière mesure&nbsp;» est suivie de son incertitude, tirée de la fiche technique du capteur&nbsp;; la bande hachurée de la jauge montre l'intervalle correspondant. CO₂ (MH-Z19C, Winsen)&nbsp;: ±(50&nbsp;ppm + 5&nbsp;% de la valeur lue), soit ±71&nbsp;ppm à 420&nbsp;ppm et ±100&nbsp;ppm à 1&nbsp;000&nbsp;ppm. Particules (NextPM, Tera Sensor)&nbsp;: la fiche donne une limite de détection inférieure à 1&nbsp;µg/m³, une erreur de linéarité inférieure à 5&nbsp;% et une répétabilité meilleure que 3&nbsp;%, et le distributeur annonce une exactitude de ±10&nbsp;%&nbsp;: on affiche donc ±(1&nbsp;µg/m³ + 10&nbsp;% de la valeur). Ces chiffres viennent du laboratoire&nbsp;; comparé à des appareils de référence, le NextPM a montré des écarts plus grands (évaluation AQ-SPEC). Une valeur proche d'un seuil peut donc se trouver de l'autre côté.</p>
+          <p data-i18n="comp.incert.p">Dans «&nbsp;Dernière mesure&nbsp;», chaque valeur est suivie d'une incertitude tirée de la fiche technique du capteur. Elle est calculée sur la mesure brute&nbsp;; la bande hachurée de la jauge montre l'intervalle correspondant. CO₂ (MH-Z19C, Winsen)&nbsp;: ±(50&nbsp;ppm + 5&nbsp;% de la valeur lue), soit ±71&nbsp;ppm à 420&nbsp;ppm et ±100&nbsp;ppm à 1&nbsp;000&nbsp;ppm. Particules (NextPM, Tera Sensor)&nbsp;: la fiche donne une limite de détection inférieure à 1&nbsp;µg/m³, une erreur de linéarité inférieure à 5&nbsp;% et une répétabilité meilleure que 3&nbsp;%, et le distributeur annonce une exactitude de ±10&nbsp;%&nbsp;: on affiche donc ±(1&nbsp;µg/m³ + 10&nbsp;% de la valeur). Ces chiffres viennent du laboratoire&nbsp;; comparé à des appareils de référence, le NextPM a montré des écarts plus grands (évaluation AQ-SPEC), d'où le calibrage. Une valeur proche d'un seuil peut donc se trouver de l'autre côté. Quand elle peut être calculée, l'incertitude de la valeur corrigée (U, k&nbsp;=&nbsp;2) figure dans l'export CSV.</p>
         </div>
       </div>
 
@@ -604,7 +612,7 @@
         <div>
           <p data-i18n-html="comp.indice.p1">Les polluants ne pèsent pas tous le même poids, mais on ne fait <strong>ni moyenne ni pondération</strong>&nbsp;: on applique la règle officielle de l'indice ATMO (arrêté du 10 juillet 2020). Chaque polluant reçoit un <em>sous-indice</em> sur sa propre échelle, et le verdict est le <strong>sous-indice le plus dégradé</strong>.</p>
           <p data-i18n-html="comp.indice.p2">La «&nbsp;pondération&nbsp;» est déjà dans les seuils&nbsp;: les PM2.5, plus fines et plus nocives, deviennent «&nbsp;mauvaises&nbsp;» dès 26&nbsp;µg/m³, les PM10 seulement à partir de 51&nbsp;µg/m³. Une moyenne serait trompeuse&nbsp;: avec PM2.5 = 30&nbsp;µg/m³ (mauvais) et PM10 = 15&nbsp;µg/m³ (bon), elle annoncerait un air «&nbsp;moyen&nbsp;» alors qu'un seul polluant élevé suffit à rendre l'air mauvais.</p>
-          <p data-i18n-html="comp.indice.p3">Ce qui entre dans le verdict&nbsp;: <strong>PM2.5, PM10 et PM1</strong>. L'indice ATMO ne fixe pas de seuil pour les PM1&nbsp;: on leur applique <strong>les mêmes seuils que les PM2.5</strong>. Comme les PM1 font partie des PM2.5 (une particule de moins de 1&nbsp;µm mesure aussi moins de 2,5&nbsp;µm), leur valeur est presque toujours inférieure ou égale&nbsp;: elles changent rarement le verdict, mais ont leur propre couleur et leur propre alerte. Ce qui n'y entre pas&nbsp;: le <strong>CO₂</strong>, qui n'est pas un polluant de l'indice mais un indicateur d'aération&nbsp;: il est affiché à part (ligne «&nbsp;Aération&nbsp;» du bandeau). Limites&nbsp;: l'indice ATMO complet compte aussi l'ozone, le dioxyde d'azote et le dioxyde de soufre, que notre capteur ne mesure pas, et il porte sur des moyennes journalières&nbsp;; notre verdict est donc un indice partiel et indicatif, calculé sur les 5 dernières minutes.</p>
+          <p data-i18n-html="comp.indice.p3">Ce qui entre dans le verdict&nbsp;: <strong>PM2.5, PM10 et PM1</strong>. L'indice ATMO ne fixe pas de seuil pour les PM1&nbsp;: on leur applique <strong>les mêmes seuils que les PM2.5</strong>. Comme les PM1 font partie des PM2.5 (une particule de moins de 1&nbsp;µm mesure aussi moins de 2,5&nbsp;µm), leur valeur est presque toujours inférieure ou égale&nbsp;: elles changent rarement le verdict, mais ont leur propre couleur et leur propre alerte. Ce qui n'y entre pas&nbsp;: le <strong>CO₂</strong>, qui n'est pas un polluant de l'indice mais un indicateur d'aération&nbsp;: il est affiché à part (ligne «&nbsp;Aération&nbsp;» du bandeau). Limites&nbsp;: l'indice ATMO complet compte aussi l'ozone, le dioxyde d'azote et le dioxyde de soufre, que notre capteur ne mesure pas, et il porte sur des moyennes journalières&nbsp;; notre verdict est donc un indice partiel et indicatif, calculé sur les valeurs corrigées des 5 dernières minutes, sans les pics locaux (fumée ou aérosol tout près du capteur).</p>
         </div>
       </div>
 
@@ -619,8 +627,8 @@
               <tbody id="seuils-corps"></tbody>
             </table>
           </div>
-          <p class="petit" style="margin-top:14px" data-i18n="comp.seuils.p1">Particules&nbsp;: seuils de l'indice ATMO publiés par Atmosud (arrêté du 10 juillet 2020). Ces seuils portent sur des moyennes journalières&nbsp;: ici ils servent de repère pour la dernière mesure, à titre indicatif. CO₂&nbsp;: 800&nbsp;ppm est l'objectif du HCSP&nbsp;; 1&nbsp;000 et 1&nbsp;500&nbsp;ppm sont des repères usuels pour l'aération des salles. PM1&nbsp;: l'indice ATMO ne fixe pas de seuil, on applique ici les mêmes limites que pour les PM2.5.</p>
-          <p class="petit" data-i18n-html="comp.seuils.p2">Sources&nbsp;: Atmo France, <em>L'indice ATMO</em> (<a href='https://www.atmo-france.org/article/lindice-atmo' target='_blank' rel='noopener'>atmo-france.org</a>) et son <em>guide de calcul</em> (<a href='https://www.airpl.org/sites/default/files/reports/guide_calcul_nouvel_indice_ATMO_VF_version14decembre2020%281%29.pdf' target='_blank' rel='noopener'>PDF, décembre 2020</a>)&nbsp;; arrêté du 10 juillet 2020 relatif à l'indice de la qualité de l'air ambiant (<a href='https://aida.ineris.fr/reglementation/arrete-100720-relatif-a-lindice-qualite-lair-ambiant' target='_blank' rel='noopener'>texte sur aida.ineris.fr</a>)&nbsp;; HCSP, avis du 28 avril 2021 sur l'aération, la ventilation et la mesure du CO₂ (<a href='https://www.hcsp.fr/Explore.cgi/Telecharger?NomFichier=hcspa20210428_covaravenetmesducodanleserp.pdf' target='_blank' rel='noopener'>hcsp.fr</a>)&nbsp;; fiches techniques du MH-Z19C (<a href='https://www.winsen-sensor.com/product/mh-z19c.html' target='_blank' rel='noopener'>Winsen</a>) et du NextPM (<a href='https://tera-sensor.gitbook.io/tera-sensor/sensors/nextpm/nextpm-datasheet' target='_blank' rel='noopener'>Tera Sensor</a>)&nbsp;; évaluation du NextPM par AQ-SPEC (<a href='https://www.aqmd.gov/docs/default-source/aq-spec/summary/tera-sensor-nextpm---summary-report.pdf?sfvrsn=6' target='_blank' rel='noopener'>rapport de synthèse, PDF</a>).</p>
+          <p class="petit" style="margin-top:14px" data-i18n="comp.seuils.p1">Particules&nbsp;: seuils de l'indice ATMO national publié par Atmo France (arrêté du 10 juillet 2020), en 6 niveaux, de «&nbsp;Bon&nbsp;» à «&nbsp;Extrêmement mauvais&nbsp;». Ces seuils portent sur des moyennes journalières&nbsp;: ici ils servent de repère pour la dernière mesure, à titre indicatif. PM1&nbsp;: l'indice ATMO ne fixe pas de seuil, on applique ici les mêmes limites que pour les PM2.5. CO₂&nbsp;: 800&nbsp;ppm est l'objectif du HCSP&nbsp;; 800 et 1&nbsp;500&nbsp;ppm sont aussi les deux repères de l'arrêté du 27 décembre 2022 sur la mesure du CO₂ dans l'air intérieur&nbsp;; 1&nbsp;000&nbsp;ppm est un repère usuel. Il n'a donc que 4 niveaux, de «&nbsp;Bon&nbsp;» à «&nbsp;Mauvais&nbsp;». L'écran du boîtier utilise les mêmes niveaux et les mêmes seuils, avec des teintes adaptées aux LED (du vert au violet).</p>
+          <p class="petit" data-i18n-html="comp.seuils.p2">Sources&nbsp;: Atmo France, <em>L'indice ATMO</em> (<a href='https://www.atmo-france.org/article/lindice-atmo' target='_blank' rel='noopener'>atmo-france.org</a>) et son <em>guide de calcul</em> (<a href='https://www.airpl.org/sites/default/files/reports/guide_calcul_nouvel_indice_ATMO_VF_version14decembre2020%281%29.pdf' target='_blank' rel='noopener'>PDF, décembre 2020</a>)&nbsp;; arrêté du 10 juillet 2020 relatif à l'indice de la qualité de l'air ambiant (<a href='https://aida.ineris.fr/reglementation/arrete-100720-relatif-a-lindice-qualite-lair-ambiant' target='_blank' rel='noopener'>texte sur aida.ineris.fr</a>)&nbsp;; HCSP, avis du 28 avril 2021 sur l'aération, la ventilation et la mesure du CO₂ (<a href='https://www.hcsp.fr/Explore.cgi/Telecharger?NomFichier=hcspa20210428_covaravenetmesducodanleserp.pdf' target='_blank' rel='noopener'>hcsp.fr</a>) ; arrêté du 27 décembre 2022 sur la mesure du CO₂ dans l'air intérieur (<a href='https://aida.ineris.fr/reglementation/arrete-271222-fixant-conditions-realisation-mesure-a-lecture-directe-concentration' target='_blank' rel='noopener'>texte sur aida.ineris.fr</a>)&nbsp;; fiches techniques du MH-Z19C (<a href='https://www.winsen-sensor.com/product/mh-z19c.html' target='_blank' rel='noopener'>Winsen</a>) et du NextPM (<a href='https://tera-sensor.gitbook.io/tera-sensor/sensors/nextpm/nextpm-datasheet' target='_blank' rel='noopener'>Tera Sensor</a>)&nbsp;; évaluation du NextPM par AQ-SPEC (<a href='https://www.aqmd.gov/docs/default-source/aq-spec/summary/tera-sensor-nextpm---summary-report.pdf?sfvrsn=6' target='_blank' rel='noopener'>rapport de synthèse, PDF</a>).</p>
         </div>
       </div>
 
@@ -737,9 +745,9 @@
 <!-- Traductions : un fichier par langue, puis le moteur. L'ordre compte (voir js/i18n.js).
      ?v=… : à changer à chaque modification de ces fichiers, sinon le navigateur peut garder l'ancienne version en cache
      (la page affichait alors les noms des clés, « pied.devise »…). -->
-<script src="lang/fr.js?v=20261219a"></script>
-<script src="lang/en.js?v=20261219a"></script>
-<script src="lang/ja.js?v=20261219a"></script>
+<script src="lang/fr.js?v=20261222a"></script>
+<script src="lang/en.js?v=20261222a"></script>
+<script src="lang/ja.js?v=20261222a"></script>
 <script src="js/i18n.js?v=20261124b"></script>
 <!-- Logo LED de la carte : onglet animé, écran d'entrée, introduction, chargement, pied de page (initLogosLed) -->
 <script src="js/logo-led.js?v=20261129a"></script>
