@@ -47,6 +47,18 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
   utilisé par la page doit être ajouté à cette ligne.
 - `.github/scripts/calibrer.mjs` et `surveiller-capteur.mjs` lisent `const URL_API = "…"` dans `js/config.js`.
 
+## 23 décembre 2026 : 10 réseaux Wi-Fi en mémoire, écran hors ligne plus clair (firmware)
+
+- **10 réseaux Wi-Fi** au lieu de 5. Ceux déjà enregistrés sont conservés (mêmes clés en mémoire permanente).
+- Les réseaux non vus au scan sont essayés par 5 au plus à chaque série en arrière-plan, à tour de rôle : la radio, partagée avec
+  le Bluetooth, n'est pas occupée plus longtemps qu'avant.
+- **Page Wi-Fi plus rare hors ligne** : après 2 séries d'essais ratées, elle ne passe plus que toutes les 10 minutes. Au démarrage,
+  l'écran de connexion rend la place aux mesures après 3 essais ratés ; les essais continuent en arrière-plan.
+- **« DECO » (déconnecté) remplace « OFF »** sous le logo Wi-Fi et sur la page Wi-Fi : le Wi-Fi n'est pas éteint, il n'est pas connecté.
+- Page Wi-Fi : « MEMO 10 » remplace « 10 CONNUS », qui dépassait de l'écran.
+- Commande `status` hors ligne : l'état du Wi-Fi affiché était décalé d'un cran, et illisible pendant une pause.
+Fichier : `Firmware/src/main.cpp` ; la carte doit être mise à jour.
+
 ## 22 décembre 2026 : classes de taille du NextPM gardées hors ligne (firmware)
 
 Les 5 classes de taille n'étaient envoyées qu'en direct : elles manquaient pour toute mesure passée par la mémoire flash (coupure

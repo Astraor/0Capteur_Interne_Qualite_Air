@@ -9,7 +9,7 @@ test telechargement maj
  *   wifi add MaBox MotDePasse                                      (Wi-Fi classique)
  *   wifi add "iPhone de Paul" MotDePasse                           (nom avec espaces : guillemets)
  *   set cle LA_CLE_DE_32_CARACTERES
- * La carte garde jusqu'à 5 réseaux en mémoire et se connecte toute seule au meilleur réseau
+ * La carte garde jusqu'à 10 réseaux en mémoire et se connecte toute seule au meilleur réseau
  * connu visible (pas besoin de reboot). Le type (entreprise / classique) est choisi PAR RÉSEAU.
  *   wifi list | wifi del <n|nom> | wifi scan | wifi connect
  * Autres commandes : aide (aide page | ecran | wifi | maj | bt) | status | verbose on/off | vider_file | pertes raz |
@@ -51,8 +51,8 @@ test telechargement maj
  *   ANIMATIONS (clignement des yeux, chiffres qui glissent, sommet de la courbe qui clignote),
  *   AFFICHER_ETAT (page d'icônes intercalée).
  *   Pages (UNE mesure par écran) : CO2 | AERER (si CO2 élevé) | PM1 | PM2.5 | PM10 | INDICE ATMO | courbe CO2
- *   | Wi-Fi (seulement hors ligne). Commande « page » (USB, Bluetooth, console à distance) : page suivante,
- *   précédente, page précise, page figée. Chaque page de mesure : nom + unité, filet à la couleur du niveau, valeur en
+ *   | Wi-Fi (seulement hors ligne, rare après plusieurs échecs). Commande « page » (USB, Bluetooth, console à
+ *   distance) : page suivante, précédente, page précise, page figée. Chaque page de mesure : nom + unité, filet à la couleur du niveau, valeur en
  *   grand, visage, et la jauge des niveaux ATMO avec un CURSEUR sous la position exacte de la valeur.
  *   Page ÉTAT (toutes les PERIODE_ETAT_MS, pendant DUREE_ETAT_MS) : heure, grandes icônes Wi-Fi (signal),
  *   serveur (envoi / mesures en attente) et capteurs, chacune colorée selon son état.
@@ -398,6 +398,10 @@ static const unsigned long WIFI_REESSAI_MS           = 2000UL;    // 1er essai r
                                                                   // (après un redémarrage, beaucoup de box refusent le 1er)
 static const unsigned long WIFI_LOG_ECHEC_MS         = 600000UL;  // échecs en arrière-plan : une ligne au journal / 10 min
 static const unsigned long WIFI_RESULTAT_MS          = 3000UL;    // durée d'affichage de "CONNECTE" / "ECHEC" à l'écran
+static const uint8_t       WIFI_ECHECS_ECRAN         = 3;         // écran de connexion : après 3 essais ratés, les mesures reviennent
+static const uint8_t       WIFI_SERIES_PAGE_RARE     = 2;         // après 2 séries d'essais ratées, la page Wi-Fi n'est plus montrée
+static const unsigned long WIFI_PAGE_RARE_MS         = 600000UL;  // ... que toutes les 10 min (la page ÉTAT garde le logo)
+static const uint8_t       WIFI_AVEUGLES_MAX         = 5;         // réseaux non vus au scan essayés par série (la radio reste libre)
 static const unsigned long WIFI_REBOOT_MS            = 3600000UL; // 1 h sans Wi-Fi : on redémarre la carte
 static const uint32_t HEAP_MIN_OCTETS                = 25000;     // en dessous : redémarrage (fuite mémoire ?)
 static const uint32_t BLOC_MIN_OCTETS                = 10000;     // plus grand bloc libre en dessous : mémoire morcelée, redémarrage
@@ -1463,7 +1467,7 @@ uint16_t dernierLot = 0;             // mesures stockées du dernier lot accept�
 size_t dernierLotOctets = 0;
 
 // Cache des réseaux Wi-Fi connus (enregistré en mémoire permanente, clés "w_...")
-#define NB_WIFI_MAX 5
+#define NB_WIFI_MAX 10
 struct ReseauWifi {
   String ssid;
   String mdp;     // mot de passe du Wi-Fi (classique) ou mot de passe ENT (entreprise) ; vide = réseau ouvert
@@ -1508,6 +1512,9 @@ bool wifiInteractif = true;         // true : l'écran montre la page de connexi
 bool resultatWifiAffiche = false;   // "CONNECTE" / "ECHEC" à l'écran pendant WIFI_RESULTAT_MS
 bool resultatWifiOK = false;
 unsigned long tResultatWifi = 0;
+uint8_t essaisWifiRates = 0;        // essais ratés depuis la dernière relance (voir WIFI_ECHECS_ECRAN)
+uint8_t seriesWifiRatees = 0;       // séries d'essais ratées de suite (voir WIFI_SERIES_PAGE_RARE)
+unsigned long tPageWifi = 0;        // dernier passage de la page Wi-Fi dans la rotation (0 = jamais)
 
 // Stockage hors ligne
 bool fsOK = false;
@@ -2243,11 +2250,22 @@ void preparerCandidats(int n) {
   // Les Wi-Fi à mot de passe que le scan n'a PAS vus (réseau caché, borne un peu loin, scan incomplet) passent en fin de
   // liste, essayés « à l'aveugle » après les réseaux visibles. Avant, dès qu'UN réseau connu était visible (eduroam), les
   // autres n'étaient jamais essayés, même si le premier échouait.
-  for (uint8_t i = 0; i < nbReseaux && !essaiSansCert; i++) {
+  // Chaque essai à l'aveugle occupe la radio quelques secondes : en arrière-plan, WIFI_AVEUGLES_MAX par série au plus, et
+  // la série suivante reprend là où celle-ci s'est arrêtée. À la demande (démarrage, commande wifi), tous sont essayés.
+  static uint8_t debutAveugle = 0;
+  const uint8_t debut = debutAveugle < nbReseaux ? debutAveugle : 0;
+  uint8_t places = wifiInteractif ? NB_WIFI_MAX : WIFI_AVEUGLES_MAX;
+  for (uint8_t rang = 0; rang < nbReseaux && !essaiSansCert; rang++) {
+    const uint8_t i = (debut + rang) % nbReseaux;
     if (!essayableSansScan(i)) continue;
     bool deja = false;
     for (uint8_t k = 0; k < nbCandidats; k++) if (candidats[k].reseau == i) deja = true;
-    if (!deja) { candidats[nbCandidats].reseau = i; candidats[nbCandidats].bssidOk = false; nbCandidats++; }
+    if (deja) continue;
+    if (places == 0) { debutAveugle = i; break; }
+    places--;
+    candidats[nbCandidats].reseau = i;
+    candidats[nbCandidats].bssidOk = false;
+    nbCandidats++;
   }
   WiFi.scanDelete();
   libererFichesSecours();
@@ -2255,11 +2273,12 @@ void preparerCandidats(int n) {
 
 void montrerResultatWifi(bool ok) {
   if (!wifiInteractif && !ok) return;  // reconnexions en arrière-plan : on ne cache pas les mesures pour un échec
+  wifiInteractif = false;
+  aRedessiner = true;
+  if (!ok && essaisWifiRates >= WIFI_ECHECS_ECRAN) return;   // les mesures sont déjà revenues à l'écran : on les y laisse
   resultatWifiAffiche = true;
   resultatWifiOK = ok;
   tResultatWifi = millis();
-  wifiInteractif = false;
-  aRedessiner = true;
 }
 
 // Pause entre deux séries d'essais quand aucun réseau connu ne répond : 30 s, 60 s, puis 2 min. Chaque série commence
@@ -2314,6 +2333,8 @@ void connexionReussie() {
   }
   essaiSansCert = false;
   nbPausesWifi = 0;
+  essaisWifiRates = 0;
+  seriesWifiRatees = 0;
   tVisibleDepuis = 0;
   if (dernierReseau != reseauCourant) {
     dernierReseau = reseauCourant;
@@ -2334,6 +2355,7 @@ void finTentatives(unsigned long now) {
   }
   if (rescannerApresEchec) { lancerScan(); return; }  // coupure : le même réseau ne répond plus, on cherche ailleurs
   coupureSure(COUPURE_FIN_TENTATIVES);
+  if (seriesWifiRatees < 255) seriesWifiRatees++;
   if (wifiInteractif || verbose)
     Console.printf("Wi-Fi : aucun réseau connu joignable. Nouvel essai dans %lu s ('wifi scan' pour voir les réseaux).\n",
                   pauseWifiMs() / 1000UL);
@@ -2348,6 +2370,8 @@ void relancerWifi(bool interactif) {
 #if WIFI_ACTIVE
   resultatWifiAffiche = false;
   nbPausesWifi = 0;           // (pause de nouveau à 30 s)
+  essaisWifiRates = 0;
+  seriesWifiRatees = 0;
   tVisibleDepuis = 0;         // le compte à rebours d'1 h repart (nouveau réseau, nouveau mot de passe : on lui laisse sa chance)
   if (nbReseaux == 0) {
     coupureSure(COUPURE_AUCUN_RESEAU);
@@ -2431,6 +2455,7 @@ void gererWiFi(unsigned long now) {
         Console.printf("Wi-Fi : échec sur %s (essai %u/2) : %s (code %u)\n", nomAffichable(reseaux[reseauCourant].ssid).c_str(),
                       (unsigned)(essaiCandidat + 1), raisonLongue(r), (unsigned)r);
       else journaliserEchecWifi(r);
+      if (essaisWifiRates < 255 && ++essaisWifiRates == WIFI_ECHECS_ECRAN) aRedessiner = true;   // l'écran revient aux mesures
       if (r == WIFI_REASON_802_1X_AUTH_FAILED && estEntreprise(reseauCourant)) refusEntreprise(reseauCourant, now);
       // 1er essai raté : le MÊME réseau est retenté 2 s plus tard. Après un redémarrage de la carte, la box croit
       // encore l'ancienne connexion ouverte et refuse souvent le 1er essai (délai, « occupé »), le 2e passe. C'est
@@ -7831,10 +7856,11 @@ void ecrireLigneDefilante(const char* s, int y, uint16_t c) {
 }
 
 // Page Wi-Fi de la rotation : seulement quand la carte N'EST PAS connectée (connectée, le Wi-Fi est sur la page ÉTAT).
-//   0..6 "WIFI" + état | 8 filet | logo 13x11 (y 10..20) + état en clair (y 10) + détail (y 18) | 25..31 réseau / aide
+// Après plusieurs séries d'essais ratées, elle ne passe plus que toutes les WIFI_PAGE_RARE_MS (voir pageSuivante).
+//   0..6 "WIFI" + "DECO" | 8 filet | logo 13x11 (y 10..20) + état en clair (y 10) + détail (y 18) | 25..31 réseau / aide
 void dessinerPageWifi() {
 #if WIFI_ACTIVE
-  dessinerEnteteTexte("WIFI", "OFF", COL_ERREUR, COL_ERREUR);
+  dessinerEnteteTexte("WIFI", "DECO", COL_ERREUR, COL_ERREUR);   // déconnecté (« OFF » faisait croire le Wi-Fi éteint)
   dessinerLogoWifi(8, 20, -1, COL_ETEINT, COL_ETEINT);
   dessinerCroix(11, 16);
   if (nbReseaux == 0) {
@@ -7846,20 +7872,20 @@ void dessinerPageWifi() {
   const char* etat = (etatWifi == WIFI_SCAN) ? "RECHER" : wifiEnConnexion() ? "CONNEX" : "ABSENT";
   ecrireTexte(etat, 19, 10, 1, COL_TITRE);
   char mem[16];
-  snprintf(mem, sizeof(mem), "%u CONNU%s", (unsigned)nbReseaux, nbReseaux > 1 ? "S" : "");
+  snprintf(mem, sizeof(mem), "MEMO %u", (unsigned)nbReseaux);   // réseaux en mémoire ; "MEMO 10" : x 19..59
   ecrireTexte(mem, 19, 18, 1, COL_DISCRET);
-  // (19 + 8 x 6 = 67 : "5 CONNUS" déborde de 3 px à droite, sans gêne)
   if (wifiEnConnexion() && reseauCourant >= 0) ecrireLigneDefilante(reseaux[reseauCourant].ssid.c_str(), 25, COL_TITRE);
   else ecrireLigneDefilante("HORS LIGNE", 25, COL_DISCRET);
 #endif
 }
 
 // L'écran de connexion recouvre les pages : pendant une connexion "interactive"
-// (démarrage, commande wifi) et quelques secondes pour annoncer le résultat.
+// (démarrage, commande wifi) et quelques secondes pour annoncer le résultat. Après WIFI_ECHECS_ECRAN essais ratés, les
+// mesures reviennent et les essais continuent derrière (le logo de la page ÉTAT suffit).
 bool ecranWifiActif() {
 #if WIFI_ACTIVE
   if (resultatWifiAffiche) return true;
-  return wifiInteractif && (etatWifi == WIFI_SCAN || wifiEnConnexion());
+  return wifiInteractif && essaisWifiRates < WIFI_ECHECS_ECRAN && (etatWifi == WIFI_SCAN || wifiEnConnexion());
 #else
   return false;
 #endif
@@ -7918,7 +7944,7 @@ void dessinerEcranConnexion() {
 //   0..6    heure (cyan) à gauche | date à droite (ou "BATT" en orange sur batterie) ; "--:--" sans heure NTP
 //   8       filet
 //   10..21  3 grandes icônes, une par tuile de 21 px : Wi-Fi | serveur (nuage) | capteurs (ventilateur)
-//   24..30  sous chaque icône, un mot de 3 caractères au plus, de la couleur de l'icône
+//   24..30  sous chaque icône, un mot de 3 caractères au plus (ou MOT_DECO), de la couleur de l'icône
 // Couleurs : vert = OK | jaune / orange = à surveiller | rouge = problème | cyan = en cours | gris = rien encore
 static const int X_TUILE[3] = {10, 32, 53};            // centre de chaque tuile
 
@@ -7978,6 +8004,17 @@ void dessinerTuileCompacte(int i, const char* nombre, uint16_t c) {
   }
 }
 
+// "DECO" (déconnecté) en lettres de 4 px : 19 x 7, tient dans une tuile de 21 px (23 px avec la police standard).
+static const char* MOT_DECO[7] = {
+  "###..####..##...##.",
+  "#..#.#....#..#.#..#",
+  "#..#.#....#....#..#",
+  "#..#.###..#....#..#",
+  "#..#.#....#....#..#",
+  "#..#.#....#..#.#..#",
+  "###..####..##...##.",
+};
+
 void dessinerPageEtat() {
   static const uint16_t GRIS = rgb565(110, 110, 125), ORANGE = rgb565(255, 120, 0);
   // --- en-tête : heure et date (heure NTP) ---
@@ -7998,7 +8035,7 @@ void dessinerPageEtat() {
 
   // --- tuile 1 : Wi-Fi (arcs allumés = force du signal, mot = signal en dBm) ---
   uint16_t c = GRIS;
-  const char* mot = "OFF";
+  const char* mot = "OFF";   // seulement si le Wi-Fi est vraiment coupé (WIFI_ACTIVE 0)
 #if WIFI_ACTIVE
   if (reseauOK()) {
     int rssi = WiFi.RSSI();
@@ -8016,6 +8053,8 @@ void dessinerPageEtat() {
     c = COL_ERREUR;
     dessinerLogoWifi(X_TUILE[0], 20, -1, COL_ETEINT, COL_ETEINT);
     dessinerCroix(X_TUILE[0] + 2, 16);
+    dessinerMotif(MOT_DECO, 19, 7, X_TUILE[0] - 9, 24, "#", &c);   // x 1..19
+    mot = "";
   }
 #else
   dessinerLogoWifi(X_TUILE[0], 20, -1, COL_ETEINT, COL_ETEINT);
@@ -8275,6 +8314,12 @@ unsigned long dureePage() {
   return ((pageCourante == PAGE_ETAT) ? DUREE_ETAT_MS : INTERVALLE_PAGE_MS) + allongementPage;
 }
 
+// Hors ligne après plusieurs séries d'essais ratées : la page Wi-Fi n'apprend plus rien, elle passe rarement
+// (« page wifi » la montre toujours tout de suite).
+bool pageWifiEnRetrait(unsigned long now) {
+  return seriesWifiRatees >= WIFI_SERIES_PAGE_RARE && tPageWifi != 0 && now - tPageWifi < WIFI_PAGE_RARE_MS;
+}
+
 // Passe à la page suivante qui est active (saute AERER, COURBE et WIFI quand elles n'ont rien à montrer)
 // et prépare le fondu.
 // Toutes les PERIODE_ETAT_MS passées sur les autres pages, la page ÉTAT (icônes) s'intercale, puis la rotation
@@ -8304,8 +8349,10 @@ void pageSuivante() {
   }
   for (uint8_t i = 0; i < NB_PAGES && !trouvee; i++) {
     curseurRotation = (curseurRotation + 1) % NB_PAGES;
+    if (curseurRotation == PAGE_WIFI && pageWifiEnRetrait(now)) continue;
     if (pageActive(curseurRotation) && !(enAlerte && alertePage(curseurRotation))) {
       pageCourante = curseurRotation;
+      if (pageCourante == PAGE_WIFI) tPageWifi = now | 1UL;
       trouvee = true;
     }
   }
@@ -9098,7 +9145,7 @@ void afficherStatus() {
   } else if (!WIFI_ACTIVE) {
     Console.println("WiFi : désactivé (WIFI_ACTIVE 0)");
   } else {
-    static const char* ETATS[] = {"aucun réseau en mémoire", "recherche", "connexion en cours", "connecté", "en pause"};
+    static const char* ETATS[] = {"aucun réseau en mémoire", "recherche", "connexion en cours", "nouvel essai", "connecté", "en pause"};   // ordre d'EtatWifi
     Console.printf("WiFi : hors ligne (%s) | dernière raison : %s\n", ETATS[etatWifi], raisonLongue(raisonDeco));
   }
   Console.printf("réseaux en mémoire : %u / %u | coupures WiFi : %u\n", (unsigned)nbReseaux, (unsigned)NB_WIFI_MAX,
@@ -9428,7 +9475,7 @@ void commandeWifi(const String &s) {
       Console.println("Mot de passe Wi-Fi : 8 à 63 caractères."); return;
     }
     int i = ajouterReseau(ssid, mdp, id);
-    if (i < 0) { Console.println("Mémoire pleine (5 réseaux) : supprime-en un avec 'wifi del <n>'."); return; }
+    if (i < 0) { Console.printf("Mémoire pleine (%u réseaux) : supprime-en un avec 'wifi del <n>'.\n", (unsigned)NB_WIFI_MAX); return; }
     Console.printf("Réseau %u enregistré : %s (%s). Connexion...\n", (unsigned)(i + 1), nomAffichable(ssid).c_str(), typeReseau(i));
     relancerWifi(true);
   } else if (sous == "del") {
