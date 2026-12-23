@@ -480,6 +480,13 @@ static const unsigned long ATTENTE_HEURE_MAX_MS = 900000UL;  // 15 min : au-del�
 static const float SEUIL_AERER_PPM      = 1000;    // page "AERER" au-dessus de 1000 (1000 pile = encore « moyen ») et x_pct_co2_1000
 static const float SEUIL_ALARME_PPM     = 1500;    // buzzer au-dessus de 1500 (niveau « mauvais »)
 static const float AERATION_CHUTE_PPM   = 100;     // chute de CO2 en ~2 min = aération
+// Points de CO2 (moyenne des lectures) : un toutes les 10 s, les NB_POINTS_CO2 derniers sont gardés (2 min)
+static const unsigned long PERIODE_POINT_CO2_MS = MODE_DEMO ? 1000UL : 10000UL;
+#define NB_POINTS_CO2 12
+// Flèche de tendance : pente du CO2 sur ces 2 min. Elle s'allume à partir de TENDANCE_DEBUT et ne redevient « stable »
+// que sous TENDANCE_FIN : l'écart entre les deux évite qu'elle clignote autour d'un seuil unique.
+static const float TENDANCE_DEBUT_PPM_MIN = 4;
+static const float TENDANCE_FIN_PPM_MIN   = 2;
 static const unsigned long BUZZER_PAUSE_MS = 300000UL;  // un bip toutes les 5 min au plus
 
 // --- Alerte « hors norme » (changement brutal de l'écran) ---
@@ -1335,8 +1342,11 @@ Agregat agCO2, agPM1, agPM25, agPM10;   // (variables globales : à zéro au dé
 
 // Statistiques CO2
 uint32_t nCO2Total = 0, nCO2Haut = 0;  // pour x_pct_co2_1000
-float tamponCO2[12];                   // ~2 min de CO2, un point toutes les 10 s (détection d'aération)
+float tamponCO2[NB_POINTS_CO2];        // 2 min de CO2, un point toutes les 10 s (aération et flèche de tendance)
 uint8_t tamponIdx = 0, tamponN = 0;
+uint8_t pointsSuivis = 0;              // points rangés depuis le dernier trou dans les mesures (NB_POINTS_CO2 au plus)
+unsigned long tPointCO2 = 0;           // heure du dernier point rangé
+int8_t dirTendance = 0;                // flèche : +1 monte | -1 descend | 0 stable
 bool aerationPeriode = false;
 uint16_t histCO2[HIST_N];              // courbe : moyenne du CO2 de chacune des dernières minutes (0 = minute sans mesure)
 uint8_t histIdx = 0, histN = 0;
@@ -3260,23 +3270,56 @@ void agregatRaz(Agregat &a) {
   a.somme = 0; a.n = 0; a.maxi = 0;
 }
 
-// Chute rapide du CO2 par rapport à il y a ~2 min : fenêtre ouverte ?
-// Le tampon garde une valeur toutes les 10 s (12 valeurs = 2 min), quel que soit le rythme de lecture.
-void detecterAeration(float co2) {
-  static unsigned long tPoint = 0;
+// Pente du CO2 (ppm par minute) : droite des moindres carrés sur les NB_POINTS_CO2 derniers points. Tous les points
+// comptent, pas seulement le premier et le dernier : une lecture un peu à côté ne suffit pas à retourner la flèche.
+// À n'appeler que si le tampon est plein (tamponIdx est alors le point le plus ancien).
+float penteCO2() {
+  const float milieu = (NB_POINTS_CO2 - 1) / 2.0f;
+  float haut = 0, bas = 0;
+  for (int i = 0; i < NB_POINTS_CO2; i++) {
+    float x = i - milieu;
+    haut += x * tamponCO2[(tamponIdx + i) % NB_POINTS_CO2];
+    bas += x * x;
+  }
+  return haut / bas * (60000.0f / PERIODE_POINT_CO2_MS);
+}
+
+// Appelée à chaque lecture valide : range un point (moyenne des lectures) toutes les 10 s, quel que soit le rythme de
+// lecture, puis met à jour la détection d'aération (chute rapide par rapport à il y a ~2 min) et la flèche de tendance.
+void suivreCO2(float co2) {
+  static float somme = 0;
+  static uint16_t nb = 0;
   static bool init = false;
   unsigned long now = millis();
-  if (init && now - tPoint < 10000UL) return;
-  init = true;
-  tPoint = now;
-  if (tamponN == 12) {
-    float ancien = tamponCO2[tamponIdx];  // la plus ancienne, sur le point d'être écrasée
-    if (ancien - co2 >= AERATION_CHUTE_PPM) aerationPeriode = true;
+  if (!init || now - tPointCO2 >= 3 * PERIODE_POINT_CO2_MS) {   // première lecture, ou reprise après un trou (panne)
+    init = true;
+    tPointCO2 = now;
+    somme = 0; nb = 0;
+    pointsSuivis = 0;                                           // pas de tendance à cheval sur le trou
+    dirTendance = 0;
   }
-  // On range la lecture dans un tampon circulaire de 12 valeurs (~2 min) : la plus ancienne est écrasée.
-  tamponCO2[tamponIdx] = co2;
-  tamponIdx = (tamponIdx + 1) % 12;
-  if (tamponN < 12) tamponN++;
+  somme += co2;
+  nb++;
+  if (now - tPointCO2 < PERIODE_POINT_CO2_MS) return;
+  tPointCO2 = now;
+  float point = somme / nb;
+  somme = 0; nb = 0;
+
+  if (tamponN == NB_POINTS_CO2) {
+    float ancien = tamponCO2[tamponIdx];  // la plus ancienne, sur le point d'être écrasée
+    if (ancien - point >= AERATION_CHUTE_PPM) aerationPeriode = true;
+  }
+  // Tampon circulaire : le point le plus ancien est écrasé.
+  tamponCO2[tamponIdx] = point;
+  tamponIdx = (tamponIdx + 1) % NB_POINTS_CO2;
+  if (tamponN < NB_POINTS_CO2) tamponN++;
+  if (pointsSuivis < NB_POINTS_CO2) pointsSuivis++;
+
+  if (pointsSuivis < NB_POINTS_CO2) return;
+  float pente = penteCO2();
+  if (pente >= TENDANCE_DEBUT_PPM_MIN) dirTendance = 1;
+  else if (pente <= -TENDANCE_DEBUT_PPM_MIN) dirTendance = -1;
+  else if (pente * dirTendance < TENDANCE_FIN_PPM_MIN) dirTendance = 0;   // entre les deux seuils : la flèche reste
 }
 
 // Appelée après chaque lecture : alimente moyennes, pics et statistiques
@@ -3285,7 +3328,7 @@ void accumulerLectures() {
     agregatAjouter(agCO2, mCO2.valeur);
     nCO2Total++;
     if (mCO2.valeur > SEUIL_AERER_PPM) nCO2Haut++;
-    detecterAeration(mCO2.valeur);
+    suivreCO2(mCO2.valeur);
     histSomme += mCO2.valeur;  // pour la moyenne de la minute (histogramme)
     histNb++;
   }
@@ -3319,13 +3362,11 @@ uint16_t valeurHistorique(uint8_t i) {
   return histCO2[(debut + i) % HIST_N];
 }
 
-// Tendance du CO2 sur ~3 min : dir = +1 monte | -1 descend | 0 stable. false si pas assez de points.
+// Flèche de tendance du CO2 : dir = +1 monte | -1 descend | 0 stable (calculée par suivreCO2, toutes les 10 s).
+// false : pas encore 2 min de mesures d'affilée, ou capteur muet (pas de flèche plutôt qu'une flèche périmée).
 bool tendanceCO2(int &dir) {
-  if (histN < 4) return false;
-  uint16_t recent = valeurHistorique(histN - 1), ancien = valeurHistorique(histN - 4);
-  if (recent == 0 || ancien == 0) return false;  // trou dans les mesures
-  int diff = (int)recent - (int)ancien;
-  dir = (diff > 30) ? 1 : ((diff < -30) ? -1 : 0);
+  if (pointsSuivis < NB_POINTS_CO2 || millis() - tPointCO2 >= 3 * PERIODE_POINT_CO2_MS) return false;
+  dir = dirTendance;
   return true;
 }
 
@@ -7601,7 +7642,7 @@ void dessinerIconeErreur(int x, int y, uint16_t c) {
 }
 
 // ---------- pages CO2, PM1, PM2.5, PM10 : UNE mesure par page ----------
-// CO2 : unité "PPM" + flèche de tendance (3 dernières minutes) ; jauge à 4 niveaux (800 / 1000 / 1500 ppm).
+// CO2 : unité "PPM" + flèche de tendance (2 dernières minutes) ; jauge à 4 niveaux (800 / 1000 / 1500 ppm).
 // PM  : unité µg/m³ ; jauge à 6 niveaux ATMO ; PM1 suit les MÊMES seuils que les PM2.5 (couleur, alerte, indice).
 // Polluant en alerte : la valeur pulse (vif / atténué toutes les ALERTE_PULSE_MS).
 static const float BAS_JAUGE_CO2 = 400;   // le curseur part de l'air extérieur (~400 ppm)

@@ -47,6 +47,17 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
   utilisé par la page doit être ajouté à cette ligne.
 - `.github/scripts/calibrer.mjs` et `surveiller-capteur.mjs` lisent `const URL_API = "…"` dans `js/config.js`.
 
+## 23 décembre 2026 : flèche de tendance du CO2 plus juste (firmware)
+
+- **Avant** : la flèche comparait deux moyennes d'une minute à 3 minutes d'écart et restait « stable » sous 30 ppm de différence.
+  Une hausse de 9 ppm par minute (plus de 500 ppm en une heure) n'était jamais signalée, et la flèche réagissait tard.
+- **Maintenant** : pente calculée sur les 2 dernières minutes (12 points de 10 s, tous pris en compte), remise à jour toutes les 10 s.
+  La flèche monte ou descend à partir de 4 ppm par minute et redevient « stable » sous 2 ppm par minute.
+- Pas de flèche tant qu'il n'y a pas 2 minutes de mesures d'affilée, ni quand le capteur ne répond plus.
+- Concerne la page CO2, la courbe d'une heure et la page AERER. La détection d'aération garde sa règle (chute de 100 ppm en 2 min),
+  sur des moyennes de 10 s au lieu de lectures isolées.
+Fichier : `Firmware/src/main.cpp` ; la carte doit être mise à jour.
+
 ## 23 décembre 2026 : 10 réseaux Wi-Fi en mémoire, écran hors ligne plus clair (firmware)
 
 - **10 réseaux Wi-Fi** au lieu de 5. Ceux déjà enregistrés sont conservés (mêmes clés en mémoire permanente).
