@@ -94,8 +94,8 @@ test telechargement maj
  * lui déposer les mesures (deposerMesure) : un seul acteur touche au fichier, donc aucun conflit.
  *
  * RYTHME D'ENVOI : le serveur n'accepte qu'UN envoi toutes les 10 s, mais un envoi peut porter un LOT de mesures
- * (16 Ko au plus). Les mesures stockées repartent donc par lots d'environ 45 (13 Ko), avec la mesure fraîche en
- * dernier : 4 jours de coupure sont renvoyés en ~1 h, sans ralentir les mesures. Le lot est fabriqué PENDANT
+ * (16 Ko et 60 mesures au plus). Les mesures stockées repartent donc par lots de 60 (~11 Ko), mesure fraîche comprise,
+ * en dernier : 4 jours de coupure sont renvoyés en ~1 h 40, sans ralentir les mesures. Le lot est fabriqué PENDANT
  * l'envoi, une fois la connexion HTTPS établie (FluxLot) : il n'occupe jamais la mémoire en entier. Détails :
  *   - l'écart est compté entre les DÉBUTS de deux envois (10 s + une petite marge auto-ajustée sur les 429) ;
  *   - une ligne écartée sans envoi (illisible, heure inconnue) ne consomme pas de créneau ;
@@ -412,11 +412,13 @@ static const unsigned long RECONNEXION_APRES_SILENCE_MS = 300000UL;   // ... et 
 static const unsigned long SANS_REPONSE_REBOOT_MS    = 6UL * 3600000UL;  // 6 h connecté sans aucune réponse du serveur : redémarrage
 static const unsigned long ATTENTE_SERVEUR_MAX_MS    = 300000UL;  // délai demandé par le serveur (next_push_in_s) : 5 min au plus
 // Rattrapage PAR LOTS : un envoi porte plusieurs mesures stockées (liste « points », chacune datée par « ts » : le
-// serveur l'enregistre à cette date). Le serveur refuse plus de 16 Ko par envoi : un lot est rempli jusqu'à
-// LOT_OCTETS_MAX (~45 mesures). Il est réduit de moitié quand un envoi échoue, puis regrandit (pas quand la mémoire
-// manque : fabriqué au fil de l'envoi, le lot ne pèse pas plus lourd en mémoire quand il est plus gros).
+// serveur l'enregistre à cette date). Un lot est rempli jusqu'à la première des deux limites atteinte : LOT_MESURES_MAX
+// mesures (en pratique toujours celle-là : ~11 Ko, classes de taille une fois par minute comprises), ou LOT_OCTETS_MAX (le
+// serveur refuse plus de 16 Ko). La taille visée est réduite de moitié quand un envoi échoue, puis regrandit (pas quand la
+// mémoire manque : fabriqué au fil de l'envoi, le lot ne pèse pas plus lourd en mémoire quand il est plus gros).
+static const uint16_t LOT_MESURES_MAX                = 60;        // mesures par envoi groupé, au plus (la fraîche comprise)
 static const size_t   LOT_OCTETS_MAX                 = 13312;     // 13 Ko : 3 Ko de marge sous la limite du serveur
-static const size_t   LOT_OCTETS_MIN                 = 1664;      // plancher (~5 mesures)
+static const size_t   LOT_OCTETS_MIN                 = 1664;      // plancher (~8 mesures)
 static const uint8_t  LOT_SUCCES_AVANT_HAUSSE        = 3;         // lots acceptés de suite avant de doubler la taille visée
 static const uint16_t LOT_LECTURES_MAX               = 150;       // mesures lues en flash au plus pour un lot (abîmées comprises)
 static const uint8_t  LOT_REFUS_MAX                  = 3;         // lots refusés de suite (400) : lots arrêtés jusqu'au redémarrage
@@ -1784,7 +1786,7 @@ bool estNuit() {
 //   - hors ligne (ou clé absente / refusée) : 10 s aussi, comme en direct, tant que la réserve en contient moins de
 //     MESURES_FINES_HORS_LIGNE (format compact : toute la réserve, ~97 à 101 h, soit plus de 4 jours), puis 30 s.
 //     Les mesures sont envoyées au retour du réseau ;
-//   - des mesures en retard (réseau revenu) : 10 s aussi, car elles repartent PAR LOTS (~45 par envoi) et la mesure
+//   - des mesures en retard (réseau revenu) : 10 s aussi, car elles repartent PAR LOTS (60 par envoi au plus) et la mesure
 //     fraîche voyage dans le même envoi (envoyerLot). Seulement si les lots sont impossibles (pas encore d'heure NTP,
 //     ancien fichier texte, lot refusé qui repart une mesure à la fois, lots refusés par le serveur) : 30 s, puis 60 s
 //     au-delà de SEUIL_RATTRAPAGE. Le serveur n'accepte qu'un envoi toutes les 10 s : chaque mesure fraîche en moins
@@ -4956,7 +4958,7 @@ static void reduireLot() {
 // JSON fabriqué pendant l'envoi a ainsi exactement la taille annoncée (Content-Length), à l'octet près.
 static const uint32_t LOT_ECARTEE = 0xFFFFFFFFUL;
 static uint32_t planLot[LOT_LECTURES_MAX];
-static char tamponLot[520];   // le point en cours de fabrication (~300 octets), pas le lot entier
+static char tamponLot[520];   // le point en cours de fabrication (~170 à 260 octets), pas le lot entier
 
 // Début du JSON d'un lot (avant la liste des points)
 static String enteteLot() {
@@ -5089,11 +5091,13 @@ ResultatPush envoyerLot(const Releve *fraiche) {
       pointDuLot(point, *fraiche, maintenant - ageFraiche, ageFraiche);
       placeFraiche = measureJson(point) + 1;
     }
-    // Les plus anciennes mesures stockées, tant qu'elles tiennent dans le lot
+    // Les plus anciennes mesures stockées, tant qu'elles tiennent dans le lot (LOT_MESURES_MAX mesures au plus, une place
+    // étant gardée pour la fraîche ; celles écartées ne comptent pas)
+    const uint32_t stockeesMax = LOT_MESURES_MAX - (fraiche ? 1 : 0);
     LecteurLot lect;
     segFin = lect.seg;   // fin du lot en flash : tout ce qui précède est envoyé ou écarté
     posFin = lect.pos;
-    while (lues < LOT_LECTURES_MAX && lues < nbAttenteBin) {
+    while (dansLot < stockeesMax && lues < LOT_LECTURES_MAX && lues < nbAttenteBin) {
       Releve m;
       bool valide = false, entete = false;
       if (!lect.suivante(m, valide, &entete)) break;
@@ -9247,8 +9251,9 @@ void afficherStatus() {
     float parLot = 0;
     if (lotsUtilisables()) {
       // Par lots : mesures stockées par envoi. Mesuré sur le dernier lot ; avant le premier : la taille visée divisée par
-      // la taille d'un point (~280 octets), moins la place de la mesure fraîche du même envoi.
-      parLot = dernierLot > 0 ? (float)dernierLot : max(1.0f, ((float)lotOctets - 100.0f) / 280.0f - 1.0f);
+      // la taille d'un point (~185 octets en moyenne), LOT_MESURES_MAX au plus, moins la mesure fraîche du même envoi.
+      parLot = dernierLot > 0 ? (float)dernierLot
+                              : max(1.0f, min((float)LOT_MESURES_MAX, ((float)lotOctets - 100.0f) / 185.0f) - 1.0f);
       parS = parLot * 1000.0f / ecartCourantMs();
     } else {
       // une par une : créneaux libres pour le retard = 1 envoi / écart, moins les mesures fraîches (1 / période)
@@ -9269,7 +9274,7 @@ void afficherStatus() {
                  : !heureValide() ? "impossible pour l'instant (pas d'heure : les mesures stockées ne peuvent pas être datées)"
                  : nbAttenteTexte > 0 ? "après l'ancien fichier texte (renvoyé une mesure à la fois)" : "possible");
   if (unParUnRestant > 0 && !lotsArretes) Console.printf(", encore %u mesures", (unsigned)unParUnRestant);
-  Console.printf(" | taille visée %u Ko", (unsigned)((lotOctets + 512) / 1024));
+  Console.printf(" | %u mesures au plus par envoi, taille visée %u Ko", (unsigned)LOT_MESURES_MAX, (unsigned)((lotOctets + 512) / 1024));
   if (nbLots > 0)
     Console.printf(" | %u lots acceptés, %u mesures renvoyées (dernier : %u mesures, %u octets)", (unsigned)nbLots,
                    (unsigned)nbMesuresEnLots, (unsigned)dernierLot, (unsigned)dernierLotOctets);

@@ -47,6 +47,14 @@ tests/site.test.mjs           tests de la logique pure : `node --test tests/site
   utilisé par la page doit être ajouté à cette ligne.
 - `.github/scripts/calibrer.mjs` et `surveiller-capteur.mjs` lisent `const URL_API = "…"` dans `js/config.js`.
 
+## 26 décembre 2026 : 60 mesures au plus par envoi groupé (firmware)
+
+- Au retour du réseau, un envoi groupé porte **60 mesures au plus**, la mesure du moment comprise. Avant, seule la taille était
+  limitée (13 Ko), soit environ 70 mesures par envoi. La limite de taille reste en place ; un lot de 60 pèse environ 11 Ko.
+- La mémoire utilisée ne change pas : le lot est fabriqué au fil de l'envoi.
+- 4 jours de coupure sont renvoyés en 1 h 40 environ. L'estimation donnée par `status` tient compte de la limite, qui y est affichée.
+Fichier : `Firmware/src/main.cpp` (`LOT_MESURES_MAX`) ; la carte doit être mise à jour.
+
 ## 23 décembre 2026 : flèche de tendance du CO2 plus juste (firmware)
 
 - **Avant** : la flèche comparait deux moyennes d'une minute à 3 minutes d'écart et restait « stable » sous 30 ppm de différence.
